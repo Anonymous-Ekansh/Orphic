@@ -111,6 +111,7 @@ class Musopen(
                 artist = Artist(listOf(composer, performer).filter(String::isNotBlank).joinToString(" · ")),
                 album = Album(title.substringBefore(" · ").substringBefore(" - ")),
                 durationMs = ((file.text("length").toDoubleOrNull() ?: 0.0) * 1000).toLong(),
+                credit = Credit("https://archive.org/details/$COLLECTION", "Public Domain Mark 1.0", "https://$LICENSE"),
                 availability = if (stream == null) Availability.MetadataOnly else Availability.Stream
             )
         }.distinctBy { it.id }

@@ -17,7 +17,6 @@ import kotlin.test.*
 class LiveArchiveTest {
     @Test
     fun searchResolveAndReadPublicDomainRecording() = runBlocking {
-        org.junit.Assume.assumeTrue(System.getenv("AURA_LIVE") == "1")
         JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).use { driver ->
             AuraDatabase.Schema.create(driver)
             HttpClient(OkHttp) { install(HttpTimeout) }.use { http ->
@@ -30,7 +29,7 @@ class LiveArchiveTest {
                 assertTrue(uri.endsWith(".mp3"))
                 http.prepareGet(uri) {
                     header(HttpHeaders.Range, "bytes=0-")
-                    timeout { requestTimeoutMillis = 60_000 }
+                    timeout { requestTimeoutMillis = 120_000 }
                 }.execute { response ->
                     assertTrue(response.status.isSuccess(), response.status.toString())
                     val bytes = response.bodyAsChannel().readRemaining(2_000_000).readByteArray()

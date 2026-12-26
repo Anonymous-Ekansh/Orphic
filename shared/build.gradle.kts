@@ -38,7 +38,16 @@ sqldelight {
     }
 }
 
-tasks.named<Test>("jvmTest") {
-    inputs.property("live", providers.environmentVariable("AURA_LIVE").orElse("0"))
-    outputs.upToDateWhen { System.getenv("AURA_LIVE") != "1" }
+// Network contracts are opt-in and never run as part of check or jvmTest.
+val livePattern = "**/Live*Test.class"
+val offlineTests = tasks.named<Test>("jvmTest") { exclude(livePattern) }
+tasks.register<Test>("liveProviderTest") {
+    group = "verification"
+    description = "Check public provider contracts over HTTPS"
+    val compiled = offlineTests.get()
+    testClassesDirs = compiled.testClassesDirs
+    classpath = compiled.classpath
+    include(livePattern)
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
 }
