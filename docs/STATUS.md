@@ -164,3 +164,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - The dock stays in place through tab transitions. Spotlight art and page markers respond to swipes. Reduced motion skips the entrance and artwork effects.
 
 - Settings use standalone icons, distinct lyrics controls and full-row switches with a single accessibility target and motion-aware thumb.
+
+- Player and mini-player interpolate playback ticks without changing the engine. Scrubbing uses direct positions, and reduced motion skips interpolation.

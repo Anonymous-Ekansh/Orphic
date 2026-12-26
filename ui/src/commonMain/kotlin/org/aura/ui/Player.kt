@@ -1,5 +1,9 @@
 package org.aura.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -27,6 +31,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.aura.core.*
 import kotlin.math.abs
+
+// Interpolate only normal playback ticks. Discontinuities and direct manipulation snap.
+@Composable
+private fun playbackProgress(position: Long, duration: Long, running: Boolean): State<Float> {
+    val motion = LocalMotion.current
+    val fraction = (position.toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val display = remember(duration) { Animatable(fraction) }
+    LaunchedEffect(position, duration, running, motion) {
+        val advance = (fraction - display.value) * duration
+        if (motion && running && advance > 0f && advance <= 1300f) {
+            display.animateTo(fraction, tween(480, easing = LinearEasing))
+        } else display.snapTo(fraction)
+    }
+    return display.asState()
+}
 
 @Composable internal fun MiniPlayer(state: Playback, engine: AudioEngine, expand: () -> Unit) {
     val p = O
@@ -90,19 +109,18 @@ import kotlin.math.abs
             if (hasNext) Tool(Glyph.Next, "Next", p.ink, 20.dp) { engine.jump(state.index + 1) }
         }
         if (state.buffering) {
-            LinearProgressIndicator(
+            if (!motion) Box(Modifier.fillMaxWidth().height(2.5.dp).background(p.limeInk))
+            else LinearProgressIndicator(
                 Modifier.fillMaxWidth().height(2.5.dp),
                 color = p.limeInk,
                 trackColor = p.raised,
             )
         } else if (state.duration > 0) {
-            Box(Modifier.fillMaxWidth().height(2.5.dp).background(p.hairline)) {
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth((state.elapsed.toFloat() / state.duration).coerceIn(0f, 1f))
-                        .background(p.limeInk)
-                )
+            val progress by key(track.provider, track.id) {
+                playbackProgress(state.elapsed, state.duration, state.playing)
+            }
+            Canvas(Modifier.fillMaxWidth().height(2.5.dp).background(p.hairline)) {
+                drawRect(p.limeInk, size = Size(size.width * progress, size.height))
             }
         }
     }
@@ -112,6 +130,7 @@ import kotlin.math.abs
 private fun OrphicSeekBar(
     positionMs: Long,
     durationMs: Long,
+    running: Boolean,
     enabled: Boolean,
     onSeek: (Long) -> Unit,
     onPreview: (Long?) -> Unit,
@@ -119,6 +138,9 @@ private fun OrphicSeekBar(
     val p = O
     val safeDuration = durationMs.coerceAtLeast(1L)
     var dragging by remember { mutableStateOf(false) }
+    val progress by playbackProgress(positionMs, durationMs, running && !dragging)
+    val stretch by animateFloatAsState(if (dragging) 1f else 0f,
+        tween(if (LocalMotion.current) 140 else 0), label = "seekStretch")
     val currentFraction = (positionMs.toFloat() / safeDuration).coerceIn(0f, 1f)
     Box(
         Modifier
@@ -164,11 +186,11 @@ private fun OrphicSeekBar(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val trackH = if (dragging) 10.dp.toPx() else 6.dp.toPx()
+            val trackH = (6f + stretch * 4f).dp.toPx()
             val trackY = (size.height - trackH) / 2f
-            val thumbSize = if (dragging) 16.dp.toPx() else 6.dp.toPx()
+            val thumbSize = (6f + stretch * 10f).dp.toPx()
             val usableW = (size.width - thumbSize).coerceAtLeast(1f)
-            val thumbX = usableW * currentFraction
+            val thumbX = usableW * if (dragging) currentFraction else progress
             drawRoundRect(
                 p.raised,
                 Offset(0f, trackY),
@@ -432,6 +454,7 @@ private fun OrphicSeekBar(
                     OrphicSeekBar(
                         positionMs = displayTime,
                         durationMs = state.duration,
+                        running = state.playing && !state.buffering,
                         enabled = state.seekable && state.duration > 0,
                         onSeek = { engine.seek(it) },
                         onPreview = { target ->
