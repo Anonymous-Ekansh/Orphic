@@ -41,6 +41,22 @@ class LiveSpotifyTest {
             println("SPOTIFY AUDIO HTTP ${status.first} ${status.second}")
             assertTrue(status.first == 206 || status.first == 200)
 
+            // Regression: "Khat" used to show a false "not allowed to play here" error on Android.
+            val khatResults = spotify.browse("Khat Navjot Ahuja", 0, SearchFilter.Songs)
+            val khat = assertNotNull(
+                khatResults.tracks.firstOrNull { it.title.equals("Khat", true) && it.artist.name.contains("Navjot", true) },
+                "Spotify should find Khat by Navjot Ahuja",
+            )
+            val khatStream = assertNotNull(spotify.resolveStream(khat), "Khat should match a playable YouTube recording")
+            println("SPOTIFY KHAT ${khatStream.client} itag=${khatStream.itag}")
+            val khatProbe = http.prepareGet(khatStream.url) {
+                khatStream.headers.forEach { (key, value) -> header(key, value) }
+                header(HttpHeaders.Range, "bytes=0-1023")
+                timeout { requestTimeoutMillis = 15_000 }
+            }.execute { it.status.value to it.headers[HttpHeaders.ContentType] }
+            println("SPOTIFY KHAT HTTP ${khatProbe.first} ${khatProbe.second}")
+            assertTrue(khatProbe.first == 206 || khatProbe.first == 200)
+
             val albums = spotify.browse("Arijit Singh", 0, SearchFilter.Albums)
             println("SPOTIFY ALBUMS ${albums.collections.take(3).map { it.title }}")
             assertTrue(albums.collections.isNotEmpty())

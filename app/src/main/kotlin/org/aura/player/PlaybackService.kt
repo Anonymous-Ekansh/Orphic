@@ -33,8 +33,8 @@ class PlaybackService : MediaSessionService() {
         val app = application as AuraApp
         val youtube = app.youtube
         val spotify = app.spotify
+        // Each resolved stream carries the User-Agent of the InnerTube client that issued it.
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(BROWSER_USER_AGENT)
             .setConnectTimeoutMs(8000)
             .setReadTimeoutMs(15000)
             .setAllowCrossProtocolRedirects(true)
@@ -46,11 +46,15 @@ class PlaybackService : MediaSessionService() {
             when {
                 uri.scheme == "aura" && uri.host == "youtube" -> {
                     val id = uri.lastPathSegment.orEmpty()
-                    val url = runBlocking(Dispatchers.IO) { youtube.resolveId(id) }
-                    if (url == null) {
+                    val stream = runBlocking(Dispatchers.IO) { youtube.resolveStream(id) }
+                    if (stream == null) {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
                     }
-                    spec.buildUpon().setUri(Uri.parse(url)).setKey(url).build()
+                    spec.buildUpon()
+                        .setUri(Uri.parse(stream.url))
+                        .setKey(stream.url)
+                        .setHttpRequestHeaders(stream.headers)
+                        .build()
                 }
                 uri.scheme == "aura" && uri.host == "spotify" -> {
                     val id = uri.lastPathSegment.orEmpty()
@@ -64,12 +68,19 @@ class PlaybackService : MediaSessionService() {
                         artwork = uri.getQueryParameter("artwork"),
                         availability = Availability.Stream,
                     )
-                    val url = runBlocking(Dispatchers.IO) { spotify.resolve(track) }
-                    if (url == null) {
+                    val stream = runBlocking(Dispatchers.IO) { spotify.resolveStream(track) }
+                    if (stream == null) {
                         throw StreamException(spotify.failure(id) ?: StreamFailure.NoMatch)
                     }
-                    spec.buildUpon().setUri(Uri.parse(url)).setKey(url).build()
+                    spec.buildUpon()
+                        .setUri(Uri.parse(stream.url))
+                        .setKey(stream.url)
+                        .setHttpRequestHeaders(stream.headers)
+                        .build()
                 }
+                uri.scheme == "https" -> spec.buildUpon()
+                    .setHttpRequestHeaders(mapOf("User-Agent" to BROWSER_USER_AGENT))
+                    .build()
                 else -> spec
             }
         }

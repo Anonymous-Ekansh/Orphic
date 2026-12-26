@@ -715,7 +715,7 @@ class SpotifyProvider(
         return chosen
     }
 
-    override suspend fun resolve(track: Track): String? {
+    suspend fun resolveStream(track: Track): ResolvedStream? {
         if (track.provider != name) return null
         val video = matches[track.id] ?: matchLock.withLock {
             matches[track.id] ?: findVideo(track)?.also { matches[track.id] = it }
@@ -724,14 +724,16 @@ class SpotifyProvider(
             if (failures[track.id] == null) failures[track.id] = StreamFailure.NoMatch
             return null
         }
-        val url = youtube.resolveId(video)
-        if (url == null) {
+        val stream = youtube.resolveStream(video)
+        if (stream == null) {
             failures[track.id] = youtube.failure(video) ?: StreamFailure.Missing
             return null
         }
         failures.remove(track.id)
-        return url
+        return stream
     }
+
+    override suspend fun resolve(track: Track): String? = resolveStream(track)?.url
 
     override fun invalidate(track: Track) {
         if (track.provider != name) return

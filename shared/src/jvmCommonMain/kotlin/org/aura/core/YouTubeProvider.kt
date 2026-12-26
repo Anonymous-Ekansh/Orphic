@@ -14,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.ListExtractor
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page as PipePage
@@ -23,13 +24,11 @@ import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.linkhandler.SearchQueryHandler
 import org.schabi.newpipe.extractor.localization.Localization
-import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.playlist.PlaylistExtractor
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchExtractor
 import org.schabi.newpipe.extractor.services.youtube.YoutubeService
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
-import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.IOException
@@ -110,6 +109,13 @@ private class SearchSession(
     val pages = mutableListOf<PipePage?>(null)
 }
 
+private class WebSearchSession(
+    val initial: Page,
+    val at: Long,
+) {
+    val pages = mutableListOf<String?>(null)
+}
+
 private class PlaylistSession(
     val extractor: PlaylistExtractor,
     val initial: Page,
@@ -119,10 +125,7 @@ private class PlaylistSession(
 }
 
 private data class TrackData(
-    val urls: List<String>,
-    var index: Int = 0,
-    val expiresAt: Long,
-    val related: List<Track>,
+    val stream: ResolvedStream,
     val fetchedAt: Long,
 )
 
@@ -139,12 +142,16 @@ class YouTubeProvider(
     override val capabilities = setOf(Capability.Discover, Capability.Search, Capability.Collections, Capability.Playback)
 
     private val service: YoutubeService
+    private val innerTube = InnerTubeSession(client, now)
+    private val playback = YouTubePlaybackResolver(client, innerTube, now)
     private val searchLock = Mutex()
     private val streamLock = Mutex()
     private val sessions = LinkedHashMap<String, SearchSession>()
+    private val webSearches = LinkedHashMap<String, WebSearchSession>()
     private val playlists = LinkedHashMap<String, PlaylistSession>()
     private var discovery: Pair<Long, List<Track>>? = null
     private val data = ConcurrentHashMap<String, TrackData>()
+    private val relatedCache = ConcurrentHashMap<String, Pair<Long, List<Track>>>()
     private val failures = ConcurrentHashMap<String, StreamFailure>()
 
     init {
@@ -166,6 +173,55 @@ class YouTubeProvider(
         if (query.isBlank() && filter != SearchFilter.Songs) return Page()
         if (query.isBlank()) return discoveryLocked()
         val key = filter.name + "\u0000" + query
+        if (filter == SearchFilter.Songs) {
+            val webKey = "web\u0000" + query
+            if (offset == 0) {
+                webSearches[webKey]?.takeIf { now() - it.at < SESSION_TTL_MS }?.let { return it.initial }
+                var tubeError: Exception? = null
+                try {
+                    val found = innerTube.searchSongsPage(query)
+                    val page = Page(tracks = found.tracks, next = if (found.continuation != null) 1 else null)
+                    val session = WebSearchSession(page, now())
+                    if (found.continuation != null) session.pages.add(found.continuation)
+                    webSearches[webKey] = session
+                    if (webSearches.size > 16) webSearches.remove(webSearches.keys.first())
+                    return page
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (error: Exception) {
+                    tubeError = error
+                }
+                // NewPipeExtractor remains a bounded fallback if the InnerTube search is unavailable.
+                try {
+                    val fetched = withTimeoutOrNull(2_500L) {
+                        val handler = io { service.searchQHFactory.fromQuery(query, listOf(filter.parameter()), "") }
+                        fetchInitial(handler, filter)
+                    }
+                    if (fetched != null) {
+                        val (parsed, extractor) = fetched
+                        if (parsed.tracks.isNotEmpty()) {
+                            val page = Page(tracks = parsed.tracks, next = if (parsed.next != null) 1 else null)
+                            val session = SearchSession(extractor, page, now())
+                            if (parsed.next != null) session.pages.add(parsed.next)
+                            sessions[key] = session
+                            if (sessions.size > 16) sessions.remove(sessions.keys.first())
+                            return page
+                        }
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                }
+                throw tubeError ?: ProviderFailureException(StreamFailure.Busy)
+            }
+            val webSession = webSearches[webKey]?.takeIf { now() - it.at < SESSION_TTL_MS }
+            if (webSession != null) {
+                val token = webSession.pages.getOrNull(offset) ?: return Page()
+                val found = innerTube.searchSongsPage(query, token)
+                if (found.continuation != null) webSession.pages.add(found.continuation)
+                return Page(tracks = found.tracks, next = if (found.continuation != null) offset + 1 else null)
+            }
+        }
         if (offset == 0) {
             sessions[key]?.takeIf { now() - it.at < SESSION_TTL_MS }?.let { return it.initial }
             val handler = io { service.searchQHFactory.fromQuery(query, listOf(filter.parameter()), "") }
@@ -202,13 +258,23 @@ class YouTubeProvider(
             DISCOVERY_QUERIES.map { query ->
                 async(Dispatchers.IO) {
                     try {
-                        val handler = service.searchQHFactory.fromQuery(
-                            query, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS), ""
-                        )
-                        val extractor = service.getSearchExtractor(handler).also { it.fetchPage() }
-                        extractor.getInitialPage().items
-                            .filterIsInstance<StreamInfoItem>()
-                            .mapNotNull(::streamItem)
+                        val tracks = innerTube.searchSongsPage(query).tracks
+                        if (tracks.isNotEmpty()) return@async tracks
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        synchronized(this@YouTubeProvider) { if (firstError == null) firstError = error }
+                    }
+                    try {
+                        withTimeoutOrNull(2_500L) {
+                            val handler = service.searchQHFactory.fromQuery(
+                                query, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS), ""
+                            )
+                            val extractor = service.getSearchExtractor(handler).also { it.fetchPage() }
+                            extractor.getInitialPage().items
+                                .filterIsInstance<StreamInfoItem>()
+                                .mapNotNull(::streamItem)
+                        } ?: emptyList()
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (error: Exception) {
@@ -343,57 +409,47 @@ class YouTubeProvider(
         return resolveId(track.id)
     }
 
-    /** Resolve a video ID to a full-length audio-only stream URL. Exact ID only. */
-    suspend fun resolveId(id: String, force: Boolean = false): String? {
+    /** Resolve a video ID to a validated full-length audio stream. Exact ID only. */
+    suspend fun resolveStream(id: String, force: Boolean = false): ResolvedStream? {
         if (!VIDEO_ID.matches(id)) return null
         return streamLock.withLock {
             val cached = data[id]
-            if (!force && cached != null && cached.index < cached.urls.size && cached.expiresAt > now() + 120_000L) {
+            if (!force && cached != null && cached.stream.expiresAtMs > now() + 120_000L) {
                 failures.remove(id)
-                return@withLock cached.urls[cached.index]
+                return@withLock cached.stream
             }
-            val info = try {
-                fetchInfo(id)
+            val stream = try {
+                withContext(Dispatchers.IO) { playback.resolve(id) }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                failures[id] = classifyFailure(error)
+                failures[id] = if (error is ProviderFailureException) error.failure else classifyFailure(error)
                 return@withLock null
             }
-            val candidates = audioCandidates(info.audioStreams)
-            if (candidates.isEmpty()) {
-                failures[id] = StreamFailure.NoAudio
-                return@withLock null
-            }
-            val expiresAt = candidates.mapNotNull { candidate -> expiryOf(candidate) }.minOrNull()
-                ?: (now() + 30 * 60_000L)
-            data[id] = TrackData(candidates, 0, expiresAt, mapRelated(info, id), now())
+            data[id] = TrackData(stream, now())
             failures.remove(id)
             trimData()
-            candidates.first()
+            stream
         }
     }
 
+    /** Resolve a video ID to a full-length audio-only stream URL. Exact ID only. */
+    suspend fun resolveId(id: String, force: Boolean = false): String? = resolveStream(id, force)?.url
+
     fun failure(videoId: String): StreamFailure? = failures[videoId]
 
-    /** On a refused stream, move to the next unexpired audio format before fetching a new link. */
+    /** A refused link is discarded so the next open asks InnerTube for a fresh stream. */
     override fun invalidate(track: Track) {
         if (track.provider != name) return
-        val cached = data[track.id] ?: return
-        var next = cached.index + 1
-        while (next < cached.urls.size) {
-            val expiry = expiryOf(cached.urls[next])
-            if (expiry == null || expiry > now()) break
-            next++
-        }
-        if (next < cached.urls.size) cached.index = next else data.remove(track.id)
+        data.remove(track.id)
+        failures.remove(track.id)
     }
 
     override suspend fun related(track: Track): List<Track> {
         if (track.provider != name || !VIDEO_ID.matches(track.id)) return emptyList()
-        data[track.id]?.takeIf { now() - it.fetchedAt < 30 * 60_000L }?.let { return it.related }
+        relatedCache[track.id]?.takeIf { now() - it.first < 30 * 60_000L }?.let { return it.second }
         return streamLock.withLock {
-            data[track.id]?.takeIf { now() - it.fetchedAt < 30 * 60_000L }?.let { return@withLock it.related }
+            relatedCache[track.id]?.takeIf { now() - it.first < 30 * 60_000L }?.let { return@withLock it.second }
             val info = try {
                 fetchInfo(track.id)
             } catch (cancel: CancellationException) {
@@ -402,18 +458,10 @@ class YouTubeProvider(
                 return@withLock emptyList()
             }
             val related = mapRelated(info, track.id)
-            val old = data[track.id]
-            val candidates = old?.urls ?: audioCandidates(info.audioStreams)
-            if (candidates.isNotEmpty()) {
-                data[track.id] = TrackData(
-                    urls = candidates,
-                    index = old?.index ?: 0,
-                    expiresAt = old?.expiresAt
-                        ?: (candidates.mapNotNull { expiryOf(it) }.minOrNull() ?: (now() + 30 * 60_000L)),
-                    related = related,
-                    fetchedAt = now(),
-                )
-                trimData()
+            relatedCache[track.id] = now() to related
+            while (relatedCache.size > 16) {
+                val oldest = relatedCache.entries.minByOrNull { it.value.first }?.key ?: break
+                relatedCache.remove(oldest)
             }
             related
         }
@@ -421,21 +469,6 @@ class YouTubeProvider(
 
     private suspend fun fetchInfo(id: String): StreamInfo =
         io { StreamInfo.getInfo(service, "https://www.youtube.com/watch?v=$id") }
-
-    private fun audioCandidates(streams: List<AudioStream>): List<String> =
-        streams.asSequence()
-            .filter { it.isUrl && it.url?.startsWith("https://") == true }
-            .sortedWith(
-                compareByDescending<AudioStream> {
-                    it.averageBitrate.toLong().coerceAtLeast(it.bitrate.toLong())
-                }.thenByDescending {
-                    if (it.format == MediaFormat.WEBMA_OPUS || it.format == MediaFormat.OPUS) 1 else 0
-                }
-            )
-            .mapNotNull { it.url?.takeIf { url -> url.startsWith("https://") } }
-            .distinct()
-            .take(4)
-            .toList()
 
     private fun mapRelated(info: StreamInfo, id: String): List<Track> {
         val all = info.relatedStreams
@@ -445,9 +478,6 @@ class YouTubeProvider(
         val songs = all.filter { it.durationMs in 30_000L..900_000L }
         return (songs.ifEmpty { all }).take(12)
     }
-
-    private fun expiryOf(url: String): Long? =
-        Regex("[?&]expire=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()?.times(1000L)
 
     private fun trimData() {
         while (data.size > 16) {

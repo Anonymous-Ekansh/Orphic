@@ -15,7 +15,8 @@ class StreamFailureTest {
     }
 
     @Test fun providerErrorsAreClassifiedByCause() {
-        assertEquals(StreamFailure.SignIn, classifyFailure(Exception("Sign in to confirm you're not a bot")))
+        assertEquals(StreamFailure.Busy, classifyFailure(Exception("Sign in to confirm you're not a bot")))
+        assertEquals(StreamFailure.SignIn, classifyFailure(Exception("Please sign in to continue")))
         assertEquals(StreamFailure.Timeout, classifyFailure(Exception("Request timed out")))
         assertEquals(StreamFailure.Missing, classifyFailure(Exception("This video is unavailable")))
         assertEquals(StreamFailure.Busy, classifyFailure(Exception("HTTP 429: Too Many Requests")))

@@ -38,7 +38,9 @@ fun classifyFailure(error: Throwable): StreamFailure {
     val types = generateSequence(error) { it.cause }.map { it::class.simpleName.orEmpty() }.toList()
     return when {
         types.any { it.contains("ReCaptcha") } -> StreamFailure.SignIn
-        Regex("(login required|sign in|not a bot|confirm you.re not|bot check|unusual traffic)").containsMatchIn(text) ->
+        Regex("(not a bot|confirm you.re not|bot check|unusual traffic|automated|not a robot|verify you.re human)").containsMatchIn(text) ->
+            StreamFailure.Busy
+        Regex("(login required|sign in|please log in)").containsMatchIn(text) ->
             StreamFailure.SignIn
         types.any { it.contains("Timeout") || it.contains("InterruptedIO") } ||
             Regex("(timed out|timeout|took too long)").containsMatchIn(text) -> StreamFailure.Timeout
@@ -48,8 +50,11 @@ fun classifyFailure(error: Throwable): StreamFailure {
             StreamFailure.Missing
         Regex("(429|too many requests|rate limit|throttl|quota exceeded)").containsMatchIn(text) ->
             StreamFailure.Busy
+        Regex("(status 401|status 403|status 451|forbidden|access denied|not allowed)").containsMatchIn(text) ->
+            StreamFailure.Denied
         Regex("(unable to resolve host|failed to connect|connection|network|socket|broken pipe|unknown host|ssl|reset by peer|offline)").containsMatchIn(text) ->
             StreamFailure.Network
-        else -> StreamFailure.Denied
+        // Unknown extraction failures are technical, never an explicit provider restriction.
+        else -> StreamFailure.Busy
     }
 }
