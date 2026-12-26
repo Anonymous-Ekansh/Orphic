@@ -1,6 +1,11 @@
 package org.aura.ui
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.core.Animatable
@@ -58,12 +63,15 @@ private fun playbackProgress(position: Long, duration: Long, running: Boolean): 
 @Composable
 private fun Modifier.playerSwipes(
     state: Playback, engine: AudioEngine, up: () -> Unit, down: (() -> Unit)? = null,
+    leftUp: (() -> Unit)? = null, pull: MutableState<Offset>? = null,
 ): Modifier {
     val motion = LocalMotion.current
     val onUp by rememberUpdatedState(up)
     val onDown by rememberUpdatedState(down)
+    val onLeftUp by rememberUpdatedState(leftUp)
     val density = LocalDensity.current.density
-    var offset by remember(state.index) { mutableStateOf(Offset.Zero) }
+    val internalOffset = remember(state.index) { mutableStateOf(Offset.Zero) }
+    var offset by (pull ?: internalOffset)
     val settle = if (offset == Offset.Zero && motion) spring<Float>(0.84f, 460f) else snap()
     val x by animateFloatAsState(offset.x, settle, label = "coverX")
     val y by animateFloatAsState(offset.y, settle, label = "coverY")
@@ -76,9 +84,10 @@ private fun Modifier.playerSwipes(
             scaleY = scaleX
         }
     }.pointerInput(state.index, state.queue.size, density) {
+        var left = false
         val tracker = VelocityTracker()
         detectDragGestures(
-            onDragStart = { tracker.resetTracking(); offset = Offset.Zero },
+            onDragStart = { left = it.x < size.width / 2f; tracker.resetTracking(); offset = Offset.Zero },
             onDragCancel = { offset = Offset.Zero },
             onDragEnd = {
                 val velocity = tracker.calculateVelocity()
@@ -89,7 +98,7 @@ private fun Modifier.playerSwipes(
                 offset = Offset.Zero
                 if (abs(distance) > 56 * density || flick) {
                     when {
-                        !horizontal && distance < 0 -> onUp()
+                        !horizontal && distance < 0 -> if (left) (onLeftUp ?: onUp)() else onUp()
                         !horizontal -> onDown?.invoke()
                         distance < 0 && state.index < state.queue.lastIndex -> engine.jump(state.index + 1)
                         distance > 0 && state.index > 0 -> engine.jump(state.index - 1)
@@ -273,7 +282,10 @@ private fun OrphicSeekBar(
     var showSignal by remember { mutableStateOf(false) }
     var previewMs by remember(track.id, track.provider) { mutableStateOf<Long?>(null) }
     val displayTime = previewMs ?: state.elapsed
-    val fullBleed = s.playerStyle == PlayerStyle.FullBleed && !showLyrics
+    val fullBleed = s.playerStyle == PlayerStyle.FullBleed
+    val pull = remember(track) { mutableStateOf(Offset.Zero) }
+    val motion = LocalMotion.current
+    val transitionMs = if (motion) 240 else 0
 
     val activeLyricLine = remember(lyrics, state.elapsed) {
         if (lyrics != null && lyrics.synced && lyrics.lines.isNotEmpty()) {
@@ -349,9 +361,23 @@ private fun OrphicSeekBar(
         }
 
         // Full-bleed artwork mode behind top player section.
-        if (fullBleed) {
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.68f)) {
-                PlayerArt(track, Modifier.fillMaxSize())
+        AnimatedVisibility(fullBleed && !showLyrics, enter = fadeIn(tween(transitionMs)),
+            exit = fadeOut(tween(transitionMs))) {
+            val drag by animateFloatAsState(if (motion) pull.value.x else 0f,
+                if (pull.value == Offset.Zero && motion) spring(0.86f, 440f) else snap(), label = "bleedPan")
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.68f)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(Brush.verticalGradient(0.69f to Color.Black, 1f to Color.Transparent),
+                        blendMode = BlendMode.DstIn)
+                }) {
+                PlayerArt(track, Modifier.fillMaxSize().graphicsLayer {
+                    val pan = drag.coerceIn(-size.width * 0.4f, size.width * 0.4f) * 0.20f
+                    translationX = pan
+                    scaleX = 1f + abs(pan) * 2f / size.width.coerceAtLeast(1f)
+                    scaleY = scaleX
+                })
                 Box(
                     Modifier.matchParentSize().background(
                         Brush.verticalGradient(
@@ -371,7 +397,13 @@ private fun OrphicSeekBar(
             label = "lyricsMode") { reading ->
             if (reading) {
                 Column(Modifier.fillMaxSize().padding(horizontal = Gut)) {
-                    Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(vertical = 10.dp).background(p.raised.copy(alpha = 0.74f), EdgeCover)
+                        .pointerInput(Unit) {
+                            var distance = 0f
+                            detectVerticalDragGestures(onDragStart = { distance = 0f },
+                                onDragEnd = { if (distance > 38.dp.toPx()) showLyrics = false }
+                            ) { change, dy -> change.consume(); distance += dy }
+                        }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Tool(Glyph.Down, "Return to cover") { showLyrics = false }
                         PlayerArt(track, Modifier.size(42.dp), Edge)
                         TrackTitle(track, false, Modifier.weight(1f).padding(horizontal = 12.dp))
@@ -431,18 +463,19 @@ private fun OrphicSeekBar(
                     }
                     Spacer(Modifier.height(10.dp))
 
-                    val motion = LocalMotion.current
                     val coverScale by animateFloatAsState(
                         if (state.playing || !motion) 1f else 0.94f,
                         if (motion) spring(0.85f, 320f) else snap(), label = "coverBreath")
                     val shape = RoundedCornerShape(21.dp)
                     Box(Modifier.widthIn(max = 460.dp).fillMaxWidth()
-                        .playerSwipes(state, engine, queue, collapse), contentAlignment = Alignment.Center) {
+                        .playerSwipes(state, engine, queue, collapse, { showLyrics = true }, pull), contentAlignment = Alignment.Center) {
                         if (fullBleed) {
-                            // Keep a visible affordance for swiping the edge-to-edge artwork.
+                            // Let the pull direction preview the destination before release.
                             Box(Modifier.fillMaxWidth().height((coverSize * 0.94f).coerceAtLeast(150.dp)),
                                 contentAlignment = Alignment.BottomCenter) {
-                                Box(Modifier.padding(bottom = 4.dp).size(34.dp, 3.dp).background(p.ink.copy(alpha = 0.36f), EdgePill))
+                                if (motion && pull.value.y < -25f && -pull.value.y > abs(pull.value.x)) {
+                                    Symbol(Glyph.Up, tint = p.limeInk, size = 22.dp)
+                                }
                             }
                         } else {
                             PlayerArt(track, Modifier.size(coverSize).graphicsLayer {
@@ -784,8 +817,9 @@ private fun LyricsPanel(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Symbol(Glyph.Lyrics, tint = p.sub.copy(alpha = 0.55f), size = 26.dp)
-                Text("No lyrics found for this track.", color = p.sub, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+                Symbol(Glyph.Lyrics, tint = p.limeInk, size = 36.dp)
+                Heading("No lyrics found", 23, Modifier.padding(top = 14.dp))
+                Label("Try another track in the queue.")
             }
         }
     }

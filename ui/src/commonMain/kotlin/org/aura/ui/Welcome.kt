@@ -29,7 +29,7 @@ internal fun Welcome(editing: Boolean, error: String?, dismiss: () -> Unit, clos
     fun back() { if (page > start) page-- else close() }
     fun finish(skip: Boolean) {
         val chosen = if (skip) null else style
-        val pause = if (skip) a.saved.pauseHistory else !history
+        val pause = !history
         a.change { it.copy(setupComplete = true, discoveryStyle = chosen, pauseHistory = pause) }
         if (editing) close()
     }

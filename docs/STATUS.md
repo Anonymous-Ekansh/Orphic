@@ -182,3 +182,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - New stores request setup. Legacy profiles and backups skip it. Only approved music styles form queries. Local ranking respects paused history, provider identity and stream eligibility.
 
 - New listeners can skip setup, choose a starting style and control listening history. Settings > Music preferences reopens the choices. The Home shelf uses actual catalogue results with provider attribution, local ranking and empty-state retry.
+
+- Swipe up on the left half for lyrics or the right half for queue. Pull the reader header down to exit. Full-bleed covers now pan and fade into the ambient layer. Skipping setup retains any history opt-out.
