@@ -1,6 +1,7 @@
 package org.aura.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -115,5 +116,28 @@ internal fun Artwork(key: String, modifier: Modifier) {
                     androidx.compose.ui.geometry.Size(.92f*d, .36f*d), style = Stroke(d*.0025f))
             }
         }
+    }
+}
+
+@Composable
+internal fun SourceCredit(track: Track, expanded: Boolean = false) {
+    val links = androidx.compose.ui.platform.LocalUriHandler.current
+    val credit = track.credit
+    if (credit == null) {
+        Label(track.provider, Violet)
+        return
+    }
+    @Composable
+    fun link(label: String, url: String) {
+        Text("$label ↗", color = Violet, fontSize = 12.sp,
+            modifier = Modifier.clickable { links.openUri(url) }.padding(vertical = if (expanded) 8.dp else 2.dp))
+    }
+    if (expanded) {
+        link("View on ${track.provider}", credit.page)
+        val license = credit.license
+        val url = credit.licenseUrl
+        if (license != null && url != null) link(license, url)
+    } else {
+        link(listOfNotNull(track.provider, credit.license).joinToString(" · "), credit.page)
     }
 }

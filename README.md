@@ -6,11 +6,13 @@ An Android-first music player built with Kotlin Multiplatform, Compose and Media
 
 Install JDK 17, the Android SDK platform and build tools 35, and set ANDROID_HOME. Run `./gradlew :shared:jvmTest :app:assembleDebug` and install with `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
-**Discover** searches the [Musopen public-domain recordings](https://archive.org/details/MusopenCollectionAsFlac) on Internet Archive and local imports. Try `Bach` or `Mozart`. Search runs on the device. Tap a playable track to start the loaded list or use **+** to add a track to the queue. Metadata-only rows do not play.
+**Discover** opens on trending Audius tracks. **Top** searches Audius, imported music and Musopen. Tap a playable row to start the list or use **+** to queue a track. A provider label links to the recording. Restricted results are marked **Metadata only**.
+
+Top and Audius send search text to Audius. **Device** and **Musopen** search locally. Selecting **Netlabels** explicitly searches independent releases on Internet Archive. No Aura backend, listener account or developer key is needed. See [coverage and limits](docs/STATUS.md#online-catalogue).
 
 Use **Library → Add audio** to import files through the Android picker. Select a track to play the loaded list, tap the mini-player to seek, or use **Queue** to jump and remove tracks.
 
-The optional live check uses the public archive and saves one recording under the ignored build directory. Run `AURA_LIVE=1 ./gradlew :shared:jvmTest` to include it.
+Regular tests use fixtures and local SQLite. Run `./gradlew :shared:liveProviderTest` separately to check production search, paging and media headers. It also saves one public-domain Musopen test recording under the ignored build directory.
 
 See [implementation status](docs/STATUS.md). The following index covers the original design research and proposals.
 

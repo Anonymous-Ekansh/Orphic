@@ -63,7 +63,7 @@ class AndroidEngine(
             elapsed = p.currentPosition.coerceAtLeast(0),
             duration = p.duration.coerceAtLeast(0),
             seekable = p.isCurrentMediaItemSeekable,
-            error = p.playerError?.let { "Playback failed. Retry or choose another track." }
+            error = p.playerError?.userMessage()
         )
         if (!p.isPlaying) ticker?.cancel()
         else if (ticker?.isActive != true) ticker = scope.launch {
@@ -78,11 +78,17 @@ class AndroidEngine(
         val track = entry.track
         val uri = Uri.parse(entry.uri)
         val extras = Bundle().apply {
+            putString("trackId", track.id)
             putString("provider", track.provider)
             putString("availability", track.availability.name)
             putLong("duration", track.durationMs)
+            track.credit?.let {
+                putString("sourcePage", it.page)
+                putString("license", it.license)
+                putString("licenseUrl", it.licenseUrl)
+            }
         }
-        return MediaItem.Builder().setMediaId(track.id)
+        return MediaItem.Builder().setMediaId("${track.provider}:${track.id}")
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
             .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist.name)
                 .setAlbumTitle(track.album?.title).setArtworkUri(track.artwork?.let(Uri::parse))
@@ -91,11 +97,14 @@ class AndroidEngine(
     }
 
     private fun MediaItem.asTrack(): Track = with(mediaMetadata) {
-        Track(mediaId, extras?.getString("provider").orEmpty(), title.toString(), Artist(artist.toString()),
+        Track(extras?.getString("trackId") ?: mediaId, extras?.getString("provider").orEmpty(), title.toString(), Artist(artist.toString()),
             albumTitle?.let { Album(it.toString()) }, extras?.getLong("duration") ?: 0,
             artworkUri?.toString(), Availability.entries.firstOrNull {
                 it.name == extras?.getString("availability")
-            } ?: Availability.MetadataOnly)
+            } ?: Availability.MetadataOnly,
+            credit = extras?.getString("sourcePage")?.let {
+                Credit(it, extras?.getString("license"), extras?.getString("licenseUrl"))
+            })
     }
 
     override fun play(playlist: Playlist, start: Track) {

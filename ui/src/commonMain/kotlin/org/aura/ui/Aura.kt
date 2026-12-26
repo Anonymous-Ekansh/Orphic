@@ -19,6 +19,8 @@ private enum class Tab(val icon: Glyph) { Discover(Glyph.Discover), Library(Glyp
 @Composable
 fun Aura(
     feed: Feed,
+    sources: List<String>,
+    selectSource: (String?) -> Unit,
     search: (String) -> Unit,
     moreResults: () -> Unit,
     library: Page,
@@ -44,7 +46,7 @@ fun Aura(
                     } else {
                         Box(Modifier.weight(1f)) {
                             when (tab) {
-                                Tab.Discover -> Discover(feed, search, moreResults, state, engine)
+                                Tab.Discover -> Discover(feed, sources, selectSource, search, moreResults, state, engine)
                                 Tab.Library -> Library(library, engine, state, add, forget, more)
                                 Tab.Queue -> Queue(state, engine)
                             }
@@ -88,7 +90,7 @@ private fun Library(page: Page, engine: AudioEngine, state: Playback, add: () ->
         }
         items(page.tracks) { track ->
             var menu by remember(track.id) { mutableStateOf(false) }
-            TrackRow(track, state.current?.id == track.id,
+            TrackRow(track, state.current?.id == track.id && state.current?.provider == track.provider,
                 { engine.play(Playlist("Library", page.tracks), track) }) {
                 Box {
                     IconButton({ menu = true }) { Text("•••") }
@@ -131,8 +133,8 @@ internal fun TrackRow(track: Track, active: Boolean, play: () -> Unit, action: @
         Cover(track, Modifier.size(54.dp))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             TrackTitle(track, active, Modifier.fillMaxWidth())
-            if (!playable) Label("${track.provider} · Metadata only", MaterialTheme.colorScheme.error)
-            else Label(track.provider, Violet)
+            SourceCredit(track)
+            if (!playable) Label("Metadata only", MaterialTheme.colorScheme.error)
         }
         action()
     }

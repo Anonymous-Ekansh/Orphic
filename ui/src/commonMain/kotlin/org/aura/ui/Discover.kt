@@ -15,7 +15,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -23,12 +22,12 @@ import androidx.compose.ui.unit.sp
 import org.aura.core.*
 
 @Composable
-internal fun Discover(feed: Feed, search: (String) -> Unit, more: () -> Unit,
+internal fun Discover(feed: Feed, sources: List<String>, selectSource: (String?) -> Unit,
+                      search: (String) -> Unit, more: () -> Unit,
                       state: Playback, engine: AudioEngine) {
     val focus = LocalFocusManager.current
-    val links = LocalUriHandler.current
     val scroll = rememberLazyListState()
-    LaunchedEffect(feed.query) { scroll.scrollToItem(0) }
+    LaunchedEffect(feed.query, feed.source) { scroll.scrollToItem(0) }
     val playlist = Playlist("Discover", feed.tracks)
     fun play(track: Track) {
         focus.clearFocus()
@@ -60,6 +59,20 @@ internal fun Discover(feed: Feed, search: (String) -> Unit, more: () -> Unit,
                 colors = OutlinedTextFieldDefaults.colors(
                     unfocusedContainerColor = Panel, focusedContainerColor = Panel, unfocusedBorderColor = Color.Transparent
                 ))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf(null) + sources) { name ->
+                    FilterChip(selected = feed.source == name, onClick = { selectSource(name) },
+                        label = { Text(name ?: "Top") }, shape = CircleShape)
+                }
+            }
+            val online = when (feed.source) {
+                null -> "Audius"
+                "Device", "Musopen" -> null
+                "Netlabels" -> "Internet Archive"
+                else -> feed.source
+            }
+            Text(online?.let { "Search terms go to $it." } ?: "Search stays on this device.",
+                Modifier.padding(bottom = 12.dp), color = Sub, fontSize = 12.sp)
             if (feed.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             feed.notice?.let {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -71,10 +84,14 @@ internal fun Discover(feed: Feed, search: (String) -> Unit, more: () -> Unit,
         if (feed.query.isBlank()) {
             val feature = feed.tracks.firstOrNull { it.availability == Availability.Stream }
             if (feature != null) item { Spotlight(feature) { play(feature) } }
-            item {
-                Heading("Explore composers", 21, Modifier.padding(top = 20.dp, bottom = 6.dp))
+            if (feed.source != "Device") item {
+                val classical = feed.source == "Musopen"
+                Heading(if (classical) "Explore composers" else "Try a search", 21,
+                    Modifier.padding(top = 20.dp, bottom = 6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("Bach", "Mozart", "Beethoven", "Schubert", "Brahms", "Grieg")) { name ->
+                    val suggestions = if (classical) listOf("Bach", "Mozart", "Beethoven", "Schubert", "Brahms", "Grieg")
+                        else listOf("Lo-fi", "Hip hop", "Pop", "House", "Indie", "Ambient", "Rock", "Jazz")
+                    items(suggestions) { name ->
                         SuggestionChip(onClick = { search(name) }, label = { Text(name) }, shape = CircleShape)
                     }
                 }
@@ -83,18 +100,18 @@ internal fun Discover(feed: Feed, search: (String) -> Unit, more: () -> Unit,
         item {
             Heading(if (feed.query.isBlank()) "Discover" else "Search results", 24,
                 Modifier.padding(top = 18.dp, bottom = 4.dp))
-            Text("Musopen classical recordings on Internet Archive and your imported audio.",
-                fontSize = 13.sp, color = Sub, lineHeight = 18.sp)
-            Text("Musopen   ·   Public Domain Mark 1.0   ↗", color = Violet, fontSize = 13.sp,
-                modifier = Modifier.clickable {
-                    links.openUri("https://archive.org/details/MusopenCollectionAsFlac")
-                }.padding(vertical = 8.dp))
+            if (feed.source == null) {
+                val detail = if (feed.query.isBlank()) "Trending on Audius" else "Audius, your device and Musopen"
+                Text(detail, fontSize = 13.sp, color = Sub, lineHeight = 18.sp)
+            } else if (feed.source == "Netlabels") {
+                Text("Independent releases by artist, album or genre", fontSize = 13.sp, color = Sub)
+            }
             if (feed.tracks.isEmpty() && !feed.loading && feed.notice == null) {
                 Text("No matches in these collections. Try another title or artist.", Modifier.padding(vertical = 24.dp))
             }
         }
         items(feed.tracks, key = { it.provider + ":" + it.id }) { track ->
-            TrackRow(track, state.current?.id == track.id, { play(track) }) {
+            TrackRow(track, state.current?.id == track.id && state.current?.provider == track.provider, { play(track) }) {
                 if (track.availability != Availability.MetadataOnly) {
                     IconButton({ engine.append(track) }) { Symbol(Glyph.Add, "Add to queue", Sub) }
                 }
@@ -109,10 +126,10 @@ internal fun Discover(feed: Feed, search: (String) -> Unit, more: () -> Unit,
 @Composable
 private fun Spotlight(track: Track, play: () -> Unit) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable(onClick = play)) {
-        Artwork(track.title, Modifier.matchParentSize())
+        Cover(track, Modifier.matchParentSize(), 24.dp)
         Column(Modifier.fillMaxWidth().background(Brush.horizontalGradient(
             listOf(Color(0xe3100e20), Color(0x48100e20)))).padding(20.dp)) {
-            Label("IN FOCUS   /   MUSOPEN", Ink)
+            Label("IN FOCUS   /   ${track.provider.uppercase()}", Ink)
             Spacer(Modifier.height(36.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 10.dp)) {

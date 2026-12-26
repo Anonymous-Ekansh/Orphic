@@ -18,8 +18,18 @@ class AuraApp : Application() {
             modules(module {
                 single { AuraDatabase(AndroidSqliteDriver(AuraDatabase.Schema, app, "aura.db")) }
                 single { LocalAudio(app, get()) }
-                single { ArchiveClient(HttpClient(OkHttp) { install(HttpTimeout) }) }
-                single<MusicProvider> { Musopen(get(), System::currentTimeMillis, get<ArchiveClient>()::manifest) }
+                single { HttpClient(OkHttp) { install(HttpTimeout) } }
+                single { ArchiveClient(get()) }
+                single {
+                    val now = System::currentTimeMillis
+                    val audius = Audius(get(), now)
+                    val musopen = Musopen(get(), now, get<ArchiveClient>()::manifest)
+                    Catalogue(
+                        defaults = listOf(audius, get<LocalAudio>().library, musopen),
+                        optional = listOf(Netlabels(get(), now)),
+                        featured = audius
+                    )
+                }
             })
         }
     }

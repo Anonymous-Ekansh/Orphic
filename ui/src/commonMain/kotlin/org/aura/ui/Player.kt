@@ -67,7 +67,7 @@ internal fun NowPlaying(state: Playback, engine: AudioEngine, collapse: () -> Un
         Cover(track, Modifier.widthIn(max = 380.dp).fillMaxWidth().aspectRatio(1f), 24.dp)
         Spacer(Modifier.height(24.dp))
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
-            Label(track.provider.uppercase(), Violet)
+            SourceCredit(track, expanded = true)
             Spacer(Modifier.height(6.dp))
             Heading(track.title, 24)
             Text(track.artist.name, color = Sub, maxLines = 2, overflow = TextOverflow.Ellipsis)

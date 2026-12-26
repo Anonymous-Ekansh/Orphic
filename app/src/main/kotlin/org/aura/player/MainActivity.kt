@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
             val message by model.message.collectAsStateWithLifecycle()
             var expanded by remember { mutableStateOf(false) }
             BackHandler(expanded) { expanded = false }
-            Aura(feed, model::search, model::moreResults, library, playback, model.engine, expanded, { expanded = it },
+            Aura(feed, model.sources, model::selectSource, model::search, model::moreResults, library, playback, model.engine, expanded, { expanded = it },
                 { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
                 message, { model.message.value = null })
         }
@@ -49,9 +49,9 @@ class MainActivity : ComponentActivity() {
 
 class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val local by inject<LocalAudio>()
-    private val providers = listOf(local.library) + getKoin().getAll<MusicProvider>()
-    private val catalogue = Catalogue(providers)
-    val engine = AndroidEngine(app, viewModelScope, providers)
+    private val catalogue by inject<Catalogue>()
+    val sources = catalogue.providers.map { it.name }
+    val engine = AndroidEngine(app, viewModelScope, catalogue.providers)
     val feed = MutableStateFlow(Feed(loading = true))
     private var searching: Job? = null
     val library = MutableStateFlow(Page(emptyList()))
@@ -62,20 +62,21 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun search(query: String) = find(query, null)
 
+    fun selectSource(source: String?) = find(feed.value.query, null, source)
+
     fun moreResults() {
         val current = feed.value
         if (!current.loading && current.next.isNotEmpty()) find(current.query, current)
     }
 
-    private fun find(query: String, previous: Feed?) {
+    private fun find(query: String, previous: Feed?, source: String? = feed.value.source) {
         searching?.cancel()
-        feed.value = (previous ?: Feed(query)).copy(loading = true)
+        feed.value = (previous ?: Feed(query, source = source)).copy(loading = true)
         searching = viewModelScope.launch {
-            if (query.isNotBlank() && previous == null) delay(300)
+            if (query.isNotBlank() && previous == null) delay(450)
             feed.value = withContext(Dispatchers.IO) {
-                val job = coroutineContext.job
-                catalogue.load(query, previous) { partial ->
-                    if (job.isActive) feed.value = partial
+                catalogue.load(query, previous, source) { partial ->
+                    withContext(Dispatchers.Main.immediate) { feed.value = partial }
                 }
             }
         }
@@ -83,7 +84,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun refresh() {
         load(0)
-        if (feed.value.query.isNotBlank()) search(feed.value.query)
+        if (feed.value.query.isNotBlank() || feed.value.source == local.library.name) search(feed.value.query)
     }
     fun more() { library.value.next?.let(::load) }
 
