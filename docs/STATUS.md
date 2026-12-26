@@ -151,3 +151,10 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Tap Now playing to change speed, set a sleep timer, inspect signal path or view source credits. Active values stay visible in the player.
 
 - Light mode keeps an even dark edge under the Home artwork. Full-bleed playback has a stronger theme-aware backdrop behind the title and controls.
+
+### Android review
+
+- 49 deterministic JVM tests passed. The API 32 emulator passed PlaybackTest with synthetic loopback audio, including seek, background playback, automatic transition, refusal and recovery.
+- Compared Home, Search and Library with the official YumaPlayer FOSS release. Rechecked dark and light modes, mini-player, both artwork styles, dock drag, swipe to expand queue and collapse player, playback tools, local WAV seek and pause, short and long queues, playlists, artist groups, provider album grids, album details and back navigation. Back restored the same album grid position.
+- The local WAV exercised the missing-lyrics view. Timed lyric highlighting was not visually verified. No live provider test suite was run.
+- Emulator captures are local build artifacts in `build/orphic-review/`. Test tones may appear in emulator history. No third-party media is bundled with the app.
