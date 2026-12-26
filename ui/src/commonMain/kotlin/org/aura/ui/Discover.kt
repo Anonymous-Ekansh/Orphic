@@ -96,11 +96,16 @@ import org.aura.core.*
     Box(Modifier.fillMaxWidth()) {
         HorizontalPager(pager, modifier = Modifier.fillMaxWidth()) { index ->
             val track = tracks[index]
-            Box(Modifier.fillMaxWidth().heightIn(max = 430.dp).aspectRatio(1.02f)) {
-                Cover(track, Modifier.matchParentSize(), RectangleShape)
+            Box(Modifier.fillMaxWidth().heightIn(max = 430.dp).aspectRatio(1.03f).clip(RectangleShape)) {
+                Cover(track, Modifier.matchParentSize().graphicsLayer {
+                    if (track.provider == "YouTube") {
+                        scaleX = 1.34f
+                        scaleY = 1.34f
+                    }
+                }, RectangleShape)
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.75f),
-                    0.32f to Color.Transparent,
+                    0f to Color.Black.copy(alpha = 0.84f),
+                    0.34f to Color.Transparent,
                     0.65f to Color.Black.copy(alpha = 0.65f),
                     0.91f to Color.Black.copy(alpha = 0.93f),
                     1f to p.bg,
@@ -117,7 +122,7 @@ import org.aura.core.*
             }
         }
         Row(Modifier.padding(horizontal = Gut, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Brand()
+            Brand(overArt = true)
             Spacer(Modifier.weight(1f))
             Tool(Glyph.Gear, "Settings", Color.White, action = settings)
         }
@@ -403,32 +408,32 @@ import org.aura.core.*
         if (landing) {
             if (recent.isNotEmpty()) item {
                 Column(Modifier.padding(horizontal = Gut)) {
-                Section("Keep listening")
-                Shelf(recent, current) { a.engine.play(Playlist("Recent", recent), it) }
+                    Section("Keep listening")
+                    Shelf(recent, current) { a.engine.play(Playlist("Recent", recent), it) }
                 }
             }
             if (feed.collections.isNotEmpty()) item {
                 Column(Modifier.padding(horizontal = Gut)) {
-                Section("Playlist picks")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(feed.collections, key = { it.url }) { c ->
-                        Column(
-                            Modifier.width(136.dp).pressScale(target = 0.96f) { open(c) },
-                        ) {
-                            Sleeve(c.artwork, c.title, Modifier.size(136.dp), shape = EdgeCover)
-                            Text(
-                                c.title,
-                                color = p.ink,
-                                modifier = Modifier.padding(top = 8.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                            )
-                            Label(c.provider, p.sub.copy(alpha = 0.85f), Modifier.padding(top = 1.dp))
+                    Section("Playlist picks")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(feed.collections, key = { it.url }) { c ->
+                            Column(
+                                Modifier.width(136.dp).pressScale(target = 0.96f) { open(c) },
+                            ) {
+                                Sleeve(c.artwork, c.title, Modifier.size(136.dp), shape = EdgeCover)
+                                Text(
+                                    c.title,
+                                    color = p.ink,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                )
+                                Label(c.provider, p.sub.copy(alpha = 0.85f), Modifier.padding(top = 1.dp))
+                            }
                         }
                     }
-                }
                 }
             }
         } else {
@@ -461,12 +466,29 @@ import org.aura.core.*
                 Spacer(Modifier.height(8.dp))
             }
         }
-        if (landing && feed.tracks.isNotEmpty()) item { Box(Modifier.padding(horizontal = Gut)) { Section("In rotation") } }
-        itemsIndexed(feed.tracks, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
-            Box(Modifier.padding(horizontal = if (landing) Gut else 0.dp)) {
-                TrackRow(t, t.sameAs(current), { play(t) }, pos = segmentPos(idx, feed.tracks.size))
+        val picks = if (landing && feed.tracks.size >= 6) feed.tracks.take(9) else emptyList()
+        if (picks.isNotEmpty()) item {
+            Column(Modifier.padding(horizontal = Gut)) {
+                Section("Quick picks")
+                val pages = picks.chunked(3)
+                val pager = rememberPagerState { pages.size }
+                HorizontalPager(pager, pageSpacing = 16.dp, contentPadding = PaddingValues(end = 22.dp),
+                    verticalAlignment = Alignment.Top) { page ->
+                    Column {
+                        pages[page].forEach { track ->
+                            TrackRow(track, track.sameAs(current), { play(track) })
+                        }
+                    }
+                }
             }
-            if (idx < feed.tracks.lastIndex) Spacer(Modifier.height(SegmentGap))
+        }
+        val rows = feed.tracks.drop(picks.size)
+        if (landing && rows.isNotEmpty()) item { Box(Modifier.padding(horizontal = Gut)) { Section("In rotation") } }
+        itemsIndexed(rows, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
+            Box(Modifier.padding(horizontal = if (landing) Gut else 0.dp)) {
+                TrackRow(t, t.sameAs(current), { play(t) }, pos = segmentPos(idx, rows.size))
+            }
+            if (idx < rows.lastIndex) Spacer(Modifier.height(SegmentGap))
         }
         if (feed.next.isNotEmpty()) item {
             Box(Modifier.fillMaxWidth().padding(top = 14.dp), contentAlignment = Alignment.Center) {

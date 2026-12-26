@@ -135,3 +135,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Lyrics expand into a full-height reader with compact transport, line seeking, sharing and motion-aware scrolling.
 
 - Swipe the cover left or right to change tracks, up for queue and down to collapse. Secondary controls scroll on narrow screens.
+
+- Home uses a compact brand lockup over artwork and groups the first nine catalogue rows into swipeable pages on larger feeds.

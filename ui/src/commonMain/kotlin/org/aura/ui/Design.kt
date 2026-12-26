@@ -346,20 +346,20 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
 }
 
 // Draw directly from the supplied brand sheet; tint the white lettering to dark ink on Light theme.
-@Composable internal fun Brand() {
-    val dark = O.dark
+@Composable internal fun Brand(overArt: Boolean = false) {
+    val dark = O.dark || overArt
     val sheet = imageResource(Res.drawable.orphic)
     val note = imageResource(Res.drawable.note)
     val p = O
     if (dark) {
-        Canvas(Modifier.size(147.dp, 38.dp).semantics { contentDescription = "Orphic" }) {
+        Canvas(Modifier.size(111.dp, 30.dp).semantics { contentDescription = "Orphic" }) {
             drawImage(
                 note, IntOffset(317, 252), IntSize(390, 520), IntOffset(0, 3.dp.roundToPx()),
-                IntSize(24.dp.roundToPx(), 32.dp.roundToPx()), filterQuality = FilterQuality.Medium,
+                IntSize(18.dp.roundToPx(), 24.dp.roundToPx()), filterQuality = FilterQuality.Medium, blendMode = BlendMode.Screen,
             )
             drawImage(
-                sheet, IntOffset(1188, 340), IntSize(864, 210), IntOffset(34.dp.roundToPx(), 6.dp.roundToPx()),
-                IntSize(113.dp.roundToPx(), 28.dp.roundToPx()), filterQuality = FilterQuality.Medium,
+                sheet, IntOffset(1188, 340), IntSize(864, 210), IntOffset(26.dp.roundToPx(), 5.dp.roundToPx()),
+                IntSize(85.dp.roundToPx(), 21.dp.roundToPx()), filterQuality = FilterQuality.Medium, blendMode = BlendMode.Screen,
             )
         }
     } else {
