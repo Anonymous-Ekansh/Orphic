@@ -40,6 +40,25 @@ class InnerTubeParsingTest {
         assertEquals(21540L, InnerTubeJson.expiresInSeconds(root))
     }
 
+    @Test fun audioFormatsRespectQualityAndParseLoudness() {
+        val root = obj(
+            """
+            {
+              "playerConfig":{"audioConfig":{"loudnessDb":-4.2}},
+              "streamingData":{"adaptiveFormats":[
+                {"itag":251,"mimeType":"audio/webm; codecs=\"opus\"","bitrate":170436,"url":"https://media/251"},
+                {"itag":140,"mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":131154,"url":"https://media/140"},
+                {"itag":249,"mimeType":"audio/webm; codecs=\"opus\"","bitrate":70811,"url":"https://media/249"}
+              ]}
+            }
+            """.trimIndent()
+        )
+        assertEquals(listOf(251, 140, 249), InnerTubeJson.audioFormats(root, AudioQuality.High).map { it.itag })
+        assertEquals(140, InnerTubeJson.audioFormats(root, AudioQuality.Balanced).first().itag)
+        assertEquals(249, InnerTubeJson.audioFormats(root, AudioQuality.DataSaver).first().itag)
+        assertEquals(-4.2f, InnerTubeJson.loudnessDb(root))
+    }
+
     @Test fun searchParsesCompactVideoResults() {
         val root = obj(
             """

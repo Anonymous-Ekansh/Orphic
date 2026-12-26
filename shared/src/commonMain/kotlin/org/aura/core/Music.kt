@@ -87,6 +87,40 @@ fun Playlist.resolveQueue(providers: Map<String, MusicProvider>, start: Track): 
 
 enum class Repeat { Off, All, One }
 
+data class AudioSignal(
+    val codec: String? = null,
+    val mimeType: String? = null,
+    val bitrateKbps: Int? = null,
+    val sampleRateHz: Int? = null,
+    val channels: Int? = null,
+    val sourceClient: String? = null,
+    val loudnessDb: Float? = null,
+    val audioSessionId: Int = 0,
+) {
+    val isLossless: Boolean
+        get() = mimeType?.lowercase()?.let {
+            it.contains("flac") || it.contains("alac") || it.contains("wav") || it.contains("raw")
+        } == true
+
+    fun badge(): String? {
+        val label = when {
+            codec?.contains("opus", true) == true || mimeType?.contains("opus", true) == true -> "OPUS"
+            codec?.contains("flac", true) == true || mimeType?.contains("flac", true) == true -> "FLAC"
+            mimeType?.contains("wav", true) == true -> "PCM"
+            codec?.contains("mp4a", true) == true || mimeType?.contains("mp4", true) == true -> "AAC"
+            mimeType?.contains("mpeg", true) == true -> "MP3"
+            mimeType?.contains("vorbis", true) == true -> "OGG"
+            else -> return null
+        }
+        val kbps = bitrateKbps?.takeIf { it > 0 }?.let { "$it kbps" }
+        val khz = sampleRateHz?.takeIf { it > 0 }?.let {
+            val v = it / 1000.0
+            if (v % 1.0 == 0.0) "${v.toInt()} kHz" else "${((v * 10).toInt()) / 10.0} kHz"
+        }
+        return listOfNotNull(label, kbps ?: khz).joinToString(" · ")
+    }
+}
+
 data class Playback(
     val queue: List<Track> = emptyList(),
     val index: Int = 0,
@@ -98,6 +132,7 @@ data class Playback(
     val shuffle: Boolean = false,
     val repeat: Repeat = Repeat.Off,
     val error: String? = null,
+    val signal: AudioSignal = AudioSignal(),
 ) {
     val current get() = queue.getOrNull(index)
 }
@@ -116,5 +151,6 @@ interface AudioEngine {
     fun repeat()
     fun pause() {}
     fun setSpeed(rate: Float) {}
+    fun setPitch(pitch: Float) {}
     fun setSkipSilence(enabled: Boolean) {}
 }

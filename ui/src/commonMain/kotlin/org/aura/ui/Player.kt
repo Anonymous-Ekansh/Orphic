@@ -205,6 +205,7 @@ private fun OrphicSeekBar(
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var pickSpeed by remember { mutableStateOf(false) }
     var pickSleep by remember { mutableStateOf(false) }
+    var showSignal by remember { mutableStateOf(false) }
     var previewMs by remember(track.id, track.provider) { mutableStateOf<Long?>(null) }
     val displayTime = previewMs ?: state.elapsed
     val fullBleed = s.playerStyle == PlayerStyle.FullBleed && !showLyrics
@@ -232,6 +233,9 @@ private fun OrphicSeekBar(
             onSelect = { actions.setSleepTimer(it) },
             onDismiss = { pickSleep = false },
         )
+    }
+    if (showSignal) {
+        SignalSheet(track, state.signal) { showSignal = false }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -550,6 +554,23 @@ private fun OrphicSeekBar(
                                 }
                             }
                         }
+                        state.signal.badge()?.let { badge ->
+                            Box(
+                                Modifier
+                                    .pressScale(target = 0.96f) { showSignal = true }
+                                    .glassCard(SegmentPos.Single, active = state.signal.isLossless, shape = EdgePill)
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    badge,
+                                    color = if (state.signal.isLossless) p.limeInk else p.sub,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                        }
                         Spacer(Modifier.weight(1f))
                         SourceCredit(track)
                     }
@@ -570,6 +591,64 @@ private fun OrphicSeekBar(
                     Spacer(Modifier.height(22.dp))
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun SignalSheet(track: Track?, signal: AudioSignal, onDismiss: () -> Unit) {
+    val p = O
+    val rows = buildList {
+        add("Source" to (track?.provider ?: "Idle"))
+        signal.sourceClient?.let { add("Stream client" to it) }
+        add("Quality class" to if (signal.mimeType == null) "Waiting for decoder" else if (signal.isLossless) "Lossless" else "Lossy")
+        signal.mimeType?.let { add("Container / MIME" to it) }
+        signal.codec?.let { add("Codec" to it) }
+        signal.bitrateKbps?.takeIf { it > 0 }?.let { add("Bitrate" to "$it kbps") }
+        signal.sampleRateHz?.takeIf { it > 0 }?.let { add("Sample rate" to "$it Hz") }
+        signal.channels?.takeIf { it > 0 }?.let { add("Channels" to if (it == 2) "Stereo (2)" else if (it == 1) "Mono (1)" else "$it") }
+        signal.loudnessDb?.let {
+            val formatted = "${((it * 10).toInt()) / 10.0} dB"
+            add("Source loudness" to formatted)
+        }
+        if (signal.audioSessionId > 0) add("Audio session" to "#${signal.audioSessionId}")
+    }
+    ModalBottomSheet(
+        onDismiss,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = p.sheetBg,
+        contentColor = p.ink,
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.32f), EdgePill))
+        },
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Gut, vertical = 6.dp)) {
+            Heading("Signal path", 22)
+            Spacer(Modifier.height(4.dp))
+            Label("Reported directly by the active audio decoder.", p.sub)
+            Spacer(Modifier.height(14.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                rows.forEachIndexed { idx, (k, v) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .glassCard(segmentPos(idx, rows.size))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        Arrangement.SpaceBetween,
+                        Alignment.CenterVertically,
+                    ) {
+                        Text(k, color = p.sub, fontSize = 13.sp)
+                        Text(
+                            v,
+                            color = if (k == "Quality class" && signal.isLossless) p.limeInk else p.ink,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(22.dp))
         }
     }
 }

@@ -740,7 +740,7 @@ import org.aura.core.*
     }
 }
 
-@Composable internal fun Settings(darkTheme: Boolean, motion: Boolean, back: () -> Unit) {
+@Composable internal fun Settings(darkTheme: Boolean, motion: Boolean, state: Playback, back: () -> Unit) {
     val p = O
     val a = LocalActions.current
     val s = a.saved
@@ -750,7 +750,10 @@ import org.aura.core.*
     var pickMotion by remember { mutableStateOf(false) }
     var pickStyle by remember { mutableStateOf(false) }
     var pickSpeed by remember { mutableStateOf(false) }
+    var pickPitch by remember { mutableStateOf(false) }
+    var pickQuality by remember { mutableStateOf(false) }
     var pickSleep by remember { mutableStateOf(false) }
+    var showSignal by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
 
     if (pickTheme) {
@@ -797,6 +800,27 @@ import org.aura.core.*
             onSelect = { rate -> a.change { it.copy(playbackSpeed = rate) } },
             onDismiss = { pickSpeed = false },
         )
+    }
+    if (pickPitch) {
+        OptionSheet(
+            title = "Pitch",
+            items = PlaybackPitches.map { it to "${it}×" },
+            selected = s.playbackPitch,
+            onSelect = { pitch -> a.change { it.copy(playbackPitch = pitch) } },
+            onDismiss = { pickPitch = false },
+        )
+    }
+    if (pickQuality) {
+        OptionSheet(
+            title = "Streaming quality",
+            items = AudioQuality.entries.map { it to it.label },
+            selected = s.audioQuality,
+            onSelect = { q -> a.change { it.copy(audioQuality = q) } },
+            onDismiss = { pickQuality = false },
+        )
+    }
+    if (showSignal) {
+        SignalSheet(state.current, state.signal) { showSignal = false }
     }
     if (pickSleep) {
         OptionSheet(
@@ -897,15 +921,31 @@ import org.aura.core.*
             )
         }
 
-        Section("Playback")
+        Section("Playback & audio")
         Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+            SettingsValueRow(
+                icon = Glyph.Bars,
+                title = "Streaming quality",
+                subtitle = "Preferred bitrate for online streams.",
+                value = s.audioQuality.label,
+                pos = SegmentPos.First,
+                onClick = { pickQuality = true },
+            )
             SettingsValueRow(
                 icon = Glyph.Speed,
                 title = "Playback speed",
                 subtitle = "Adjust tempo without changing pitch.",
                 value = "${s.playbackSpeed}×",
-                pos = SegmentPos.First,
+                pos = SegmentPos.Middle,
                 onClick = { pickSpeed = true },
+            )
+            SettingsValueRow(
+                icon = Glyph.Spark,
+                title = "Pitch",
+                subtitle = "Shift tone independently from speed.",
+                value = "${s.playbackPitch}×",
+                pos = SegmentPos.Middle,
+                onClick = { pickPitch = true },
             )
             SettingsSwitchRow(
                 icon = Glyph.Volume,
@@ -920,8 +960,22 @@ import org.aura.core.*
                 title = "Sleep timer",
                 subtitle = "Automatically pause when timer ends.",
                 value = a.sleepTimer.label,
-                pos = SegmentPos.Last,
+                pos = SegmentPos.Middle,
                 onClick = { pickSleep = true },
+            )
+            SettingsValueRow(
+                icon = Glyph.Bars,
+                title = "System equalizer",
+                subtitle = "Open Android audio effects panel.",
+                pos = SegmentPos.Middle,
+                onClick = a.openSystemEq,
+            )
+            SettingsValueRow(
+                icon = Glyph.CardView,
+                title = "Signal path",
+                subtitle = state.signal.badge() ?: "Codec, bitrate and sample rate.",
+                pos = SegmentPos.Last,
+                onClick = { showSignal = true },
             )
         }
 

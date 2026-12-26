@@ -28,7 +28,15 @@ enum class SleepTimer(val label: String, val minutes: Int?) {
     EndOfTrack("End of track", -1),
 }
 
+@kotlinx.serialization.Serializable
+enum class AudioQuality(val label: String) {
+    High("High"),
+    Balanced("Balanced"),
+    DataSaver("Data saver"),
+}
+
 val PlaybackSpeeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+val PlaybackPitches = listOf(0.75f, 0.85f, 1.0f, 1.15f, 1.25f, 1.5f)
 
 @kotlinx.serialization.Serializable
 enum class LibrarySort(val label: String) {
@@ -62,6 +70,8 @@ data class Listening(
     val inlineLyrics: Boolean = true,
     val skipSilence: Boolean = false,
     val playbackSpeed: Float = 1.0f,
+    val playbackPitch: Float = 1.0f,
+    val audioQuality: AudioQuality = AudioQuality.High,
     val pauseHistory: Boolean = false,
 ) {
     fun favourite(track: Track) = favourites.any(track::sameAs)

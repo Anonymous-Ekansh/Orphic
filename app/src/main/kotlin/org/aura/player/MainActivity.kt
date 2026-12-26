@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.database.ContentObserver
+import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -73,6 +74,17 @@ class MainActivity : ComponentActivity() {
                 { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
+                openSystemEq = {
+                    val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                        putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                        putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                        val session = playback.signal.audioSessionId
+                        if (session > 0) putExtra(AudioEffect.EXTRA_AUDIO_SESSION, session)
+                    }
+                    runCatching { startActivity(intent) }.onFailure {
+                        model.message.value = "No system equalizer found on this device."
+                    }
+                },
             )
         }
     }
@@ -175,6 +187,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         withContext(Dispatchers.IO) { store.write(updated) }
                         listening.value = updated
                         if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
+                        if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
+                        if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
                         if (updated.skipSilence != previous.skipSilence) engine.setSkipSilence(updated.skipSilence)
                     }
                 } catch (cancel: CancellationException) {
@@ -201,6 +215,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     val loaded = ready.await()
                     listening.value = loaded
                     engine.setSpeed(loaded.playbackSpeed)
+                    engine.setPitch(loaded.playbackPitch)
+                    youtube.audioQuality = loaded.audioQuality
                     engine.setSkipSilence(loaded.skipSilence)
                 } catch (cancel: CancellationException) {
                     throw cancel

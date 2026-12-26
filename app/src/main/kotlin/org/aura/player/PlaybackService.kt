@@ -9,9 +9,11 @@ import android.os.Bundle
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -23,15 +25,20 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
 import org.aura.core.Album
 import org.aura.core.Artist
+import org.aura.core.AudioSignal
 import org.aura.core.Availability
 import org.aura.core.BROWSER_USER_AGENT
+import org.aura.core.ResolvedStream
 import org.aura.core.SpotifyProvider
 import org.aura.core.StreamFailure
 import org.aura.core.Track
 import org.aura.core.YouTubeProvider
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 class PlaybackService : MediaSessionService() {
@@ -39,6 +46,7 @@ class PlaybackService : MediaSessionService() {
     private var connectivity: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val lastNetworkId = AtomicReference<String?>(null)
+    private val streamMeta = ConcurrentHashMap<String, ResolvedStream>()
 
     override fun onCreate() {
         super.onCreate()
@@ -59,6 +67,7 @@ class PlaybackService : MediaSessionService() {
                     if (stream == null) {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
                     }
+                    streamMeta["${YouTubeProvider.NAME}:$id"] = stream
                     spec.buildUpon()
                         .setUri(Uri.parse(stream.url))
                         .setHttpRequestHeaders(stream.headers)
@@ -80,6 +89,7 @@ class PlaybackService : MediaSessionService() {
                     if (stream == null) {
                         throw StreamException(spotify.failure(id) ?: StreamFailure.NoMatch)
                     }
+                    streamMeta["${SpotifyProvider.NAME}:$id"] = stream
                     spec.buildUpon()
                         .setUri(Uri.parse(stream.url))
                         .setHttpRequestHeaders(stream.headers)
@@ -99,9 +109,36 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        fun publishSignal(exo: ExoPlayer) {
+            val mediaId = exo.currentMediaItem?.mediaId
+            val meta = mediaId?.let(streamMeta::get)
+            val fmt = exo.audioFormat
+            val bitrateKbps = when {
+                fmt != null && fmt.bitrate > 0 -> fmt.bitrate / 1000
+                fmt != null && fmt.averageBitrate > 0 -> fmt.averageBitrate / 1000
+                meta != null && meta.bitrateBps > 0 -> (meta.bitrateBps / 1000L).toInt()
+                else -> null
+            }
+            mutableSignal.value = AudioSignal(
+                codec = fmt?.codecs,
+                mimeType = fmt?.sampleMimeType ?: meta?.mimeType?.substringBefore(';'),
+                bitrateKbps = bitrateKbps,
+                sampleRateHz = fmt?.sampleRate?.takeIf { it != Format.NO_VALUE && it > 0 },
+                channels = fmt?.channelCount?.takeIf { it != Format.NO_VALUE && it > 0 },
+                sourceClient = meta?.client,
+                loudnessDb = meta?.loudnessDb,
+                audioSessionId = exo.audioSessionId,
+            )
+        }
         // Handle HTTP stream failures inside the service so caches and client cooldowns stay
         // accurate even when the UI activity is stopped or backgrounded.
         player.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) = publishSignal(player)
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = publishSignal(player)
+            override fun onAudioSessionIdChanged(audioSessionId: Int) = publishSignal(player)
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) publishSignal(player)
+            }
             override fun onPlayerError(error: PlaybackException) {
                 val item = player.currentMediaItem ?: return
                 val extras = item.mediaMetadata.extras
@@ -194,6 +231,8 @@ class PlaybackService : MediaSessionService() {
     companion object {
         const val CMD_SKIP_SILENCE = "org.aura.player.SKIP_SILENCE"
         const val ARG_ENABLED = "enabled"
+        private val mutableSignal = MutableStateFlow(AudioSignal())
+        val activeSignal = mutableSignal.asStateFlow()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session

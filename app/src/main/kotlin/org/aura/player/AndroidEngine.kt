@@ -7,6 +7,7 @@ import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
@@ -28,18 +29,24 @@ class AndroidEngine(
     private var ticker: Job? = null
     private var pending: (() -> Unit)? = null
     private var desiredSpeed: Float = 1.0f
+    private var desiredPitch: Float = 1.0f
     private var desiredSkipSilence: Boolean = false
     private val connection = MediaController.Builder(
         context, SessionToken(context, ComponentName(context, PlaybackService::class.java))
     ).buildAsync()
 
     init {
+        scope.launch {
+            PlaybackService.activeSignal.collect { signal ->
+                playback.value = playback.value.copy(signal = signal)
+            }
+        }
         connection.addListener({
             if (scope.isActive) {
                 try {
                     player = connection.get().also {
                         it.addListener(this)
-                        it.setPlaybackSpeed(desiredSpeed)
+                        it.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
                         applySkipSilence(it, desiredSkipSilence)
                     }
                     sync()
@@ -90,7 +97,8 @@ class AndroidEngine(
             seekable = p.isCurrentMediaItemSeekable,
             shuffle = p.shuffleModeEnabled,
             repeat = repeat,
-            error = p.playerError?.userMessage()
+            error = p.playerError?.userMessage(),
+            signal = PlaybackService.activeSignal.value,
         )
         if (!p.isPlaying) ticker?.cancel()
         else if (ticker?.isActive != true) ticker = scope.launch {
@@ -245,7 +253,12 @@ class AndroidEngine(
 
     override fun setSpeed(rate: Float) {
         desiredSpeed = rate.coerceIn(0.5f, 2.5f)
-        player?.setPlaybackSpeed(desiredSpeed)
+        player?.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
+    }
+
+    override fun setPitch(pitch: Float) {
+        desiredPitch = pitch.coerceIn(0.5f, 2.0f)
+        player?.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
     }
 
     override fun setSkipSilence(enabled: Boolean) {

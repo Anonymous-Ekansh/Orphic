@@ -154,6 +154,7 @@ class YouTubeProvider(
     private val data = ConcurrentHashMap<String, TrackData>()
     private val relatedCache = ConcurrentHashMap<String, Pair<Long, List<Track>>>()
     private val failures = ConcurrentHashMap<String, StreamFailure>()
+    @Volatile var audioQuality: AudioQuality = AudioQuality.High
 
     init {
         NewPipe.init(KtorDownloader(client), Localization("en", "IN"))
@@ -440,7 +441,7 @@ class YouTubeProvider(
             }
             data.remove(id)
             val stream = try {
-                withContext(Dispatchers.IO) { playback.resolve(id) }
+                withContext(Dispatchers.IO) { playback.resolve(id, audioQuality) }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {

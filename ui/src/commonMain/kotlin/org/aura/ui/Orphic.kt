@@ -32,6 +32,7 @@ internal class Actions(
     val engine: AudioEngine,
     val sleepTimer: SleepTimer,
     val setSleepTimer: (SleepTimer) -> Unit,
+    val openSystemEq: () -> Unit,
     val options: (Track, String?) -> Unit,
 )
 
@@ -68,6 +69,7 @@ fun Orphic(
     related: List<Track>,
     message: String?,
     dismiss: () -> Unit,
+    openSystemEq: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -77,8 +79,8 @@ fun Orphic(
     val screens = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val actions = remember(listening, engine, sleepTimer) {
-        Actions(listening, change, engine, sleepTimer, setSleepTimer) { track, from ->
+    val actions = remember(listening, engine, sleepTimer, openSystemEq) {
+        Actions(listening, change, engine, sleepTimer, setSleepTimer, openSystemEq) { track, from ->
             origin = from
             options = track
         }
@@ -147,7 +149,7 @@ fun Orphic(
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 // Main scrollable content flows smoothly behind the floating glass dock.
-                                if (settings) Settings(darkTheme, motionAllowed) { settings = false }
+                                if (settings) Settings(darkTheme, effectiveMotion, state) { settings = false }
                                 else screens.SaveableStateProvider(tab.name) {
                                     when (tab) {
                                         Tab.Home, Tab.Search -> Discover(

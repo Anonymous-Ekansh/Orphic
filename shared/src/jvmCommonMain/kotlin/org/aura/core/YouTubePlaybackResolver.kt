@@ -89,6 +89,9 @@ data class ResolvedStream(
     val expiresAtMs: Long,
     val itag: Int,
     val client: String,
+    val bitrateBps: Long = 0L,
+    val mimeType: String? = null,
+    val loudnessDb: Float? = null,
 ) {
     override fun toString() = "ResolvedStream(itag=$itag, client=$client)"
 }
@@ -112,7 +115,7 @@ class YouTubePlaybackResolver(
         sink("stage=$stage ref=*$ref client=$client status=${status ?: "-"} itag=${itag ?: "-"} failure=${failure?.name ?: "-"}")
     }
 
-    suspend fun resolve(videoId: String): ResolvedStream {
+    suspend fun resolve(videoId: String, quality: AudioQuality = AudioQuality.High): ResolvedStream {
         val initialVisitorAgeStale = session.isVisitorOlderThan(STALE_VISITOR_REFRESH_MS)
         var visitor = session.visitorData()
         var visitorRefreshedForBot = false
@@ -198,7 +201,8 @@ class YouTubePlaybackResolver(
                 log("player_mismatch", videoId, label, failure = StreamFailure.Missing)
                 throw ProviderFailureException(StreamFailure.Missing)
             }
-            val formats = InnerTubeJson.audioFormats(response)
+            val formats = InnerTubeJson.audioFormats(response, quality)
+            val loudness = InnerTubeJson.loudnessDb(response)
             if (formats.isEmpty()) {
                 log("formats_empty", videoId, label, failure = StreamFailure.NoAudio)
                 throw ProviderFailureException(StreamFailure.NoAudio)
@@ -219,7 +223,16 @@ class YouTubePlaybackResolver(
                 val probeResult = probe(url, headers, videoId, label, format.itag, probeRange)
                 if (probeResult == null) {
                     log("probe_ok", videoId, label, status = 206, itag = format.itag)
-                    return ResolvedStream(url, headers, expiry, format.itag, label)
+                    return ResolvedStream(
+                        url = url,
+                        headers = headers,
+                        expiresAtMs = expiry,
+                        itag = format.itag,
+                        client = label,
+                        bitrateBps = format.bitrate,
+                        mimeType = format.mimeType,
+                        loudnessDb = loudness,
+                    )
                 }
                 val (httpStatus, failure) = probeResult
                 if (httpStatus != null && httpStatus in RETRYABLE_CDN_STATUSES) {

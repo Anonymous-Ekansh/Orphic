@@ -279,10 +279,10 @@ internal object InnerTubeJson {
         val approxDurationMs: Long?,
     )
 
-    fun audioFormats(root: JsonObject): List<AudioFormat> {
+    fun audioFormats(root: JsonObject, quality: AudioQuality = AudioQuality.High): List<AudioFormat> {
         val streaming = root["streamingData"] as? JsonObject ?: return emptyList()
         val formats = streaming["adaptiveFormats"] as? JsonArray ?: return emptyList()
-        return formats.mapNotNull { element ->
+        val parsed = formats.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             val mime = str(obj, "mimeType") ?: return@mapNotNull null
             if (!mime.startsWith("audio/", ignoreCase = true)) return@mapNotNull null
@@ -298,12 +298,27 @@ internal object InnerTubeJson {
                 contentLength = str(obj, "contentLength")?.toLongOrNull(),
                 approxDurationMs = str(obj, "approxDurationMs")?.toLongOrNull(),
             )
-        }.sortedWith(
-            compareByDescending<AudioFormat> { it.url != null }
+        }
+        val comparator = when (quality) {
+            AudioQuality.High -> compareByDescending<AudioFormat> { it.url != null }
                 .thenByDescending { it.bitrate }
                 .thenByDescending { it.mimeType.contains("opus", ignoreCase = true) }
-                .thenBy { it.itag },
-        )
+                .thenBy { it.itag }
+            AudioQuality.Balanced -> compareByDescending<AudioFormat> { it.url != null }
+                .thenByDescending { it.bitrate in 70_000L..140_000L }
+                .thenBy { kotlin.math.abs(it.bitrate - 110_000L) }
+                .thenBy { it.itag }
+            AudioQuality.DataSaver -> compareByDescending<AudioFormat> { it.url != null }
+                .thenBy { it.bitrate }
+                .thenBy { it.itag }
+        }
+        return parsed.sortedWith(comparator)
+    }
+
+    /** Extracts YouTube's reported loudness offset in dB (`playerConfig.audioConfig.loudnessDb`). */
+    fun loudnessDb(root: JsonObject): Float? {
+        val config = (root["playerConfig"] as? JsonObject)?.get("audioConfig") as? JsonObject ?: return null
+        return (config["loudnessDb"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
     }
 
     fun expiresInSeconds(root: JsonObject): Long? =
