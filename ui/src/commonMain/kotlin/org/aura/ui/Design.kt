@@ -9,6 +9,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -405,19 +407,6 @@ internal enum class Glyph {
     }
 }
 
-@Composable internal fun IconBadge(icon: Glyph, tint: Color = O.ink, bg: Color = O.raised, size: Dp = 40.dp) {
-    Box(
-        Modifier
-            .size(size)
-            .clip(RoundedCornerShape(13.dp))
-            .background(bg)
-            .border(0.75.dp, O.hairline, RoundedCornerShape(13.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Symbol(icon, tint = tint, size = size * 0.50f)
-    }
-}
-
 @Composable internal fun Symbol(icon: Glyph, description: String = "", tint: Color = O.ink, size: Dp = 24.dp) {
     Canvas(
         Modifier.size(size).then(
@@ -782,29 +771,25 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
     Row(
         Modifier
             .fillMaxWidth()
-            .pressScale(target = 0.98f) { onChange(!checked) }
             .glassCard(pos)
+            .toggleable(checked, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconBadge(icon, tint = if (checked) p.limeInk else p.sub, bg = p.raised)
+        Symbol(icon, tint = if (checked) p.limeInk else p.sub, size = 22.dp)
         Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
-            Text(title, color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = p.sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            modifier = Modifier.semantics { contentDescription = title },
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = p.onLime,
-                checkedTrackColor = p.lime,
-                checkedBorderColor = p.lime,
-                uncheckedThumbColor = p.sub,
-                uncheckedTrackColor = p.raised,
-                uncheckedBorderColor = p.hairlineStrong,
-            ),
-        )
+        val position by animateFloatAsState(if (checked) 1f else 0f,
+            tween(if (LocalMotion.current) 160 else 0), label = "switchPosition")
+        Canvas(Modifier.size(42.dp, 24.dp)) {
+            val radius = size.height / 2f
+            val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - position else position
+            drawRoundRect(lerp(p.raised, p.lime, position), cornerRadius = CornerRadius(radius))
+            drawCircle(lerp(p.sub, p.onLime, position), radius - 3.dp.toPx(),
+                Offset(radius + (size.width - size.height) * fraction, radius))
+        }
     }
 }
 
@@ -829,9 +814,9 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconBadge(icon, tint = if (enabled) p.limeInk else p.sub.copy(alpha = 0.5f), bg = p.raised)
+        Symbol(icon, tint = if (enabled) p.limeInk else p.sub.copy(alpha = 0.5f), size = 22.dp)
         Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
-            Text(title, color = if (enabled) p.ink else p.sub, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = if (enabled) p.ink else p.sub, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = p.sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
         }
         if (value != null) {

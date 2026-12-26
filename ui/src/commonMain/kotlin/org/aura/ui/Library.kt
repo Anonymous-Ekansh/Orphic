@@ -225,7 +225,7 @@ import org.aura.core.*
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconBadge(Glyph.Library, tint = if (added) p.limeInk else p.sub, size = 34.dp)
+                            Symbol(Glyph.Library, tint = if (added) p.limeInk else p.sub, size = 21.dp)
                             Text(list.name, Modifier.weight(1f).padding(horizontal = 12.dp), color = if (added) p.sub else p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                             if (added) Symbol(Glyph.Check, "Already added", p.limeInk, 18.dp)
                         }
@@ -268,7 +268,7 @@ import org.aura.core.*
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconBadge(icon, tint = if (disabled) p.sub.copy(alpha = 0.45f) else p.ink, size = 34.dp)
+                            Symbol(icon, tint = if (disabled) p.sub.copy(alpha = 0.45f) else p.ink, size = 21.dp)
                             Text(
                                 label,
                                 Modifier.weight(1f).padding(start = 12.dp),
@@ -906,7 +906,7 @@ import org.aura.core.*
                     SettingsValueRow(
                         icon = if (darkTheme) Glyph.Moon else Glyph.Sun,
                         title = "Theme",
-                        subtitle = "Dark, Pure Black AMOLED, Light or System.",
+                        subtitle = "Choose how Orphic looks.",
                         value = s.themeMode.label,
                         pos = SegmentPos.First,
                         onClick = { pickTheme = true },
@@ -914,7 +914,7 @@ import org.aura.core.*
                     SettingsValueRow(
                         icon = if (s.playerStyle == PlayerStyle.FullBleed) Glyph.Fullscreen else Glyph.CardView,
                         title = "Player style",
-                        subtitle = "Framed album card or full-bleed cover.",
+                        subtitle = "Frame the cover or fill the screen.",
                         value = s.playerStyle.label,
                         pos = SegmentPos.Middle,
                         onClick = { pickStyle = true },
@@ -922,15 +922,15 @@ import org.aura.core.*
                     SettingsValueRow(
                         icon = Glyph.Speed,
                         title = "Animations",
-                        subtitle = if (motion) "Follow system or reduce motion in-app." else "Reduced motion active.",
+                        subtitle = if (motion) "Follow system motion settings." else "Reduced motion active.",
                         value = s.motionMode.label,
                         pos = SegmentPos.Middle,
                         onClick = { pickMotion = true },
                     )
                     SettingsSwitchRow(
                         icon = Glyph.Bars,
-                        title = "Marquee song titles",
-                        subtitle = "Gently scroll long titles in place.",
+                        title = "Scroll long titles",
+                        subtitle = "Reveal the full song name.",
                         checked = s.marqueeEnabled,
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(marqueeEnabled = v) } },
@@ -938,23 +938,24 @@ import org.aura.core.*
                     SettingsSwitchRow(
                         icon = Glyph.Spark,
                         title = "Ambient glow & blur",
-                        subtitle = if (motion) "Soft frosted backdrop behind music." else "Static frost active (reduced motion).",
+                        subtitle = "Soften the background behind music.",
                         checked = s.ambientGlow,
-                        pos = SegmentPos.Middle,
+                        pos = SegmentPos.Last,
                         onChange = { v -> a.change { it.copy(ambientGlow = v, glassBlur = v) } },
                     )
+                    Heading("Lyrics", 19, Modifier.padding(top = 18.dp, bottom = 8.dp))
                     SettingsSwitchRow(
                         icon = Glyph.Lyrics,
                         title = "Inline lyrics preview",
-                        subtitle = "Show the live line above track title.",
+                        subtitle = "Show the current line above the title.",
                         checked = s.inlineLyrics,
-                        pos = SegmentPos.Middle,
+                        pos = SegmentPos.First,
                         onChange = { v -> a.change { it.copy(inlineLyrics = v) } },
                     )
                     SettingsValueRow(
                         icon = Glyph.Lyrics,
                         title = "Lyrics text size",
-                        subtitle = "Adjust reading size in the lyrics view.",
+                        subtitle = "Set the size in the lyrics reader.",
                         value = s.lyricsSize.label,
                         pos = SegmentPos.Last,
                         onClick = { pickLyricsSize = true },
