@@ -153,10 +153,8 @@ class PlaybackService : MediaSessionService() {
                 val provider = extras?.getString("provider").orEmpty()
                 val trackId = extras?.getString("trackId") ?: return
                 val info = error.failedHttpInfo(System.currentTimeMillis())
-                Log.w(
-                    "OrphicPlayback",
-                    "stage=media3 provider=$provider ref=*${trackId.takeLast(4)} code=${error.errorCode} http=${info?.status ?: "-"} expired=${info?.urlExpired ?: "-"}",
-                )
+                val msg = "stage=media3 provider=$provider ref=*${trackId.takeLast(4)} code=${error.errorCode} http=${info?.status ?: "-"} expired=${info?.urlExpired ?: "-"}"
+                app.recordDiagnostic(msg)
                 if (info == null) return
                 when (provider) {
                     YouTubeProvider.NAME -> youtube.onStreamHttpError(trackId, info.status, info.urlExpired)

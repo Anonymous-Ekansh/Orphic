@@ -11,12 +11,36 @@ import org.aura.core.*
 import org.aura.db.AuraDatabase
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class AuraApp : Application() {
     lateinit var youtube: YouTubeProvider
     lateinit var spotify: SpotifyProvider
     lateinit var streamHttpClient: OkHttpClient
+    private val logLock = Any()
+    private val logRing = ArrayDeque<String>(128)
+    private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+
+    fun recordDiagnostic(entry: String) {
+        Log.i("OrphicPlayback", entry)
+        synchronized(logLock) {
+            if (logRing.size >= 120) logRing.removeFirst()
+            logRing.addLast("${timeFormat.format(Date())} $entry")
+        }
+    }
+
+    fun dumpDiagnostics(): String = synchronized(logLock) {
+        buildString {
+            appendLine("Orphic diagnostics (redacted: no URLs, tokens, headers or bodies)")
+            appendLine("Entries: ${logRing.size}")
+            appendLine("---")
+            if (logRing.isEmpty()) appendLine("(no playback events recorded in this session)")
+            else logRing.forEach(::appendLine)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -36,7 +60,7 @@ class AuraApp : Application() {
                 socketTimeoutMillis = 20_000
             }
         }
-        val diagnostics: (String) -> Unit = { message -> Log.i("OrphicPlayback", message) }
+        val diagnostics: (String) -> Unit = { message -> recordDiagnostic(message) }
         val provider = YouTubeProvider(http, System::currentTimeMillis, diagnostics)
         val spotifyProvider = SpotifyProvider(http, provider, System::currentTimeMillis)
         youtube = provider

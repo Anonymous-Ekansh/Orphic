@@ -33,6 +33,11 @@ internal class Actions(
     val sleepTimer: SleepTimer,
     val setSleepTimer: (SleepTimer) -> Unit,
     val openSystemEq: () -> Unit,
+    val exportBackup: () -> Unit,
+    val importBackup: () -> Unit,
+    val exportDiagnostics: () -> Unit,
+    val clearLyricsCache: () -> Unit,
+    val shareText: (String) -> Unit,
     val options: (Track, String?) -> Unit,
 )
 
@@ -70,6 +75,11 @@ fun Orphic(
     message: String?,
     dismiss: () -> Unit,
     openSystemEq: () -> Unit = {},
+    exportBackup: () -> Unit = {},
+    importBackup: () -> Unit = {},
+    exportDiagnostics: () -> Unit = {},
+    clearLyricsCache: () -> Unit = {},
+    shareText: (String) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -79,8 +89,11 @@ fun Orphic(
     val screens = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val actions = remember(listening, engine, sleepTimer, openSystemEq) {
-        Actions(listening, change, engine, sleepTimer, setSleepTimer, openSystemEq) { track, from ->
+    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText) {
+        Actions(
+            listening, change, engine, sleepTimer, setSleepTimer,
+            openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText,
+        ) { track, from ->
             origin = from
             options = track
         }

@@ -326,8 +326,10 @@ private fun OrphicSeekBar(
                                 .padding(horizontal = 18.dp, vertical = 14.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            LyricsPanel(lyrics, lyricsLoading, state.elapsed, s.lyricsSize, Modifier.fillMaxSize()) { seekMs ->
+                            LyricsPanel(lyrics, lyricsLoading, state.elapsed, s.lyricsSize, Modifier.fillMaxSize(), { seekMs ->
                                 if (state.seekable && state.duration > 0) engine.seek(seekMs)
+                            }) { line ->
+                                actions.shareText("“$line”\n— ${track.title} · ${track.artist.name} (Orphic)")
                             }
                         }
                         fullBleed -> Spacer(Modifier.height((coverSize * 0.85f).coerceAtLeast(160.dp)))
@@ -653,6 +655,7 @@ private fun OrphicSeekBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LyricsPanel(
     lyrics: Lyrics?,
@@ -661,6 +664,7 @@ private fun LyricsPanel(
     size: LyricsSize,
     modifier: Modifier,
     onSeekLine: (Long) -> Unit,
+    onShareLine: (String) -> Unit,
 ) {
     val p = O
     Column(modifier) {
@@ -687,7 +691,10 @@ private fun LyricsPanel(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .then(if (time != null) Modifier.clickable { onSeekLine(time) } else Modifier)
+                                .combinedClickable(
+                                    onClick = { if (time != null) onSeekLine(time) },
+                                    onLongClick = { onShareLine(line.text) },
+                                )
                                 .padding(vertical = 5.dp, horizontal = 6.dp),
                         )
                     }

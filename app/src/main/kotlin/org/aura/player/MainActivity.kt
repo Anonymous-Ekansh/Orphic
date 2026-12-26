@@ -20,6 +20,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
@@ -46,6 +48,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
+            val backupExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
+                if (uri != null) model.exportBackup(uri)
+            }
+            val backupImporter = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+                if (uri != null) model.importBackup(uri)
+            }
+            val logExporter = rememberLauncherForActivityResult(CreateDocument("text/plain")) { uri ->
+                if (uri != null) model.exportDiagnostics(uri)
+            }
             val playback by model.engine.state.collectAsStateWithLifecycle()
             val feed by model.feed.collectAsStateWithLifecycle()
             val library by model.library.collectAsStateWithLifecycle()
@@ -84,6 +95,17 @@ class MainActivity : ComponentActivity() {
                     runCatching { startActivity(intent) }.onFailure {
                         model.message.value = "No system equalizer found on this device."
                     }
+                },
+                exportBackup = { backupExporter.launch("orphic-backup.json") },
+                importBackup = { backupImporter.launch(arrayOf("application/json", "text/*")) },
+                exportDiagnostics = { logExporter.launch("orphic-diagnostics.txt") },
+                clearLyricsCache = model::clearLyricsCache,
+                shareText = { text ->
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    runCatching { startActivity(Intent.createChooser(intent, "Share lyric")) }
                 },
             )
         }
@@ -124,6 +146,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val local by inject<LocalAudio>()
     private val catalogue by inject<Catalogue>()
     private val lyricsClient by inject<LyricsClient>()
+    private val lyricsCache by inject<LyricsDiskCache>()
     private val youtube by inject<YouTubeProvider>()
     val sources = catalogue.providers.map { it.name }
     val engine = AndroidEngine(app, viewModelScope, catalogue.providers)
@@ -200,6 +223,57 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     message.value = "Couldn’t save your library changes."
                 }
             }
+        }
+    }
+
+    fun clearLyricsCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            lyricsCache.clear()
+            message.value = "Cleared offline lyrics cache."
+        }
+    }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val app = getApplication<Application>()
+                val encoded = store.encode(listening.value)
+                app.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(encoded.toByteArray(Charsets.UTF_8))
+                } ?: error("Unable to open backup destination")
+            }
+            message.value = if (result.isSuccess) "Backup exported." else "Couldn’t export backup."
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val parsed = runCatching {
+                val app = getApplication<Application>()
+                val text = app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Unable to read backup file")
+                store.decode(text)
+            }
+            val restored = parsed.getOrNull()
+            if (restored == null) {
+                message.value = "Couldn’t read that backup file. Existing data is unchanged."
+                return@launch
+            }
+            change { restored }
+            message.value = "Backup restored (${restored.playlists.size} playlists, ${restored.favourites.size} favourites)."
+        }
+    }
+
+    fun exportDiagnostics(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val app = getApplication<AuraApp>()
+                val report = app.dumpDiagnostics()
+                app.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(report.toByteArray(Charsets.UTF_8))
+                } ?: error("Unable to open log destination")
+            }
+            message.value = if (result.isSuccess) "Diagnostic log exported." else "Couldn’t export diagnostic log."
         }
     }
 

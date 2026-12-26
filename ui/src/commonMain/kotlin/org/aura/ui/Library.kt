@@ -1020,9 +1020,37 @@ import org.aura.core.*
                 title = "Clear recent tracks",
                 subtitle = if (s.recent.isEmpty()) "No tracks saved on this device."
                 else "${plural(s.recent.size, "track")} of 20 kept locally.",
-                pos = SegmentPos.Last,
+                pos = SegmentPos.Middle,
                 enabled = s.recent.isNotEmpty(),
                 onClick = { confirmClear = true },
+            )
+            SettingsValueRow(
+                icon = Glyph.Lyrics,
+                title = "Clear lyrics cache",
+                subtitle = "Free offline synced lyrics stored on device.",
+                pos = SegmentPos.Middle,
+                onClick = a.clearLyricsCache,
+            )
+            SettingsValueRow(
+                icon = Glyph.Folder,
+                title = "Export backup",
+                subtitle = "Save playlists, favourites and settings as JSON.",
+                pos = SegmentPos.Middle,
+                onClick = a.exportBackup,
+            )
+            SettingsValueRow(
+                icon = Glyph.Add,
+                title = "Restore backup",
+                subtitle = "Load a previously exported Orphic JSON file.",
+                pos = SegmentPos.Middle,
+                onClick = a.importBackup,
+            )
+            SettingsValueRow(
+                icon = Glyph.CardView,
+                title = "Export diagnostic log",
+                subtitle = "Redacted playback events (no URLs or tokens).",
+                pos = SegmentPos.Last,
+                onClick = a.exportDiagnostics,
             )
         }
 
