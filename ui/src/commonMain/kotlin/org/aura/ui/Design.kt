@@ -109,13 +109,16 @@ private val AmoledPalette = DarkPalette.copy(
     hairlineStrong = Color(0xffeaf6ff).copy(alpha = 0.12f),
 )
 
-private fun OrphicPalette.withAccent(preset: AccentPreset): OrphicPalette {
-    val (fill, lightInk) = when (preset) {
+private fun accentColors(preset: AccentPreset) = when (preset) {
         AccentPreset.Lime -> Color(0xffb6ff3b) to Color(0xff4c7c00)
         AccentPreset.Cyan -> Color(0xff46e8ff) to Color(0xff006e82)
         AccentPreset.Coral -> Color(0xffff786b) to Color(0xffb3261e)
         AccentPreset.Violet -> Color(0xffb794ff) to Color(0xff5b21b6)
     }
+internal fun accentColor(index: Int) = accentColors(AccentPreset.entries[index % AccentPreset.entries.size]).first
+
+private fun OrphicPalette.withAccent(preset: AccentPreset): OrphicPalette {
+    val (fill, lightInk) = accentColors(preset)
     return copy(
         lime = fill,
         limeInk = if (dark) fill else lightInk,
@@ -626,6 +629,7 @@ internal enum class Glyph {
     Box(modifier.clip(shape).background(p.raised).border(0.8.dp, p.hairline, shape)) {
         // Seed each missing sleeve with its own clean twilight landscape (zero subpixel striping).
         val seed = (key.hashCode() * 2654435761L).ushr(16).toInt().ushr(1)
+        val dusk = accentColor(key.hashCode().ushr(1) xor seed)
         Canvas(Modifier.matchParentSize().graphicsLayer()) {
             val cols = 64
             val step = size.maxDimension / cols.toFloat()
@@ -642,7 +646,7 @@ internal enum class Glyph {
             drawRect(
                 Brush.verticalGradient(
                     0f to Color(0xff0d0d16),
-                    0.55f to Color(0xff19192b),
+                    0.55f to lerp(Color(0xff19192b), dusk, 0.32f),
                     1f to Color(0xff08080e),
                 )
             )
@@ -652,22 +656,22 @@ internal enum class Glyph {
                 val alpha = if (i % 5 == 0) 0.78f else 0.35f
                 block(sx, sy, 1, 1, Color(0xffeaf6ff).copy(alpha = alpha))
             }
-            val moon = 16 + seed % 32
+            val moon = 14 + seed / 31 % 36
             for (y in -12..12) {
                 val half = sqrt((144 - y * y).coerceAtLeast(0).toFloat()).toInt()
                 block(moon - half, 19 + y, half * 2, 1, Color(0xffeaf6ff).copy(alpha = 0.08f))
             }
             for (y in -8..8) {
                 val half = sqrt((68 - y * y).coerceAtLeast(0).toFloat()).toInt()
-                block(moon - half, 19 + y, half * 2, 1, Color(0xffeaf6ff))
+                block(moon - half, 19 + y, half * 2, 1, lerp(Color(0xffeaf6ff), dusk, 0.32f))
             }
             for (x in 0 until cols) {
                 val ridge = 27 + (6 * sin(x * 0.16 + seed % 17) + 2 * sin(x * 0.49)).toInt()
-                block(x, ridge, 1, 46 - ridge, Color(0xff383652))
+                block(x, ridge, 1, 46 - ridge, lerp(Color(0xff19192b), dusk, 0.20f))
             }
             for (x in 0 until cols) {
                 val near = 34 + (5 * cos(x * 0.15 + seed % 11) + 2 * sin(x * 0.31)).toInt()
-                block(x, near, 1, 46 - near, Color(0xff1f1e30))
+                block(x, near, 1, 46 - near, lerp(Color(0xff101014), dusk, 0.09f))
             }
             block(0, 44, cols, 21, Color(0xff0b0b12))
             repeat(9) { i ->

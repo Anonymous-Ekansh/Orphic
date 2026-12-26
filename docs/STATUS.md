@@ -139,3 +139,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Home uses a compact brand lockup over artwork and groups the first nine catalogue rows into swipeable pages on larger feeds.
 
 - Collection paging uses the selected provider collection independently of search scope. Added deterministic coverage for same-title albums and All-source pagination. JVM tests and debug build passed.
+
+- Tracks without covers have deterministic pixel landscapes using the bundled accent palette.
