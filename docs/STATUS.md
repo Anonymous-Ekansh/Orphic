@@ -176,3 +176,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Mini and full players accept deliberate pulls and short flicks. Cover changes crossfade, framed covers ease back on pause and motion preferences disable these effects.
 
 - Synced lyrics ease emphasis without changing line layout. Manual scrolling releases auto-follow, and the reader offers Follow lyrics, line seeking, sharing and a scrubber.
+
+- The queue retains transport and time on phones, shows the current title when scrolled away and uses measured row heights for drag reordering.

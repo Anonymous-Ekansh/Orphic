@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.aura.core.*
+import kotlinx.coroutines.launch
 
 @Composable internal fun TrackTitle(track: Track, active: Boolean, modifier: Modifier) {
     val p = O
@@ -694,6 +695,13 @@ import org.aura.core.*
     }
 
     val rows = rememberLazyListState(initialFirstVisibleItemIndex = state.index.coerceAtLeast(0))
+    val scope = rememberCoroutineScope()
+    val motion = LocalMotion.current
+    val compact = LocalWindowInfo.current.containerSize.height / density.density < 510
+    val now by rememberUpdatedState(state.index)
+    val currentVisible by remember(rows) {
+        derivedStateOf { rows.layoutInfo.visibleItemsInfo.any { it.index == now } }
+    }
     Column(Modifier.padding(horizontal = Gut)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -720,7 +728,33 @@ import org.aura.core.*
                 Tool(Glyph.Trash, "Clear queue", p.sub, 19.dp) { confirmClear = true }
             }
         }
-        Spacer(Modifier.height(14.dp))
+        state.current?.let { track ->
+            if (!compact) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).pressScale(onClickLabel = "Go to current track") {
+                        scope.launch {
+                            if (motion) rows.animateScrollToItem(now) else rows.scrollToItem(now)
+                        }
+                    }) {
+                        if (!currentVisible) TrackTitle(track, true, Modifier.fillMaxWidth())
+                        else Label(clock(state.elapsed) + "  /  " + if (state.duration > 0) clock(state.duration) else "–:––",
+                            tabular = true)
+                    }
+                    Tool(Glyph.Previous, "Previous or restart", enabled = state.seekable || state.index > 0) {
+                        if (state.index > 0 && (state.elapsed <= 3000 || !state.seekable)) engine.jump(state.index - 1)
+                        else engine.seek(0)
+                    }
+                    Box(Modifier.size(46.dp).background(p.lime, RoundedCornerShape(50))
+                        .pressScale(onClick = engine::toggle), contentAlignment = Alignment.Center) {
+                        Symbol(if (state.playing) Glyph.Pause else Glyph.Play,
+                            if (state.playing) "Pause" else "Play", p.onLime, 23.dp)
+                    }
+                    Tool(Glyph.Next, "Next", enabled = state.index < state.queue.lastIndex) { engine.jump(state.index + 1) }
+                }
+            }
+            state.error?.let { Notice(it, "Retry", engine::toggle) }
+        }
+        Spacer(Modifier.height(6.dp))
         if (state.queue.isEmpty()) Empty(Glyph.Queue, "Nothing queued", "Play a song or add one from its menu.")
         LazyColumn(state = rows, contentPadding = PaddingValues(bottom = bottomPad)) {
             itemsIndexed(state.queue) { i, t ->
@@ -746,8 +780,7 @@ import org.aura.core.*
                         .graphicsLayer {
                             if (isDragged) {
                                 translationY = dragOffset
-                                scaleX = 1.015f
-                                scaleY = 1.015f
+                                if (motion) { scaleX = 1.015f; scaleY = 1.015f }
                             }
                         },
                     verticalAlignment = Alignment.CenterVertically,
@@ -783,14 +816,19 @@ import org.aura.core.*
                                             change.consume()
                                             val active = draggedIndex ?: return@detectVerticalDragGestures
                                             dragOffset += amount
-                                            if (dragOffset > rowStepPx && active < state.queue.lastIndex) {
+                                            val visible = rows.layoutInfo.visibleItemsInfo
+                                            val here = visible.firstOrNull { it.index == active }
+                                            val above = visible.firstOrNull { it.index == active - 1 }
+                                            val stepDown = here?.size?.toFloat() ?: rowStepPx
+                                            val stepUp = above?.size?.toFloat() ?: rowStepPx
+                                            if (dragOffset > stepDown * 0.6f && active < state.queue.lastIndex) {
                                                 engine.move(active, active + 1)
                                                 draggedIndex = active + 1
-                                                dragOffset -= rowStepPx
-                                            } else if (dragOffset < -rowStepPx && active > 0) {
+                                                dragOffset -= stepDown
+                                            } else if (dragOffset < -stepUp * 0.6f && active > 0) {
                                                 engine.move(active, active - 1)
                                                 draggedIndex = active - 1
-                                                dragOffset += rowStepPx
+                                                dragOffset += stepUp
                                             }
                                         },
                                     )
