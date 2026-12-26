@@ -168,3 +168,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Player and mini-player interpolate playback ticks without changing the engine. Scrubbing uses direct positions, and reduced motion skips interpolation.
 
 - Spotlight favours concise titles with artwork among the first twenty playable streams. Full catalogue ordering and playback rights stay unchanged.
+
+- The overview includes direct playlist shortcuts and recent track actions. Counts reference saved items and loaded local files.

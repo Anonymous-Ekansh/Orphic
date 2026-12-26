@@ -486,19 +486,45 @@ import org.aura.core.*
                                 Column(Modifier.weight(1f).pressScale { section = name }
                                     .glassCard(shape = EdgeCover).padding(15.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Symbol(icon, tint = p.limeInk, size = 21.dp)
-                                        Spacer(Modifier.weight(1f))
+                                        Symbol(icon, tint = p.limeInk, size = 20.dp)
+                                        Spacer(Modifier.width(9.dp))
                                         Heading(count.toString() + if (name == "Local" && page.next != null) "+" else "", 24)
+                                        Spacer(Modifier.weight(1f))
+                                        val cover = when (name) {
+                                            "Favourites" -> a.saved.favourites.firstOrNull()
+                                            "Recent" -> a.saved.recent.firstOrNull()
+                                            "Playlists" -> a.saved.playlists.firstOrNull()?.tracks?.firstOrNull()
+                                            else -> page.tracks.firstOrNull()
+                                        }
+                                        if (cover?.artwork != null) Cover(cover, Modifier.size(32.dp), EdgeSmall)
+                                        else Spacer(Modifier.height(32.dp))
                                     }
-                                    Spacer(Modifier.height(14.dp))
+                                    Spacer(Modifier.height(10.dp))
                                     Text(name, color = p.ink, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
                     }
+                    if (a.saved.playlists.isNotEmpty()) {
+                        Section("Your playlists", "New") { creating = true }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(a.saved.playlists, key = { it.name }) { playlist ->
+                                Row(Modifier.widthIn(max = 260.dp).pressScale {
+                                    section = "Playlists"
+                                    opened = playlist.name
+                                }, verticalAlignment = Alignment.CenterVertically) {
+                                    Sleeve(playlist.tracks.firstOrNull()?.artwork, playlist.name, Modifier.size(62.dp))
+                                    Column(Modifier.padding(horizontal = 12.dp)) {
+                                        Text(playlist.name, color = p.ink, fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Label(plural(playlist.tracks.size, "track"))
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (a.saved.recent.isNotEmpty()) {
-                        Section("Keep listening", "View all") { section = "Recent" }
-                        Shelf(a.saved.recent.take(10), state.current) { a.engine.play(Playlist("Recent", a.saved.recent), it) }
+                        Section("Recently played", "View all") { section = "Recent" }
                     } else Section("On this device", "Add audio", add)
                 } else if ((detail != null || !grouped && section != "Playlists") && tracks.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -511,7 +537,14 @@ import org.aura.core.*
                 }
                 Spacer(Modifier.height(12.dp))
             }
-            if (section == "Overview" && a.saved.recent.isNotEmpty()) return@LazyColumn
+            if (section == "Overview" && a.saved.recent.isNotEmpty()) {
+                items(a.saved.recent.take(5)) { track ->
+                    TrackRow(track, track.sameAs(state.current), {
+                        a.engine.play(Playlist("Recent", a.saved.recent), track)
+                    })
+                }
+                return@LazyColumn
+            }
             if (grouped && group == null) {
                 if (groups.isEmpty()) item { Empty(Glyph.Library, "No saved " + section.lowercase(), "Import music or save songs with " + section.dropLast(1).lowercase() + " information.") }
                 items(groups.keys.sortedBy { it.lowercase() }, key = { it }) { name ->
