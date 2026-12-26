@@ -1,11 +1,14 @@
 package org.aura.ui
 
 import androidx.compose.animation.*
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -103,6 +106,7 @@ fun Orphic(
         focus.clearFocus()
         expanded = false
         settings = false
+        if (target == Tab.Search && tab == Tab.Home && feed.heading != null) home()
         if (target == Tab.Home && (feed.heading != null || feed.query.isNotEmpty() || feed.source != null ||
                 feed.filter != SearchFilter.Songs)
         ) home()
@@ -205,7 +209,7 @@ fun Orphic(
                                             MiniPlayer(state, engine) { expanded = true }
                                             Spacer(Modifier.height(8.dp))
                                             if (!settings) FloatingNavBar(
-                                                selected = if (settings) null else tab,
+                                                selected = tab,
                                                 onSelect = ::navigate,
                                             )
                                         }
@@ -232,34 +236,54 @@ fun Orphic(
 }
 
 @Composable
-private fun FloatingNavBar(selected: Tab?, onSelect: (Tab) -> Unit) {
+private fun FloatingNavBar(selected: Tab, onSelect: (Tab) -> Unit) {
     val p = O
     val motion = LocalMotion.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    var preview by remember { mutableStateOf<Tab?>(null) }
+    val target = preview ?: selected
+    val position by animateFloatAsState(
+        (if (rtl) Tab.entries.lastIndex - target.ordinal else target.ordinal).toFloat(),
+        tween(if (motion) 190 else 0), label = "tabPosition",
+    )
+    val navigate by rememberUpdatedState(onSelect)
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
             .floatingGlass(EdgePill, elevation = if (p.dark) 16.dp else 10.dp)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(4.dp)
+            .drawBehind {
+                val width = size.width / Tab.entries.size
+                drawRoundRect(p.lime.copy(alpha = 0.13f), Offset(width * position, 0f),
+                    Size(width, size.height), CornerRadius(size.height / 2f))
+            }
+            .pointerInput(rtl) {
+                detectHorizontalDragGestures(
+                    onDragCancel = { preview = null },
+                    onDragEnd = {
+                        preview?.let(navigate)
+                        preview = null
+                    },
+                ) { change, _ ->
+                    change.consume()
+                    val index = (change.position.x / size.width * Tab.entries.size).toInt().coerceIn(0, Tab.entries.lastIndex)
+                    preview = Tab.entries[if (rtl) Tab.entries.lastIndex - index else index]
+                }
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Tab.entries.forEach { item ->
             val isSelected = selected == item
             val tint by animateColorAsState(
-                targetValue = if (isSelected) p.limeInk else p.sub,
+                targetValue = if (item == target) p.limeInk else p.sub,
                 animationSpec = if (motion) tween(180) else tween(0),
                 label = "navTint",
-            )
-            val pillBg by animateColorAsState(
-                targetValue = if (isSelected) p.lime.copy(alpha = 0.13f) else Color.Transparent,
-                animationSpec = if (motion) tween(200) else tween(0),
-                label = "navPill",
             )
             Column(
                 Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(pillBg)
                     .selectable(isSelected, role = Role.Tab) { onSelect(item) }
                     .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,

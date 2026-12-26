@@ -143,3 +143,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Tracks without covers have deterministic pixel landscapes using the bundled accent palette.
 
 - Search retains previous query shortcuts and adds mood browsing. Collection results use a two- to four-column artwork grid with source labels.
+
+- The navigation indicator follows taps or a horizontal drag across the dock, respects reading direction and snaps with motion disabled.
