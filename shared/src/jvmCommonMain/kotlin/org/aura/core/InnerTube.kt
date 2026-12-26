@@ -432,6 +432,7 @@ data class SearchPage(val tracks: List<Track>, val continuation: String?)
 class InnerTubeSession(
     private val http: HttpClient,
     private val now: () -> Long,
+    private val diagnostics: ((String) -> Unit)? = null,
 ) {
     private val lock = Mutex()
     @Volatile private var cachedVisitor: Pair<String, Long>? = null
@@ -479,7 +480,7 @@ class InnerTubeSession(
                 socketTimeoutMillis = 12_000
             }
         }
-        checkStatus(response.status.value)
+        checkStatus(response.status.value, "sw_data")
         val body = response.bodyAsText()
         val start = body.indexOf('[')
         if (start < 0) error("No visitor data in sw.js_data")
@@ -531,9 +532,13 @@ class InnerTubeSession(
         return InnerTubeJson.searchPage(post("search", YtClients.WEB_REMIX, visitor, body, continuation))
     }
 
-    private fun checkStatus(code: Int) {
+    private fun checkStatus(code: Int, stage: String = "api") {
         if (code !in 200..299) {
-            throw ProviderFailureException(if (code == 401) StreamFailure.SignIn else httpFailure(code))
+            diagnostics?.invoke("stage=$stage http=$code")
+            throw ProviderFailureException(
+                failure = if (code == 401) StreamFailure.SignIn else httpFailure(code),
+                httpStatus = code,
+            )
         }
     }
 
@@ -549,8 +554,11 @@ class InnerTubeSession(
         }.orEmpty()
         val response = try {
             http.post("$MUSIC_ORIGIN/youtubei/v1/$endpoint?prettyPrint=false$tokenQuery") {
+                contentType(ContentType.Application.Json)
                 headers {
-                    client.requestHeaders(visitor).forEach { (key, value) -> append(key, value) }
+                    client.requestHeaders(visitor)
+                        .filterKeys { !it.equals(HttpHeaders.ContentType, ignoreCase = true) }
+                        .forEach { (key, value) -> append(key, value) }
                 }
                 setBody(body.toString())
                 timeout {
@@ -564,13 +572,13 @@ class InnerTubeSession(
         } catch (error: Exception) {
             throw ProviderFailureException(classifyFailure(error))
         }
-        checkStatus(response.status.value)
+        checkStatus(response.status.value, "$endpoint:${client.name}@${client.version}")
         val text = response.bodyAsText()
         val root = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
             ?: throw ProviderFailureException(StreamFailure.Busy)
         if (root["error"] != null) {
             val code = ((root["error"] as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
-            code?.let(::checkStatus)
+            code?.let { checkStatus(it, "${endpoint}_err:${client.name}@${client.version}") }
             throw ProviderFailureException(StreamFailure.Busy)
         }
         return root

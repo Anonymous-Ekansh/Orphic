@@ -17,6 +17,7 @@ private const val GLOBAL_CLIENT_WINDOW_MS = 60_000L
 private const val GLOBAL_CLIENT_COOLDOWN_MS = 2 * 60_000L
 private const val GLOBAL_CLIENT_THRESHOLD = 2
 private const val MAX_CLIENT_ATTEMPTS = 3
+private const val MAX_VISITOR_400_REFRESHES = 2
 private const val STALE_VISITOR_REFRESH_MS = 5 * 60_000L
 
 /** Extracts the `expire` timestamp in epoch milliseconds from a YouTube stream URL, if present. */
@@ -114,7 +115,8 @@ class YouTubePlaybackResolver(
     suspend fun resolve(videoId: String): ResolvedStream {
         val initialVisitorAgeStale = session.isVisitorOlderThan(STALE_VISITOR_REFRESH_MS)
         var visitor = session.visitorData()
-        var visitorRefreshed = false
+        var visitorRefreshedForBot = false
+        var visitorRefreshes400 = 0
         var signatureTimestamp: Int? = null
         var sigTimestampChecked = false
 
@@ -137,7 +139,34 @@ class YouTubePlaybackResolver(
                 }.getOrNull()
             }
 
-            var response = session.player(videoId, client, visitor, signatureTimestamp)
+            // YouTube's /sw.js_data intermittently returns visitorData tokens (~10-30%) that
+            // cause VISIONOS /player to reject with HTTP 400 ("Precondition check failed.").
+            // Refresh visitorData and retry the SAME client first (up to 2 times), because
+            // VISIONOS supports full open-ended streaming whereas IOS rejects open-ended reads.
+            var response: JsonObject? = null
+            while (response == null) {
+                try {
+                    response = session.player(videoId, client, visitor, signatureTimestamp)
+                } catch (error: ProviderFailureException) {
+                    if (error.httpStatus == 400) {
+                        lastFailure = error.failure
+                        log("player_400", videoId, label, status = 400, failure = error.failure)
+                        if (client == YtClients.VISIONOS && visitorRefreshes400 < MAX_VISITOR_400_REFRESHES) {
+                            visitorRefreshes400++
+                            session.invalidateVisitor(visitor)
+                            val refreshed = runCatching { session.visitorData(forceRefresh = true) }.getOrNull()
+                            if (refreshed != null && refreshed != visitor) {
+                                visitor = refreshed
+                                continue
+                            }
+                        }
+                        attempts++
+                        break
+                    }
+                    throw error
+                }
+            }
+            if (response == null) continue
             var (status, reason) = InnerTubeJson.playabilityStatus(response)
             var playabilityFailure = InnerTubeJson.classifyPlayability(status, reason)
 
@@ -147,9 +176,9 @@ class YouTubePlaybackResolver(
                 playabilityFailure != null &&
                 InnerTubeJson.isBotCheck(status, reason) &&
                 initialVisitorAgeStale &&
-                !visitorRefreshed
+                !visitorRefreshedForBot
             ) {
-                visitorRefreshed = true
+                visitorRefreshedForBot = true
                 session.invalidateVisitor(visitor)
                 visitor = session.visitorData(forceRefresh = true)
                 log("visitor_refresh", videoId, label, failure = playabilityFailure)
@@ -184,7 +213,10 @@ class YouTubePlaybackResolver(
                 if (expiry <= now() + 5_000L) continue
                 candidateUrlFound = true
                 attempts++
-                val probeResult = probe(url, headers, videoId, label, format.itag)
+                // IOS clients accept bytes=0-1/0-65535 yet return HTTP 403 on ExoPlayer's open-ended
+                // reads, so probe fallback clients with a larger range (closing after reading headers).
+                val probeRange = if (client == YtClients.VISIONOS) "bytes=0-1" else "bytes=0-1048575"
+                val probeResult = probe(url, headers, videoId, label, format.itag, probeRange)
                 if (probeResult == null) {
                     log("probe_ok", videoId, label, status = 206, itag = format.itag)
                     return ResolvedStream(url, headers, expiry, format.itag, label)
@@ -248,11 +280,12 @@ class YouTubePlaybackResolver(
         videoId: String,
         clientLabel: String,
         itag: Int,
+        rangeHeader: String = "bytes=0-1",
     ): Pair<Int?, StreamFailure>? {
         return try {
             http.prepareGet(url) {
                 headers.forEach { (key, value) -> header(key, value) }
-                header(HttpHeaders.Range, "bytes=0-1")
+                header(HttpHeaders.Range, rangeHeader)
                 timeout {
                     connectTimeoutMillis = 4_000
                     requestTimeoutMillis = 6_000

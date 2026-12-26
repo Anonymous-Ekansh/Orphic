@@ -19,12 +19,13 @@ enum class StreamFailure(val message: String, val retryOnce: Boolean = false) {
 class ProviderFailureException(
     val failure: StreamFailure,
     message: String = failure.message,
+    val httpStatus: Int? = null,
 ) : Exception(message)
 
 fun httpFailure(status: Int): StreamFailure = when (status) {
     401, 403, 451 -> StreamFailure.Denied
     404, 410 -> StreamFailure.Missing
-    429, 503 -> StreamFailure.Busy
+    400, 429, 503 -> StreamFailure.Busy
     408, 504 -> StreamFailure.Timeout
     500, 502 -> StreamFailure.Network
     else -> StreamFailure.Unsupported

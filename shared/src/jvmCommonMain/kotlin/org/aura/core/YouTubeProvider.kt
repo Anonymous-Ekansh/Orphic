@@ -143,7 +143,7 @@ class YouTubeProvider(
     override val capabilities = setOf(Capability.Discover, Capability.Search, Capability.Collections, Capability.Playback)
 
     private val service: YoutubeService
-    private val innerTube = InnerTubeSession(client, now)
+    private val innerTube = InnerTubeSession(client, now, diagnostics)
     private val playback = YouTubePlaybackResolver(client, innerTube, now, diagnostics = diagnostics)
     private val searchLock = Mutex()
     private val streamLock = Mutex()
@@ -444,7 +444,9 @@ class YouTubeProvider(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                failures[id] = if (error is ProviderFailureException) error.failure else classifyFailure(error)
+                val failure = if (error is ProviderFailureException) error.failure else classifyFailure(error)
+                diagnostics?.invoke("stage=resolve_err ref=*${id.takeLast(4)} err=${error::class.simpleName} failure=${failure.name}")
+                failures[id] = failure
                 return@withLock null
             }
             data[id] = TrackData(stream, now())

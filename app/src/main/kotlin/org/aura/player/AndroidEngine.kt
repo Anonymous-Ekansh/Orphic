@@ -193,6 +193,18 @@ class AndroidEngine(
         player?.apply { if (index in 0 until mediaItemCount) removeMediaItem(index) }
     }
 
+    override fun move(from: Int, to: Int) {
+        player?.apply {
+            if (from in 0 until mediaItemCount && to in 0 until mediaItemCount && from != to) {
+                moveMediaItem(from, to)
+            }
+        }
+    }
+
+    override fun clear() {
+        player?.clearMediaItems()
+    }
+
     override fun toggle() {
         val p = player ?: return
         if (p.playerError != null || playback.value.error != null) {

@@ -1,6 +1,7 @@
 package org.aura.ui
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,6 +11,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -288,9 +291,49 @@ import org.aura.core.*
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     val list = a.saved.playlists.find { it.name == opened }
     var confirm by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var renameText by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     BackHandler(list != null) { opened = null }
+    if (renaming && list != null) {
+        val trimmed = renameText.trim()
+        val valid = trimmed.isNotEmpty() && trimmed != list.name && a.saved.playlists.none { it.name == trimmed }
+        AlertDialog(
+            { renaming = false },
+            containerColor = p.sheetBg,
+            titleContentColor = p.ink,
+            textContentColor = p.sub,
+            title = { Heading("Rename playlist", 22) },
+            text = {
+                OutlinedTextField(
+                    renameText,
+                    { renameText = it.take(60) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    placeholder = { Text("Playlist name", color = p.sub) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = p.limeInk,
+                        unfocusedBorderColor = p.hairlineStrong,
+                        focusedTextColor = p.ink,
+                        unfocusedTextColor = p.ink,
+                        cursorColor = p.limeInk,
+                    ),
+                )
+            },
+            shape = RoundedCornerShape(22.dp),
+            confirmButton = {
+                TextButton({
+                    a.change { it.renamePlaylist(list.name, trimmed) }
+                    opened = trimmed
+                    renaming = false
+                }, enabled = valid) {
+                    Text("Save", color = if (valid) p.limeInk else p.sub.copy(alpha = 0.4f), fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = { TextButton({ renaming = false }) { Text("Cancel", color = p.sub) } },
+        )
+    }
     if (confirm && list != null) {
         AlertDialog(
             { confirm = false },
@@ -348,11 +391,12 @@ import org.aura.core.*
             dismissButton = { TextButton({ creating = false; newName = "" }) { Text("Cancel", color = p.sub) } },
         )
     }
-    val tracks = list?.tracks ?: when (section) {
+    val rawTracks = list?.tracks ?: when (section) {
         "Favourites" -> a.saved.favourites
         "Recent" -> a.saved.recent
         else -> page.tracks
     }
+    val tracks = remember(rawTracks, a.saved.librarySort) { rawTracks.sortedByMode(a.saved.librarySort) }
     key(section, opened) {
         LazyColumn(
             Modifier.fillMaxSize(),
@@ -372,12 +416,16 @@ import org.aura.core.*
                                     Modifier
                                         .pressScale(target = 0.96f) { a.engine.play(list, list.tracks.first()) }
                                         .glassCard(SegmentPos.Single, shape = EdgePill, fill = p.lime)
-                                        .padding(horizontal = 15.dp, vertical = 8.dp),
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
                                 ) {
                                     Text("Play", color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
                             }
-                            TextButton({ confirm = true }) { Text("Delete", color = p.sub) }
+                            Tool(Glyph.Edit, "Rename playlist", p.ink, 19.dp) {
+                                renameText = list.name
+                                renaming = true
+                            }
+                            Tool(Glyph.Trash, "Delete playlist", p.sub, 19.dp) { confirm = true }
                         }
                         section == "Local" -> Box(
                             Modifier
@@ -409,6 +457,33 @@ import org.aura.core.*
                 if (list == null) {
                     Spacer(Modifier.height(8.dp))
                     Choices(listOf("Local", "Favourites", "Playlists", "Recent"), section) { section = it }
+                }
+                if ((list != null || section != "Playlists") && rawTracks.size > 1) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Caption("Sort", p.sub)
+                        LibrarySort.entries.forEach { mode ->
+                            val selected = a.saved.librarySort == mode
+                            Box(
+                                Modifier
+                                    .pressScale(target = 0.96f) { a.change { it.copy(librarySort = mode) } }
+                                    .glassCard(
+                                        SegmentPos.Single,
+                                        active = selected,
+                                        shape = EdgePill,
+                                        fill = if (selected) p.lime else p.glass,
+                                    )
+                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                            ) {
+                                Text(
+                                    mode.label,
+                                    color = if (selected) p.onLime else p.sub,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
             }
@@ -477,12 +552,99 @@ import org.aura.core.*
 
 @Composable internal fun Queue(state: Playback, engine: AudioEngine) {
     val p = O
+    val a = LocalActions.current
     val bottomPad = LocalBottomPadding.current
+    val density = LocalDensity.current
+    val rowStepPx = with(density) { 72.dp.toPx() }
+    var confirmClear by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var saveName by remember { mutableStateOf("") }
+    var draggedIndex by remember { mutableStateOf<Int?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+
+    if (confirmClear) {
+        AlertDialog(
+            { confirmClear = false },
+            containerColor = p.sheetBg,
+            titleContentColor = p.ink,
+            textContentColor = p.sub,
+            title = { Heading("Clear queue?", 22) },
+            text = { Text("Removes ${plural(state.queue.size, "track")} from the active queue.") },
+            shape = RoundedCornerShape(22.dp),
+            confirmButton = {
+                TextButton({
+                    engine.clear()
+                    confirmClear = false
+                }) { Text("Clear", color = p.limeInk, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = { TextButton({ confirmClear = false }) { Text("Cancel", color = p.sub) } },
+        )
+    }
+    if (saving) {
+        val trimmed = saveName.trim()
+        val valid = trimmed.isNotEmpty() && a.saved.playlists.none { it.name == trimmed }
+        AlertDialog(
+            { saving = false; saveName = "" },
+            containerColor = p.sheetBg,
+            titleContentColor = p.ink,
+            textContentColor = p.sub,
+            title = { Heading("Save queue", 22) },
+            text = {
+                OutlinedTextField(
+                    saveName,
+                    { saveName = it.take(60) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    placeholder = { Text("Playlist name", color = p.sub) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = p.limeInk,
+                        unfocusedBorderColor = p.hairlineStrong,
+                        focusedTextColor = p.ink,
+                        unfocusedTextColor = p.ink,
+                        cursorColor = p.limeInk,
+                    ),
+                )
+            },
+            shape = RoundedCornerShape(22.dp),
+            confirmButton = {
+                TextButton({
+                    a.change { it.saveQueueAsPlaylist(trimmed, state.queue) }
+                    saving = false
+                    saveName = ""
+                }, enabled = valid) {
+                    Text("Save", color = if (valid) p.limeInk else p.sub.copy(alpha = 0.4f), fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = { TextButton({ saving = false; saveName = "" }) { Text("Cancel", color = p.sub) } },
+        )
+    }
+
     LazyColumn(contentPadding = PaddingValues(start = Gut, end = Gut, top = 12.dp, bottom = bottomPad)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Heading("Queue", 27, Modifier.weight(1f))
-                if (state.queue.isNotEmpty()) Label("${state.index + 1} / ${state.queue.size}", p.sub, tabular = true)
+                Column(Modifier.weight(1f)) {
+                    Heading("Queue", 27)
+                    if (state.queue.isNotEmpty()) Label("${state.index + 1} / ${state.queue.size}", p.sub, tabular = true)
+                }
+                if (state.queue.isNotEmpty()) {
+                    Box(
+                        Modifier
+                            .pressScale(target = 0.96f) {
+                                saveName = "Queue ${a.saved.playlists.size + 1}"
+                                saving = true
+                            }
+                            .glassCard(SegmentPos.Single, shape = EdgePill)
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Symbol(Glyph.Add, tint = p.limeInk, size = 15.dp)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Save", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Tool(Glyph.Trash, "Clear queue", p.sub, 19.dp) { confirmClear = true }
+                }
             }
             Spacer(Modifier.height(14.dp))
             if (state.queue.isEmpty()) Empty(Glyph.Queue, "Nothing queued", "Play a song or add one from its menu.")
@@ -502,7 +664,72 @@ import org.aura.core.*
                 Caption("Up next")
                 Spacer(Modifier.height(8.dp))
             }
-            TrackRow(t, i == state.index, { engine.jump(i) }, pos = sectionPos, remove = { engine.remove(i) })
+            val isDragged = draggedIndex == i
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .zIndex(if (isDragged) 2f else 0f)
+                    .graphicsLayer {
+                        if (isDragged) {
+                            translationY = dragOffset
+                            scaleX = 1.015f
+                            scaleY = 1.015f
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (state.queue.size > 1) {
+                    val currentRowIndex by rememberUpdatedState(i)
+                    val moves = buildList {
+                        if (i > 0) add(CustomAccessibilityAction("Move up") { engine.move(i, i - 1); true })
+                        if (i < state.queue.lastIndex) add(CustomAccessibilityAction("Move down") { engine.move(i, i + 1); true })
+                    }
+                    Box(
+                        Modifier
+                            .size(32.dp, 52.dp)
+                            .semantics {
+                                contentDescription = "Drag to reorder ${t.title}"
+                                if (moves.isNotEmpty()) customActions = moves
+                            }
+                            .pointerInput(state.queue.size) {
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        draggedIndex = currentRowIndex
+                                        dragOffset = 0f
+                                    },
+                                    onDragEnd = {
+                                        draggedIndex = null
+                                        dragOffset = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggedIndex = null
+                                        dragOffset = 0f
+                                    },
+                                    onVerticalDrag = { change, amount ->
+                                        change.consume()
+                                        val active = draggedIndex ?: return@detectVerticalDragGestures
+                                        dragOffset += amount
+                                        if (dragOffset > rowStepPx && active < state.queue.lastIndex) {
+                                            engine.move(active, active + 1)
+                                            draggedIndex = active + 1
+                                            dragOffset -= rowStepPx
+                                        } else if (dragOffset < -rowStepPx && active > 0) {
+                                            engine.move(active, active - 1)
+                                            draggedIndex = active - 1
+                                            dragOffset += rowStepPx
+                                        }
+                                    },
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Symbol(Glyph.Drag, tint = if (isDragged) p.limeInk else p.sub.copy(alpha = 0.6f), size = 18.dp)
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    TrackRow(t, i == state.index, { engine.jump(i) }, pos = sectionPos, remove = { engine.remove(i) })
+                }
+            }
             if (i != state.index && i != state.index - 1 && i < state.queue.lastIndex) {
                 Spacer(Modifier.height(SegmentGap))
             }

@@ -197,6 +197,60 @@ class PlaybackPolicyTest {
         }
     }
 
+    @Test fun playerHttp400RefreshesVisitorAndRetriesVisionOsFirst() = runBlocking {
+        var swCalls = 0
+        var players = 0
+        client { request ->
+            when (request.url.encodedPath) {
+                "/sw.js_data" -> {
+                    swCalls++
+                    respond("""["Cgt0000000000000000000000$swCalls"]""")
+                }
+                "/youtubei/v1/player" -> {
+                    players++
+                    if (players == 1) {
+                        respond(
+                            """{"error":{"code":400,"message":"Precondition check failed."}}""",
+                            HttpStatusCode.BadRequest,
+                        )
+                    } else respond(allowed)
+                }
+                "/a" -> respond("ok", HttpStatusCode.PartialContent, headersOf("Content-Type", "audio/webm"))
+                else -> error("Unexpected request")
+            }
+        }.use { http ->
+            val provider = YouTubeProvider(http, { 0 })
+            val stream = assertNotNull(provider.resolveStream(id))
+            assertEquals("VISIONOS@0.1", stream.client)
+            assertEquals(2, swCalls)
+            assertEquals(2, players)
+        }
+    }
+
+    @Test fun playerHttp400AcrossAllClientsStopsCleanlyAsBusy() = runBlocking {
+        var swCalls = 0
+        var players = 0
+        client { request ->
+            when (request.url.encodedPath) {
+                "/sw.js_data" -> {
+                    swCalls++
+                    respond("""["Cgt0000000000000000000000$swCalls"]""")
+                }
+                "/youtubei/v1/player" -> {
+                    players++
+                    respond("""{"error":{"code":400,"message":"Precondition check failed."}}""", HttpStatusCode.BadRequest)
+                }
+                else -> error("Unexpected request")
+            }
+        }.use { http ->
+            val provider = YouTubeProvider(http, { 0 })
+            assertNull(provider.resolveStream(id))
+            assertEquals(StreamFailure.Busy, provider.failure(id))
+            assertEquals(3, swCalls) // initial + 2 bounded refreshes on VISIONOS
+            assertEquals(5, players) // 3 VISIONOS attempts + 2 fallback clients (bounded by MAX_CLIENT_ATTEMPTS=3)
+        }
+    }
+
     @Test fun globalClientCooldownActivatesAfterTwoDistinctVideos() {
         var time = 0L
         val health = PlaybackClientHealth { time }

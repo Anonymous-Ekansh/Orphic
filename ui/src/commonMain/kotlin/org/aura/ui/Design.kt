@@ -390,9 +390,10 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
 }
 
 internal enum class Glyph {
-    Play, Pause, Previous, Next, Add, Remove, Library, Queue, Down, Search,
+    Play, Pause, Previous, Next, Add, Remove, Library, Queue, Down, Up, Search,
     Home, Gear, Heart, Saved, More, Back, Right, Repeat, Shuffle, Lyrics, Bars, Folder,
-    Check, History, Sun, Moon, Spark, Timer, Speed, Fullscreen, CardView, Volume
+    Check, History, Sun, Moon, Spark, Timer, Speed, Fullscreen, CardView, Volume,
+    Edit, Drag, Trash
 }
 
 @Composable internal fun Tool(
@@ -456,6 +457,7 @@ internal enum class Glyph {
                 Glyph.Add -> { path(12f, 5f, 12f, 19f); path(5f, 12f, 19f, 12f) }
                 Glyph.Remove -> { path(6.5f, 6.5f, 17.5f, 17.5f); path(6.5f, 17.5f, 17.5f, 6.5f) }
                 Glyph.Down -> path(5.5f, 9f, 12f, 15.5f, 18.5f, 9f)
+                Glyph.Up -> path(5.5f, 15f, 12f, 8.5f, 18.5f, 15f)
                 Glyph.Back -> { path(10f, 5.5f, 3.5f, 12f, 10f, 18.5f); path(3.5f, 12f, 20.5f, 12f) }
                 Glyph.Right -> path(9f, 5.5f, 15.5f, 12f, 9f, 18.5f)
                 Glyph.Library -> { path(4f, 4.5f, 4f, 19.5f); path(9f, 4.5f, 9f, 19.5f); path(14f, 5.5f, 19.5f, 19.5f) }
@@ -586,6 +588,22 @@ internal enum class Glyph {
                     path(3.5f, 9.5f, 7.5f, 9.5f, 12f, 5.5f, 12f, 18.5f, 7.5f, 14.5f, 3.5f, 14.5f, close = true)
                     drawArc(tint, -45f, 90f, false, Offset(11.5f, 8.5f), Size(6f, 7f), style = stroke)
                     drawArc(tint, -50f, 100f, false, Offset(13.5f, 6f), Size(7f, 12f), style = stroke)
+                }
+                Glyph.Edit -> {
+                    path(4f, 20f, 8.5f, 19f, 19.5f, 8f, 16f, 4.5f, 5f, 15.5f, close = true)
+                    path(13.5f, 7f, 17f, 10.5f)
+                }
+                Glyph.Drag -> {
+                    path(5f, 8f, 19f, 8f)
+                    path(5f, 12f, 19f, 12f)
+                    path(5f, 16f, 19f, 16f)
+                }
+                Glyph.Trash -> {
+                    path(4f, 7f, 20f, 7f)
+                    path(9f, 7f, 9f, 4.5f, 15f, 4.5f, 15f, 7f)
+                    path(6.5f, 7f, 7.5f, 19.5f, 16.5f, 19.5f, 17.5f, 7f)
+                    path(10.5f, 11f, 10.5f, 16f)
+                    path(13.5f, 11f, 13.5f, 16f)
                 }
             }
         }
@@ -731,7 +749,14 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
             .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(3.5.dp).fillMaxHeight().background(p.lime))
+        Box(
+            Modifier
+                .padding(start = 10.dp, top = 10.dp, bottom = 10.dp)
+                .width(3.5.dp)
+                .fillMaxHeight()
+                .clip(EdgePill)
+                .background(p.lime)
+        )
         Text(
             text,
             Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),

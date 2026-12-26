@@ -108,6 +108,8 @@ interface AudioEngine {
     fun append(track: Track)
     fun jump(index: Int)
     fun remove(index: Int)
+    fun move(from: Int, to: Int) {}
+    fun clear() {}
     fun toggle()
     fun seek(positionMs: Long)
     fun shuffle()

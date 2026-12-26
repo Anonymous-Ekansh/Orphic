@@ -1,6 +1,7 @@
 package org.aura.ui
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -29,11 +30,43 @@ import kotlin.math.abs
 @Composable internal fun MiniPlayer(state: Playback, engine: AudioEngine, expand: () -> Unit) {
     val p = O
     val track = state.current ?: return
+    val motion = LocalMotion.current
+    val hasPrev = state.index > 0
     val hasNext = state.index < state.queue.lastIndex
+    val density = LocalDensity.current
+    val swipeThreshold = with(density) { 56.dp.toPx() }
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
+            .graphicsLayer {
+                if (motion) {
+                    translationX = dragX.coerceIn(-swipeThreshold * 1.4f, swipeThreshold * 1.4f) * 0.45f
+                    translationY = dragY.coerceIn(-swipeThreshold * 1.2f, 0f) * 0.28f
+                }
+            }
+            .pointerInput(state.index, state.queue.size) {
+                detectDragGestures(
+                    onDragStart = { dragX = 0f; dragY = 0f },
+                    onDragCancel = { dragX = 0f; dragY = 0f },
+                    onDragEnd = {
+                        when {
+                            dragY < -swipeThreshold && abs(dragY) > abs(dragX) -> expand()
+                            dragX < -swipeThreshold && hasNext -> engine.jump(state.index + 1)
+                            dragX > swipeThreshold && hasPrev -> engine.jump(state.index - 1)
+                        }
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        dragX += amount.x
+                        dragY += amount.y
+                    },
+                )
+            }
             .pressScale(target = 0.98f, onClickLabel = "Expand player", onClick = expand)
             .floatingGlass(RoundedCornerShape(20.dp), elevation = if (p.dark) 12.dp else 6.dp),
     ) {

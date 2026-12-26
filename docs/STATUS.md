@@ -33,6 +33,29 @@ Home, Search, Library and Queue share a floating frosted glass mini-player and p
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-26 (HTTP 400 `failedPrecondition` root-cause fix + Phase 2 Batch 2A)
+
+- **Root cause of intermittent `"This recording can’t be played on this device."` (`StreamFailure.Unsupported`):**
+  - Reproduced live on `emulator-5580` (`cw-Jnb6IIEA` failed in ~1s on cold start) and caught directly from YouTube's InnerTube response: `/sw.js_data` intermittently (~10–30% of sessions) issues `visitorData` tokens that cause `VISIONOS@0.1`'s `/youtubei/v1/player` call to return **HTTP `400` (`"Precondition check failed."` / `failedPrecondition`)**.
+  - Because `httpFailure(400)` fell into `else -> StreamFailure.Unsupported` and was not caught for `visitorData` refresh or client fallback, every song failed with `"This recording can’t be played on this device."` until the app restarted or the 30-minute visitor cache expired.
+  - Verified live that **both** `IOS@21.03.1` (with the same token) and re-fetching `visitorData` (with `VISIONOS@0.1`) immediately return HTTP `200`.
+- **Fixes implemented:**
+  - Mapped HTTP `400` to `StreamFailure.Busy` (still `retryOnce = false`) instead of `StreamFailure.Unsupported` in `StreamFailure.kt`.
+  - Sent a single clean `contentType(ContentType.Application.Json)` header (filtering duplicate `Content-Type` from `headers {}`) and attached `httpStatus` to `ProviderFailureException` in `InnerTube.kt`.
+  - Updated `YouTubePlaybackResolver` to catch `httpStatus == 400` on `/youtubei/v1/player`, refresh `visitorData` (up to 2 times) and **retry `VISIONOS@0.1` first** (since `IOS@21.03.1`/`IOS@20.10.4` accept `bytes=0-1` and `bytes=0-65535` yet return HTTP `403` on ExoPlayer's open-ended reads!), and probe non-`VISIONOS` fallback clients with `bytes=0-1048575` so chunk-restricted URLs never falsely pass `probe()`.
+  - Fixed `Notice` left lime accent bar clipping inside its rounded glass container (`Design.kt`).
+  - Added stage/HTTP-status diagnostics to `InnerTubeSession.checkStatus()` and `YouTubeProvider.resolveStream()` (redacted: no URLs, tokens, headers or bodies).
+- **Phase 2 Batch 2A (Priority 1 core experience):**
+  - **Queue:** drag-to-reorder handle (with Move up/down accessibility actions), **Save** queue as playlist dialog, and confirmable **Clear** queue (`AudioEngine.move` / `AudioEngine.clear` wired to Media3).
+  - **Mini-player gestures:** swipe up to expand, swipe left/right for next/previous with subtle motion-aware drag feedback.
+  - **Search history:** persisted recent search queries (`rememberedSearch` / `removeSearch` / Clear) shown on empty Search screen.
+  - **Library polish:** persisted **Sort** chips (`Order`, `Title`, `Artist`, `Duration`) and **Rename playlist** dialog.
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug :app:assembleDebugAndroidTest` → **45/45 deterministic tests passed** (including `playerHttp400RefreshesVisitorAndRetriesVisionOsFirst`, `playerHttp400AcrossAllClientsStopsCleanlyAsBusy`, and `searchHistoryRenameSaveQueueAndSortWorkCleanly`).
+  - `PlaybackTest` on `emulator-5580` → **OK (1 test, 16.938s)**.
+  - 5/5 consecutive cold-start live plays on `emulator-5580` (`cw-Jnb6IIEA`) → **all `stage=probe_ok client=VISIONOS@0.1 status=206 itag=251`** with zero errors.
+  - APK SHA-256: `0c884a993bdb67b3387d564660dc6f763b3cdd25916e085b5c9c2f7d67043e44`.
+
 ### Results on 2026-12-26 (Phase 1 — Playback reliability fix)
 
 - Root-caused the intermittent `"This recording isn’t allowed to play here."` (`StreamFailure.Denied`) error across multiple songs by inspecting Orphic's resolver alongside YumaPlayer's fallback ladder, `StreamUrlCache`, and `StreamErrorRouter`, and probing live InnerTube client responses:

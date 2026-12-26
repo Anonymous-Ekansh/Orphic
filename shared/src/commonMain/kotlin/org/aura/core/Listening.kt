@@ -20,10 +20,27 @@ enum class SleepTimer(val label: String, val minutes: Int?) {
 val PlaybackSpeeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
 @kotlinx.serialization.Serializable
+enum class LibrarySort(val label: String) {
+    Default("Order"),
+    Title("Title"),
+    Artist("Artist"),
+    Duration("Duration"),
+}
+
+fun List<Track>.sortedByMode(mode: LibrarySort): List<Track> = when (mode) {
+    LibrarySort.Default -> this
+    LibrarySort.Title -> sortedBy { it.title.lowercase() }
+    LibrarySort.Artist -> sortedWith(compareBy({ it.artist.name.lowercase() }, { it.title.lowercase() }))
+    LibrarySort.Duration -> sortedByDescending { it.durationMs }
+}
+
+@kotlinx.serialization.Serializable
 data class Listening(
     val favourites: List<Track> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val recent: List<Track> = emptyList(),
+    val searchHistory: List<String> = emptyList(),
+    val librarySort: LibrarySort = LibrarySort.Default,
     val themeMode: ThemeMode = ThemeMode.Dark,
     val playerStyle: PlayerStyle = PlayerStyle.Card,
     val ambientGlow: Boolean = true,
@@ -40,6 +57,28 @@ data class Listening(
     )
     fun heard(track: Track) = if (pauseHistory) this
         else copy(recent = (listOf(track) + recent.filterNot(track::sameAs)).take(20))
+    fun rememberedSearch(raw: String): Listening {
+        val query = raw.trim()
+        if (query.length < 2) return this
+        return copy(
+            searchHistory = (listOf(query) + searchHistory.filterNot { it.equals(query, ignoreCase = true) }).take(12)
+        )
+    }
+    fun removeSearch(query: String) = copy(
+        searchHistory = searchHistory.filterNot { it.equals(query, ignoreCase = true) }
+    )
+    fun renamePlaylist(oldName: String, newName: String): Listening {
+        val trimmed = newName.trim()
+        if (trimmed.isBlank() || trimmed == oldName) return this
+        if (playlists.any { it.name.equals(trimmed, ignoreCase = false) }) return this
+        return copy(playlists = playlists.map { if (it.name == oldName) it.copy(name = trimmed) else it })
+    }
+    fun saveQueueAsPlaylist(name: String, tracks: List<Track>): Listening {
+        val trimmed = name.trim()
+        if (trimmed.isBlank() || tracks.isEmpty()) return this
+        if (playlists.any { it.name == trimmed }) return this
+        return copy(playlists = playlists + Playlist(trimmed, tracks.distinctBy { "${it.provider}:${it.id}" }))
+    }
     fun save(name: String, track: Track): Listening {
         val existing = playlists.find { it.name == name }
         val tracks = existing?.tracks.orEmpty()

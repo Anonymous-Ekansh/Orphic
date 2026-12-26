@@ -244,10 +244,12 @@ import org.aura.core.*
     LaunchedEffect(feed.query, feed.source, feed.filter, title) { scroll.scrollToItem(0) }
     fun play(track: Track) {
         focus.clearFocus()
+        if (!home && feed.query.isNotBlank()) a.change { it.rememberedSearch(feed.query) }
         a.engine.play(Playlist(title ?: "Discover", feed.tracks), track)
     }
     fun open(item: MusicCollection) {
         focus.clearFocus()
+        if (!home && feed.query.isNotBlank()) a.change { it.rememberedSearch(feed.query) }
         openCollection(item)
     }
     val recent = a.saved.recent
@@ -307,7 +309,10 @@ import org.aura.core.*
                         }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        if (feed.query.isNotBlank()) a.change { it.rememberedSearch(feed.query) }
+                        focus.clearFocus()
+                    }),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = p.panel,
                         unfocusedContainerColor = p.glass,
@@ -365,11 +370,58 @@ import org.aura.core.*
                 )
             }
             if (feed.query.isBlank() && feed.source != "Device") item {
+                val history = a.saved.searchHistory
+                if (history.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { Caption("Recent searches") }
+                        TextButton(
+                            { a.change { it.copy(searchHistory = emptyList()) } },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        ) { Text("Clear", color = p.sub, fontSize = 12.sp) }
+                    }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 14.dp),
+                    ) {
+                        items(history, key = { "h:$it" }) { query ->
+                            Row(
+                                Modifier
+                                    .pressScale(target = 0.96f) {
+                                        focus.clearFocus()
+                                        a.change { it.rememberedSearch(query) }
+                                        search(query)
+                                    }
+                                    .glassCard(SegmentPos.Single, shape = EdgePill)
+                                    .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Symbol(Glyph.History, tint = p.sub, size = 14.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text(query, color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Spacer(Modifier.width(4.dp))
+                                Box(
+                                    Modifier
+                                        .size(22.dp)
+                                        .clip(EdgePill)
+                                        .clickable(role = Role.Button) { a.change { it.removeSearch(query) } },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Symbol(Glyph.Remove, "Remove $query", p.sub, 12.dp)
+                                }
+                            }
+                        }
+                    }
+                    Box(Modifier.padding(bottom = 8.dp)) { Caption("Explore") }
+                }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf("Hindi hits", "English hits", "Bollywood", "Punjabi", "Pop", "Lo-fi", "Arijit Singh", "Ed Sheeran")) { query ->
                         Box(
                             Modifier
-                                .pressScale(target = 0.96f) { focus.clearFocus(); search(query) }
+                                .pressScale(target = 0.96f) {
+                                    focus.clearFocus()
+                                    a.change { it.rememberedSearch(query) }
+                                    search(query)
+                                }
                                 .glassCard(SegmentPos.Single, shape = EdgePill)
                                 .padding(horizontal = 14.dp, vertical = 9.dp)
                         ) {

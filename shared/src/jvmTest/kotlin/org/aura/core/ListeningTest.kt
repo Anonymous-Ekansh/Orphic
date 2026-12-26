@@ -46,9 +46,34 @@ class ListeningTest {
             assertEquals(PlayerStyle.Card, loaded.playerStyle)
             assertEquals(1.0f, loaded.playbackSpeed)
             assertFalse(loaded.skipSilence)
+            assertTrue(loaded.searchHistory.isEmpty())
+            assertEquals(LibrarySort.Default, loaded.librarySort)
         } finally {
             file.delete()
             folder.delete()
         }
+    }
+
+    @Test fun searchHistoryRenameSaveQueueAndSortWorkCleanly() {
+        val t1 = Track("1", "Device", "Zebra", Artist("Beta"), durationMs = 200_000)
+        val t2 = Track("2", "Device", "Alpha", Artist("Alpha"), durationMs = 100_000)
+        val t3 = Track("3", "Device", "Middle", Artist("Gamma"), durationMs = 300_000)
+        var state = Listening()
+            .rememberedSearch("  Hindi hits ")
+            .rememberedSearch("a") // too short, ignored
+            .rememberedSearch("Ed Sheeran")
+            .rememberedSearch("hindi hits")
+        assertEquals(listOf("hindi hits", "Ed Sheeran"), state.searchHistory)
+        assertEquals(listOf("Ed Sheeran"), state.removeSearch("Hindi Hits").searchHistory)
+
+        state = state.saveQueueAsPlaylist("Roadtrip", listOf(t1, t2, t1, t3))
+        assertEquals(listOf(t1, t2, t3), state.playlists.single().tracks)
+        state = state.renamePlaylist("Roadtrip", "Late Drive")
+        assertEquals("Late Drive", state.playlists.single().name)
+        assertEquals(listOf(t1, t2, t3), state.playlists.single().tracks)
+
+        assertEquals(listOf(t2, t3, t1), listOf(t1, t2, t3).sortedByMode(LibrarySort.Title))
+        assertEquals(listOf(t2, t1, t3), listOf(t1, t2, t3).sortedByMode(LibrarySort.Artist))
+        assertEquals(listOf(t3, t1, t2), listOf(t1, t2, t3).sortedByMode(LibrarySort.Duration))
     }
 }
