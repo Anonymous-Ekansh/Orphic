@@ -194,7 +194,7 @@ private fun OrphicSeekBar(
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable internal fun NowPlaying(
     state: Playback, engine: AudioEngine, collapse: () -> Unit, queue: () -> Unit,
     lyrics: Lyrics?, lyricsLoading: Boolean, related: List<Track>,
@@ -205,6 +205,7 @@ private fun OrphicSeekBar(
     val s = actions.saved
     val fontScale = LocalDensity.current.fontScale
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var tools by remember { mutableStateOf(false) }
     var pickSpeed by remember { mutableStateOf(false) }
     var pickSleep by remember { mutableStateOf(false) }
     var showSignal by remember { mutableStateOf(false) }
@@ -218,6 +219,27 @@ private fun OrphicSeekBar(
         } else null
     }
 
+    if (tools) {
+        ModalBottomSheet(onDismissRequest = { tools = false }, containerColor = p.sheetBg, contentColor = p.ink) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Gut),
+                verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                Heading("Playback", 24, Modifier.padding(bottom = 14.dp))
+                SettingsValueRow(Glyph.Speed, "Speed", "Playback rate", "${s.playbackSpeed}×", SegmentPos.First) {
+                    tools = false
+                    pickSpeed = true
+                }
+                SettingsValueRow(Glyph.Timer, "Sleep timer", "Stop playback automatically", actions.sleepTimer.label, SegmentPos.Middle) {
+                    tools = false
+                    pickSleep = true
+                }
+                SettingsValueRow(Glyph.Bars, "Signal path", "Audio format and output", state.signal.badge(), SegmentPos.Last) {
+                    tools = false
+                    showSignal = true
+                }
+                Box(Modifier.padding(vertical = 16.dp)) { SourceCredit(track) }
+            }
+        }
+    }
     if (pickSpeed) {
         OptionSheet(
             title = "Playback speed",
@@ -240,9 +262,9 @@ private fun OrphicSeekBar(
         SignalSheet(track, state.signal) { showSignal = false }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(p.bg)) {
         // Optional subtle blurred artwork ambient layer (Yuma-inspired, GPU-friendly static backdrop).
-        if (s.ambientGlow && s.glassBlur && s.themeMode != ThemeMode.Amoled) {
+        if (!fullBleed && s.ambientGlow && s.glassBlur && s.themeMode != ThemeMode.Amoled) {
             Box(Modifier.matchParentSize()) {
                 Cover(
                     track,
@@ -310,7 +332,7 @@ private fun OrphicSeekBar(
             val inlineExtra = if (s.inlineLyrics && activeLyricLine != null) 26f else 0f
             val reserved = (376f + inlineExtra + (if (track.album != null) 18f else 0f) +
                 (if (state.error != null) 54f else 0f) + (fontScale - 1f).coerceAtLeast(0f) * 85f).dp
-            val coverSize = (maxHeight - reserved).coerceIn(132.dp, 384.dp)
+            val coverSize = (maxHeight - reserved).coerceIn(132.dp, 384.dp).coerceAtMost(maxWidth - 40.dp)
 
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -322,9 +344,14 @@ private fun OrphicSeekBar(
                     Alignment.CenterVertically,
                 ) {
                     Tool(Glyph.Down, "Collapse", action = collapse)
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f).pressScale(onClickLabel = "Playback controls") { tools = true },
+                        horizontalAlignment = Alignment.CenterHorizontally) {
                         Heading("Now playing", 18)
-                        Label(track.provider, p.sub)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Label(track.provider, p.sub)
+                            Spacer(Modifier.width(6.dp))
+                            Symbol(Glyph.Down, "Playback controls", p.sub, 13.dp)
+                        }
                     }
                     Tool(Glyph.More, "Track options") { actions.options(track, null) }
                 }
@@ -500,57 +527,16 @@ private fun OrphicSeekBar(
                         Tool(Glyph.Queue, "Queue", action = queue)
                     }
 
-                    // Secondary compact controls: Speed, Sleep Timer, Provenance
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            Modifier
-                                .pressScale(target = 0.96f) { pickSpeed = true }
-                                .glassCard(SegmentPos.Single, shape = EdgePill)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                "${s.playbackSpeed}×",
-                                color = if (s.playbackSpeed != 1.0f) p.limeInk else p.sub,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                            )
+                    val activeTools = listOfNotNull(
+                        if (s.playbackSpeed != 1f) "${s.playbackSpeed}×" else null,
+                        actions.sleepTimer.takeUnless { it == SleepTimer.Off }?.label,
+                        state.signal.badge(),
+                    )
+                    if (activeTools.isNotEmpty()) {
+                        Box(Modifier.fillMaxWidth().pressScale { tools = true }.padding(vertical = 12.dp),
+                            contentAlignment = Alignment.Center) {
+                            Label(activeTools.joinToString("  ·  "), p.limeInk)
                         }
-                        Box(
-                            Modifier
-                                .pressScale(target = 0.96f) { pickSleep = true }
-                                .glassCard(SegmentPos.Single, active = actions.sleepTimer != SleepTimer.Off, shape = EdgePill)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Symbol(Glyph.Timer, tint = if (actions.sleepTimer != SleepTimer.Off) p.limeInk else p.sub, size = 14.dp)
-                                if (actions.sleepTimer != SleepTimer.Off) {
-                                    Text(" ${actions.sleepTimer.label}", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                        state.signal.badge()?.let { badge ->
-                            Box(
-                                Modifier
-                                    .pressScale(target = 0.96f) { showSignal = true }
-                                    .glassCard(SegmentPos.Single, active = state.signal.isLossless, shape = EdgePill)
-                                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                            ) {
-                                Text(
-                                    badge,
-                                    color = if (state.signal.isLossless) p.limeInk else p.sub,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                                )
-                            }
-                        }
-                        SourceCredit(track)
                     }
 
                     if (related.isNotEmpty()) {
