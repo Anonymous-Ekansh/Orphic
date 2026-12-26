@@ -156,7 +156,7 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 
 - 49 deterministic JVM tests passed. The API 32 emulator passed PlaybackTest with synthetic loopback audio, including seek, background playback, automatic transition, refusal and recovery.
 - Compared Home, Search and Library with the official YumaPlayer FOSS release. Rechecked dark and light modes, mini-player, both artwork styles, dock drag, swipe to expand queue and collapse player, playback tools, local WAV seek and pause, short and long queues, playlists, artist groups, provider album grids, album details and back navigation. Back restored the same album grid position.
-- The local WAV exercised the missing-lyrics view. Timed lyric highlighting was not visually verified. No live provider test suite was run.
+- The local WAV exercised the missing-lyrics view. The later isolated review below covers timed highlighting. No live provider test suite was run.
 - Emulator captures are local build artifacts in `build/orphic-review/`. Test tones may appear in emulator history. No third-party media is bundled with the app.
 
 - Removed the accent picker. Older listening files and backups can still round-trip their retired accent field, which no longer affects rendering.
@@ -173,6 +173,8 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 
 - Verified the fixed lime theme in dark and light Appearance, reduced motion, rapid tab changes, playlist shortcuts, local audio scrubbing and pause on API 32. Restored Dark and System motion. All 49 JVM tests, the debug build and the Android PlaybackTest passed.
 
+### Playback and first launch
+
 - Mini and full players accept deliberate pulls and short flicks. Cover changes crossfade, framed covers ease back on pause and motion preferences disable these effects.
 
 - Synced lyrics ease emphasis without changing line layout. Manual scrolling releases auto-follow, and the reader offers Follow lyrics, line seeking, sharing and a scrubber.
@@ -188,3 +190,13 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - The same cover animates between dock and player when motion is enabled. Lyrics fade out before the follow control to keep its label clear.
 
 - Welcome explains both upward swipe zones without blocking the first playback session.
+
+#### Emulator verification
+
+Compared the official YumaPlayer 1.3.0 FOSS release directly with Orphic on API 32. Opened a temporary silent WAV in YumaPlayer and checked its mini-player, upward gestures, queue transport, full player and empty lyrics state. The published lyrics reference informed the synced view.
+
+An isolated Orphic build used synthetic timestamps and silent loopback playback to exercise line highlighting, manual scroll, Follow lyrics, line seek, header dismissal, queue reorder, track change, collapse and expansion. Captured both cover modes mid-transition. The temporary build and fixture are outside the shipped app. Live provider lyrics and physical device frame pacing remain unverified.
+
+A fresh profile chose Jazz with history off. The provider shelf and preferences persisted on restart. A separate fresh install skipped setup and opened the standard feed. The in-place upgrade went directly to Home and retained the imported file, playlist and favourites. The emulator history includes calibration tones from PlaybackTest.
+
+JDK 17 and SDK 35 passed 51 deterministic JVM tests, debug assembly and the Android PlaybackTest. Local screenshots are in `build/orphic-review/playback.html`.
