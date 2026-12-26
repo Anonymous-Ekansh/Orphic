@@ -26,7 +26,6 @@ class AndroidEngine(
     private var player: MediaController? = null
     private var ticker: Job? = null
     private var pending: (() -> Unit)? = null
-    private val freshRetries = mutableSetOf<String>()
     private val connection = MediaController.Builder(
         context, SessionToken(context, ComponentName(context, PlaybackService::class.java))
     ).buildAsync()
@@ -54,35 +53,12 @@ class AndroidEngine(
 
     override fun onEvents(player: Player, events: Player.Events) = sync()
 
-    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-        freshRetries.clear()
-        prefetchNext()
-    }
-
-    private fun key(track: Track) = track.provider + ":" + track.id
-
-    // A refused stream URL often only means the signed link expired. Refresh the link once;
-    // never loop on recordings the provider explicitly restricts.
+    // StreamPolicy owns automatic recovery. Never restart an item on an HTTP refusal.
     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
         sync()
-        val track = playback.value.current ?: return
-        if (error.httpStatus() == 403 && freshRetries.add(key(track))) {
-            sources[track.provider]?.invalidate(track)
-            player?.apply {
-                prepare()
-                play()
-            }
+        if (error.httpStatus() in listOf(401, 403, 410, 451)) {
+            playback.value.current?.let { sources[it.provider]?.invalidate(it) }
         }
-    }
-
-    private fun prefetchNext() {
-        val p = player ?: return
-        val next = p.currentMediaItemIndex + 1
-        if (next !in 0 until p.mediaItemCount) return
-        val track = p.getMediaItemAt(next).asTrack()
-        val source = sources[track.provider] ?: return
-        if (Capability.Playback !in source.capabilities) return
-        scope.launch(Dispatchers.IO) { runCatching { source.resolve(track) } }
     }
 
     private fun sync() {
@@ -172,7 +148,6 @@ class AndroidEngine(
             return
         }
         val queue = playlist.resolveQueue(sources, start) ?: return
-        freshRetries.clear()
         player?.apply {
             setMediaItems(queue.items.map(::item), queue.startIndex, 0)
             prepare()
@@ -210,7 +185,6 @@ class AndroidEngine(
         val p = player ?: return
         if (p.playerError != null || playback.value.error != null) {
             val track = playback.value.current
-            if (track != null && !freshRetries.add(key(track))) return
             track?.let { sources[it.provider]?.invalidate(it) }
             p.prepare()
             p.play()

@@ -1,0 +1,148 @@
+package org.aura.player
+
+import android.content.Intent
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.*
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.http.*
+import okhttp3.mockwebserver.*
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import okio.Buffer
+import org.aura.core.*
+import org.junit.Test
+import org.koin.core.context.loadKoinModules
+import org.koin.core.context.unloadKoinModules
+import org.koin.dsl.module
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.HttpsURLConnection
+import kotlin.math.sin
+
+/** Synthetic catalogue and loopback HTTPS audio. Never contacts an external music service. */
+class PlaybackTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)
+    private fun await(label: String, condition: () -> Boolean) {
+        repeat(150) {
+            if (condition()) return
+            Thread.sleep(100)
+        }
+        error("Timed out waiting for $label")
+    }
+
+    // 12 seconds of mono PCM calibration tone.
+    private fun wav(): ByteArray {
+        val samples = 12 * 8000
+        return ByteBuffer.allocate(44 + samples * 2).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()).putInt(capacity() - 8).put("WAVEfmt ".toByteArray())
+            putInt(16).putShort(1).putShort(1).putInt(8000).putInt(16000).putShort(2).putShort(16)
+            put("data".toByteArray()).putInt(samples * 2)
+            repeat(samples) { putShort((500 * sin(it * Math.PI / 10)).toInt().toShort()) }
+        }.array()
+    }
+
+    @Test fun searchPlaySeekBackgroundTransitionRefusalAndRecovery() {
+        val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val server = MockWebServer()
+        server.useHttps(HandshakeCertificates.Builder().heldCertificate(cert).build().sslSocketFactory(), false)
+        val previous = HttpsURLConnection.getDefaultSSLSocketFactory()
+        val trust = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+        val pcm = wav()
+        val status = AtomicInteger(200)
+        val requests = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests.incrementAndGet()
+                val code = if (status.compareAndSet(504, 200)) 504 else status.get()
+                if (code != 200) return MockResponse().setResponseCode(code)
+                val offset = request.getHeader("Range")?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
+                return MockResponse().setHeader("Content-Type", "audio/wav").apply {
+                    if (offset > 0) {
+                        setResponseCode(206)
+                        setHeader("Content-Range", "bytes $offset-${pcm.lastIndex}/${pcm.size}")
+                    }
+                    setBody(Buffer().write(pcm, offset, pcm.size - offset))
+                }
+            }
+        }
+        server.start()
+        val app = instrumentation.targetContext.applicationContext as AuraApp
+        val original = app.youtube
+        val http = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/sw.js_data" -> respond("""["Cgt00000000000000000000000"]""")
+                "/youtubei/v1/search" -> respond((1..2).joinToString(",", """{"items":[""", "]}") {
+                    """{"compactVideoRenderer":{"videoId":"fixture000$it","title":{"simpleText":"Tone $it"},
+                       "longBylineText":{"simpleText":"Aura"},"lengthText":{"simpleText":"0:12"}}}"""
+                })
+                "/youtubei/v1/player" -> respond("""{"playabilityStatus":{"status":"OK"},
+                    "streamingData":{"adaptiveFormats":[{"mimeType":"audio/wav","url":"${server.url("/tone.wav")}"}]}}""")
+                "/tone.wav" -> respond("RI", HttpStatusCode.PartialContent, headersOf("Content-Type", "audio/wav"))
+                else -> respond("", HttpStatusCode.NotFound)
+            }
+        }) { install(HttpTimeout) }
+        val youtube = YouTubeProvider(http, System::currentTimeMillis)
+        val fixtures = module {
+            single { Catalogue(listOf(youtube), featured = youtube) }
+            single { youtube }
+            single { LyricsClient(http, System::currentTimeMillis) }
+        }
+        var activity: MainActivity? = null
+        try {
+            HttpsURLConnection.setDefaultSSLSocketFactory(trust.sslSocketFactory())
+            loadKoinModules(fixtures)
+            app.youtube = youtube
+            val screen = instrumentation.startActivitySync(
+                Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ) as MainActivity
+            activity = screen
+            lateinit var model: MusicModel
+            main { model = ViewModelProvider(screen)[MusicModel::class.java] }
+            await("discovery") { !model.feed.value.loading && model.feed.value.tracks.size == 2 }
+            main { model.search("Tone") }
+            await("search") { model.feed.value.run { query == "Tone" && !loading && tracks.size == 2 } }
+            val tracks = model.feed.value.tracks
+            val engine = model.engine
+            val state = engine.state
+            main { engine.play(Playlist("Tones", tracks), tracks.first()) }
+            await("decoding") { state.value.run { playing && seekable && elapsed > 500 && duration == 12000L } }
+            main { engine.seek(6000) }
+            await("seek") { state.value.elapsed in 6000..8500 }
+            main { check(screen.moveTaskToBack(true)) }
+            val position = state.value.elapsed
+            await("background progress") { state.value.elapsed > position + 1000 }
+            await("automatic transition") { state.value.run { index == 1 && elapsed in 500..4500 && playing } }
+            main { engine.toggle() }
+            await("pause") { !state.value.playing }
+            val before = requests.get()
+            status.set(403)
+            main { engine.play(Playlist("Denied", tracks.take(1)), tracks.first()) }
+            await("denial") { state.value.error != null }
+            Thread.sleep(1600)
+            check(requests.get() == before + 1)
+            check(state.value.error == StreamFailure.Denied.message)
+            status.set(502)
+            main { engine.toggle() }
+            await("bounded retry") { requests.get() == before + 3 && state.value.error != null }
+            Thread.sleep(1200)
+            check(requests.get() == before + 3)
+            // The next load times out once. The server recovers before Media3's retry.
+            status.set(504)
+            main { engine.toggle() }
+            await("manual recovery") { state.value.run { playing && error == null && elapsed > 500 && current?.id == tracks.first().id } }
+            check(requests.get() == before + 5)
+            main { engine.toggle() }
+        } finally {
+            main { activity?.finish() }
+            app.youtube = original
+            unloadKoinModules(fixtures)
+            HttpsURLConnection.setDefaultSSLSocketFactory(previous)
+            http.close()
+            server.shutdown()
+        }
+    }
+}

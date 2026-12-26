@@ -11,7 +11,7 @@ enum class StreamFailure(val message: String, val retryOnce: Boolean = false) {
     Busy("The provider is busy. Try again shortly."),
     Network("Connection interrupted. Check your network and retry.", true),
     Timeout("The provider took too long to respond. Check your network and retry.", true),
-    SignIn("The provider asked for a sign-in check. Try again shortly.", true),
+    SignIn("The provider requires sign-in for this request."),
     Unsupported("This recording can’t be played on this device."),
 }
 
@@ -32,7 +32,7 @@ fun httpFailure(status: Int): StreamFailure = when (status) {
 
 /** Classify extraction/network errors by what actually went wrong. */
 fun classifyFailure(error: Throwable): StreamFailure {
-    if (error is ProviderFailureException) return error.failure
+    generateSequence(error) { it.cause }.filterIsInstance<ProviderFailureException>().firstOrNull()?.let { return it.failure }
     val messages = generateSequence(error) { it.cause }.mapNotNull { it.message }.toList()
     val text = messages.joinToString(" ").lowercase()
     val types = generateSequence(error) { it.cause }.map { it::class.simpleName.orEmpty() }.toList()

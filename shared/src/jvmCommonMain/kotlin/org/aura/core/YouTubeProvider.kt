@@ -159,7 +159,16 @@ class YouTubeProvider(
         service = NewPipe.getService(0) as YoutubeService
     }
 
-    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+    // NewPipe calls URLDecoder.decode(String, Charset), unavailable before Android 13.
+    // Treat unsupported extractor operations as optional so related tracks cannot crash playback.
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) {
+        try {
+            block()
+        } catch (error: NoSuchMethodError) {
+            if (!error.message.orEmpty().contains("java/net/URL")) throw error
+            throw ProviderFailureException(StreamFailure.Unsupported)
+        }
+    }
 
     override suspend fun browse(query: String, offset: Int, filter: SearchFilter): Page = searchLock.withLock {
         searchLocked(query.trim(), offset, filter)
@@ -189,6 +198,7 @@ class YouTubeProvider(
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (error: Exception) {
+                    if (!classifyFailure(error).retryOnce) throw error
                     tubeError = error
                 }
                 // NewPipeExtractor remains a bounded fallback if the InnerTube search is unavailable.
@@ -264,16 +274,19 @@ class YouTubeProvider(
                         throw cancel
                     } catch (error: Exception) {
                         synchronized(this@YouTubeProvider) { if (firstError == null) firstError = error }
+                        if (!classifyFailure(error).retryOnce) return@async emptyList()
                     }
                     try {
                         withTimeoutOrNull(2_500L) {
-                            val handler = service.searchQHFactory.fromQuery(
-                                query, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS), ""
-                            )
-                            val extractor = service.getSearchExtractor(handler).also { it.fetchPage() }
-                            extractor.getInitialPage().items
-                                .filterIsInstance<StreamInfoItem>()
-                                .mapNotNull(::streamItem)
+                            io {
+                                val handler = service.searchQHFactory.fromQuery(
+                                    query, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS), ""
+                                )
+                                val extractor = service.getSearchExtractor(handler).also { it.fetchPage() }
+                                extractor.getInitialPage().items
+                                    .filterIsInstance<StreamInfoItem>()
+                                    .mapNotNull(::streamItem)
+                            }
                         } ?: emptyList()
                     } catch (cancel: CancellationException) {
                         throw cancel
@@ -418,6 +431,7 @@ class YouTubeProvider(
                 failures.remove(id)
                 return@withLock cached.stream
             }
+            data.remove(id)
             val stream = try {
                 withContext(Dispatchers.IO) { playback.resolve(id) }
             } catch (cancel: CancellationException) {

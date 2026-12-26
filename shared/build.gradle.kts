@@ -56,7 +56,7 @@ val livePattern = "**/Live*Test.class"
 val offlineTests = tasks.named<Test>("jvmTest") { exclude(livePattern) }
 tasks.register<Test>("liveProviderTest") {
     group = "verification"
-    description = "Check YouTube search, stream resolution and lyrics over HTTPS"
+    description = "Check provider metadata over HTTPS without fetching audio"
     val compiled = offlineTests.get()
     testClassesDirs = compiled.testClassesDirs
     classpath = compiled.classpath

@@ -37,7 +37,6 @@ class PlaybackService : MediaSessionService() {
         val http = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(8000)
             .setReadTimeoutMs(15000)
-            .setAllowCrossProtocolRedirects(true)
         val direct = DefaultDataSource.Factory(this, http)
         // Resolve each remote track when Media3 opens it. YouTube links and Spotify
         // metadata both resolve on demand to a fresh audio stream URL.
@@ -52,7 +51,6 @@ class PlaybackService : MediaSessionService() {
                     }
                     spec.buildUpon()
                         .setUri(Uri.parse(stream.url))
-                        .setKey(stream.url)
                         .setHttpRequestHeaders(stream.headers)
                         .build()
                 }
@@ -74,7 +72,6 @@ class PlaybackService : MediaSessionService() {
                     }
                     spec.buildUpon()
                         .setUri(Uri.parse(stream.url))
-                        .setKey(stream.url)
                         .setHttpRequestHeaders(stream.headers)
                         .build()
                 }

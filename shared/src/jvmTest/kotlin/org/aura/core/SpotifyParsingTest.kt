@@ -106,9 +106,11 @@ class SpotifyParsingTest {
 
     @Test fun matchingRejectsDifferentRecordingsAndAcceptsExactOnes() {
         val exact = assertNotNull(
-            matchScore("Kesariya (From \"Brahmastra\")", "Arijit Singh", 269000, "Kesariya", "T-Series", 269000)
+            matchScore("Kesariya (From \"Brahmastra\")", "Arijit Singh", 269000, "Kesariya", "Arijit Singh", 269000)
         )
         assertTrue(exact > 0.55)
+        assertNull(matchScore("Same Title", "First Artist", 0, "Same Title", "Another Singer", 0))
+        assertNull(matchScore("Same Title", "", 200000, "Same Title", "Another Singer", 200000))
         assertNull(matchScore("Kesariya", "Arijit Singh", 269000, "Kesariya (Remix)", "Arijit Singh", 269000))
         assertNull(matchScore("Kesariya (Remix)", "Arijit Singh", 269000, "Kesariya", "Arijit Singh", 269000))
         assertNull(matchScore("Kesariya", "Arijit Singh", 269000, "Kesariya", "Arijit Singh", 90000))

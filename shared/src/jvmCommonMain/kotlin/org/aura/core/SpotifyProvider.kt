@@ -30,11 +30,6 @@ private const val GQL_URL = "https://api-partner.spotify.com/pathfinder/v2/query
 private const val NUANCE_URL =
     "https://gist.githubusercontent.com/sonic-liberation/22ed9c6ba463899e933427f7de1f0eef/raw/nuances.json"
 
-// Public web-player TOTP nuance; refreshed from NUANCE_URL when reachable.
-private const val FALLBACK_NUANCE_VERSION = 61
-private const val FALLBACK_NUANCE_SECRET =
-    "GM3TMMJTGYZTQNZVGM4DINJZHA4TGOBYGMZTCMRTGEYDSMJRHE4TEOBUG4YTCMRUGQ4DQOJUGQYTAMRRGA2TCMJSHE3TCMBY"
-
 private const val HASH_SEARCH = "4801118d4a100f756e833d33984436a3899cff359c532f8fd3aaf174b60b3b49"
 private const val HASH_ALBUM = "b9bfabef66ed756e5e13f68a942deb60bd4125ec1f1be8cc42769dc0259b4b10"
 private const val HASH_ARTIST = "5b9e64f43843fa3a9b6a98543600299b0a2cbbbccfdcdcef2402eb9c1017ca4c"
@@ -335,10 +330,12 @@ internal fun matchScore(
     if (coverage < 0.5) return null
     val titleScore = 0.65 * coverage + 0.35 * jaccard
 
-    val wanted = normalizeTitle(spotifyArtist).split(' ').filter { it.length >= 2 }
-    val offered = normalizeTitle(candidateArtist).split(' ').filter { it.length >= 2 }.toSet()
-    val artistScore = if (wanted.isEmpty()) 0.5 else wanted.count { it in offered }.toDouble() / wanted.size
-    if (artistScore < 0.34 && titleScore < 0.9) return null
+    // Require an independently credited artist, including one member of a collaboration.
+    val wanted = spotifyArtist.split(',').map(::normalizeTitle).filter { it.isNotBlank() }.toSet()
+    val offered = candidateArtist.split(',').map(::normalizeTitle).toSet()
+    val common = wanted.intersect(offered)
+    if (common.isEmpty()) return null
+    val artistScore = common.size.toDouble() / wanted.size
 
     val diff = if (durationMs > 0 && candidateDurationMs > 0) abs(durationMs - candidateDurationMs) else null
     if (diff != null && diff > 25_000L) return null
@@ -393,12 +390,7 @@ class SpotifyProvider(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
-            val failure = classifyFailure(error).let {
-                if (it == StreamFailure.Denied || it == StreamFailure.Missing || it == StreamFailure.NoAudio) {
-                    StreamFailure.Network
-                } else it
-            }
-            throw ProviderFailureException(failure)
+            throw ProviderFailureException(classifyFailure(error))
         }
     }
 
@@ -412,31 +404,22 @@ class SpotifyProvider(
     }
 
     private fun httpError(status: Int): ProviderFailureException = when (status) {
-        401, 403 -> ProviderFailureException(StreamFailure.SignIn, "Spotify asked for a sign-in check.")
+        403, 451 -> ProviderFailureException(StreamFailure.Denied)
+        401 -> ProviderFailureException(StreamFailure.SignIn, "Spotify asked for a sign-in check.")
         404, 410 -> ProviderFailureException(StreamFailure.Missing, "Spotify item is no longer available.")
         429, 503 -> ProviderFailureException(StreamFailure.Busy)
         else -> ProviderFailureException(StreamFailure.Busy, "Spotify discovery is unavailable right now.")
     }
 
-    private suspend fun ensureAuth(force: Boolean = false) {
-        if (!force && accessToken != null && clientToken != null && now() < accessExpiresAt - 60_000L && now() < clientExpiresAt - 60_000L) return
+    private suspend fun ensureAuth() {
+        if (accessToken != null && clientToken != null && now() < accessExpiresAt - 60_000L && now() < clientExpiresAt - 60_000L) return
         authLock.withLock {
-            if (!force && accessToken != null && clientToken != null && now() < accessExpiresAt - 60_000L && now() < clientExpiresAt - 60_000L) return@withLock
+            if (accessToken != null && clientToken != null && now() < accessExpiresAt - 60_000L && now() < clientExpiresAt - 60_000L) return@withLock
             val fresh = fetchAccessToken()
             accessToken = fresh.first
             accessExpiresAt = fresh.second
             clientToken = fetchClientToken()
-            clientExpiresAt = now() + 12 * 60 * 60_000L
-        }
-    }
-
-    private suspend fun ensureToken(force: Boolean = false) {
-        if (!force && accessToken != null && now() < accessExpiresAt - 60_000L) return
-        authLock.withLock {
-            if (!force && accessToken != null && now() < accessExpiresAt - 60_000L) return@withLock
-            val fresh = fetchAccessToken()
-            accessToken = fresh.first
-            accessExpiresAt = fresh.second
+            if (clientToken == null) throw ProviderFailureException(StreamFailure.Busy)
         }
     }
 
@@ -456,7 +439,7 @@ class SpotifyProvider(
         } catch (_: Exception) {
             null
         }
-        val value = fetched ?: (FALLBACK_NUANCE_VERSION to FALLBACK_NUANCE_SECRET)
+        val value = fetched ?: throw ProviderFailureException(StreamFailure.Busy)
         nuance = value
         return value
     }
@@ -469,6 +452,9 @@ class SpotifyProvider(
             (obj?.get("serverTime") as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: (now() / 1000)
         } catch (cancel: CancellationException) {
             throw cancel
+        } catch (error: ProviderFailureException) {
+            if (!error.failure.retryOnce) throw error
+            now() / 1000
         } catch (_: Exception) {
             now() / 1000
         }
@@ -526,7 +512,7 @@ class SpotifyProvider(
                     "Referer" to "https://open.spotify.com/",
                 ),
             )
-            if (status !in 200..299) return null
+            if (status !in 200..299) throw httpError(status)
             val obj = Json.parseToJsonElement(body) as? JsonObject ?: return null
             val grant = obj["granted_token"] as? JsonObject ?: return null
             val token = (grant["token"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) ?: return null
@@ -537,6 +523,8 @@ class SpotifyProvider(
             token
         } catch (cancel: CancellationException) {
             throw cancel
+        } catch (error: ProviderFailureException) {
+            throw error
         } catch (_: Exception) {
             null
         }
@@ -554,41 +542,32 @@ class SpotifyProvider(
                 }
             }
         }.toString()
-        var attempt = 0
-        while (attempt < 2) {
-            val headers = buildMap {
-                accessToken?.let { put("Authorization", "Bearer $it") }
-                clientToken?.let { put("client-token", it) }
-                put("User-Agent", USER_AGENT)
-                put("app-platform", "WebPlayer")
-                put("spotify-app-version", SPOTIFY_VERSION)
-                put("Origin", "https://open.spotify.com")
-                put("Referer", "https://open.spotify.com/")
-                put("Content-Type", "application/json;charset=UTF-8")
-                put("Accept", "application/json")
-                put("Accept-Language", "en")
-            }
-            val (status, text) = request(GQL_URL, method = HttpMethod.Post, body = body, headers = headers)
-            if (status == 401 && attempt == 0) {
-                ensureToken(force = true)
-                attempt++
-                continue
-            }
-            if (status == 429) throw ProviderFailureException(StreamFailure.Busy)
-            if (status !in 200..299) throw httpError(status)
-            val root = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
-                ?: throw ProviderFailureException(StreamFailure.Busy, "Spotify returned an unreadable response.")
-            val errors = root["errors"] as? JsonArray
-            if (!errors.isNullOrEmpty()) {
-                val message = errors.firstOrNull()?.let { (it as? JsonObject)?.get("message") as? JsonPrimitive }?.contentOrNull.orEmpty()
-                if (message.contains("PersistedQueryNotFound", ignoreCase = true)) {
-                    throw ProviderFailureException(StreamFailure.Busy, "Spotify discovery needs a refresh. Try again later.")
-                }
-                throw ProviderFailureException(StreamFailure.Busy, "Spotify discovery is unavailable right now.")
-            }
-            return root["data"] as? JsonObject ?: root
+        val headers = buildMap {
+            accessToken?.let { put("Authorization", "Bearer $it") }
+            clientToken?.let { put("client-token", it) }
+            put("User-Agent", USER_AGENT)
+            put("app-platform", "WebPlayer")
+            put("spotify-app-version", SPOTIFY_VERSION)
+            put("Origin", "https://open.spotify.com")
+            put("Referer", "https://open.spotify.com/")
+            put("Content-Type", "application/json;charset=UTF-8")
+            put("Accept", "application/json")
+            put("Accept-Language", "en")
         }
-        throw ProviderFailureException(StreamFailure.SignIn, "Spotify asked for a sign-in check.")
+        val (status, text) = request(GQL_URL, method = HttpMethod.Post, body = body, headers = headers)
+        if (status == 429) throw ProviderFailureException(StreamFailure.Busy)
+        if (status !in 200..299) throw httpError(status)
+        val root = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+            ?: throw ProviderFailureException(StreamFailure.Busy, "Spotify returned an unreadable response.")
+        val errors = root["errors"] as? JsonArray
+        if (!errors.isNullOrEmpty()) {
+            val message = errors.firstOrNull()?.let { (it as? JsonObject)?.get("message") as? JsonPrimitive }?.contentOrNull.orEmpty()
+            if (message.contains("PersistedQueryNotFound", ignoreCase = true)) {
+                throw ProviderFailureException(StreamFailure.Busy, "Spotify discovery needs a refresh. Try again later.")
+            }
+            throw ProviderFailureException(StreamFailure.Busy, "Spotify discovery is unavailable right now.")
+        }
+        return root["data"] as? JsonObject ?: root
     }
 
     private suspend fun search(query: String, offset: Int, filter: SearchFilter): Page {

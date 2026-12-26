@@ -227,8 +227,8 @@ internal object InnerTubeJson {
 
     fun isBotCheck(status: String, reason: String): Boolean {
         val text = reason.lowercase()
-        return text.contains("not a bot") || text.contains("confirm you") || text.contains("unusual traffic") ||
-            text.contains("automated") || text.contains("not a robot") || text.contains("verify you")
+        return text.contains("not a bot") || text.contains("confirm you’re not") || text.contains("unusual traffic") ||
+            text.contains("automated") || text.contains("not a robot") || text.contains("verify you’re human")
     }
 
     /**
@@ -241,6 +241,9 @@ internal object InnerTubeJson {
         val text = reason.lowercase()
         return when {
             isBotCheck(status, reason) -> StreamFailure.Busy
+            status in setOf("AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED", "CONTENT_CHECK_REQUIRED") ||
+                Regex("(restricted|forbidden|access denied|not allowed|members.only|premium.only)").containsMatchIn(text) ->
+                StreamFailure.Denied
             text.contains("sign in") || text.contains("login") || status == "LOGIN_REQUIRED" -> StreamFailure.SignIn
             Regex("(age[- ]?restrict|age[- ]?gate|age verification|inappropriate for some users)").containsMatchIn(text) ->
                 StreamFailure.Denied
@@ -421,24 +424,16 @@ class InnerTubeSession(
     private val lock = Mutex()
     @Volatile private var cachedVisitor: Pair<String, Long>? = null
 
-    fun invalidateVisitor() {
-        cachedVisitor = null
-    }
-
-    suspend fun visitorData(force: Boolean = false): String {
-        if (!force) cachedVisitor?.takeIf { now() - it.second < VISITOR_TTL_MS }?.let { return it.first }
+    suspend fun visitorData(): String {
+        cachedVisitor?.takeIf { now() - it.second < VISITOR_TTL_MS }?.let { return it.first }
         return lock.withLock {
-            if (!force) cachedVisitor?.takeIf { now() - it.second < VISITOR_TTL_MS }?.let { return@withLock it.first }
+            cachedVisitor?.takeIf { now() - it.second < VISITOR_TTL_MS }?.let { return@withLock it.first }
             val fetched = try {
                 fetchVisitorData()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                println("AuraIT sw failed error=${error::class.simpleName}: ${error.message}")
-                val failure = classifyFailure(error).let {
-                    if (it == StreamFailure.Denied || it == StreamFailure.Missing || it == StreamFailure.NoAudio) StreamFailure.Network else it
-                }
-                throw ProviderFailureException(failure, "YouTube session could not start.")
+                throw ProviderFailureException(classifyFailure(error))
             }
             cachedVisitor = fetched to now()
             fetched
@@ -446,9 +441,7 @@ class InnerTubeSession(
     }
 
     private suspend fun fetchVisitorData(): String {
-        val t0 = System.currentTimeMillis()
-        println("AuraIT sw start")
-        val body = http.get(SW_DATA_URL) {
+        val response = http.get(SW_DATA_URL) {
             header(HttpHeaders.UserAgent, WEB_UA)
             header(HttpHeaders.Accept, "*/*")
             timeout {
@@ -456,8 +449,9 @@ class InnerTubeSession(
                 requestTimeoutMillis = 12_000
                 socketTimeoutMillis = 12_000
             }
-        }.bodyAsText()
-        println("AuraIT sw done ms=${System.currentTimeMillis() - t0} len=${body.length}")
+        }
+        checkStatus(response.status.value)
+        val body = response.bodyAsText()
         val start = body.indexOf('[')
         if (start < 0) error("No visitor data in sw.js_data")
         val root = Json.parseToJsonElement(body.substring(start))
@@ -483,8 +477,6 @@ class InnerTubeSession(
                 put("client", client.context(visitor))
             }
             put("videoId", videoId)
-            put("contentCheckOk", true)
-            put("racyCheckOk", true)
             if (signatureTimestamp != null) {
                 putJsonObject("playbackContext") {
                     putJsonObject("contentPlaybackContext") {
@@ -499,45 +491,20 @@ class InnerTubeSession(
     suspend fun searchSongs(query: String): List<Track> = searchSongsPage(query).tracks
 
     suspend fun searchSongsPage(query: String, continuation: String? = null): SearchPage {
-        var visitor = visitorData()
-        var refreshed = false
-        while (true) {
-            val body = buildJsonObject {
-                putJsonObject("context") {
-                    put("client", YtClients.WEB_REMIX.context(visitor))
-                }
-                if (continuation == null) {
-                    put("query", query)
-                    put("params", SONG_SEARCH_PARAMS)
-                }
+        val visitor = visitorData()
+        val body = buildJsonObject {
+            putJsonObject("context") { put("client", YtClients.WEB_REMIX.context(visitor)) }
+            if (continuation == null) {
+                put("query", query)
+                put("params", SONG_SEARCH_PARAMS)
             }
-            val root = try {
-                post(
-                    endpoint = "search",
-                    client = YtClients.WEB_REMIX,
-                    visitor = visitor,
-                    body = body,
-                    continuation = continuation,
-                )
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: ProviderFailureException) {
-                if ((error.failure == StreamFailure.Busy || error.failure == StreamFailure.SignIn) && !refreshed) {
-                    refreshed = true
-                    invalidateVisitor()
-                    visitor = visitorData(force = true)
-                    continue
-                }
-                throw error
-            }
-            val page = InnerTubeJson.searchPage(root)
-            if (page.tracks.isEmpty() && page.continuation == null && !refreshed) {
-                refreshed = true
-                invalidateVisitor()
-                visitor = visitorData(force = true)
-                continue
-            }
-            return page
+        }
+        return InnerTubeJson.searchPage(post("search", YtClients.WEB_REMIX, visitor, body, continuation))
+    }
+
+    private fun checkStatus(code: Int) {
+        if (code !in 200..299) {
+            throw ProviderFailureException(if (code == 401) StreamFailure.SignIn else httpFailure(code))
         }
     }
 
@@ -548,8 +515,6 @@ class InnerTubeSession(
         body: JsonObject,
         continuation: String? = null,
     ): JsonObject {
-        val t0 = System.currentTimeMillis()
-        println("AuraIT post start endpoint=$endpoint client=${client.name} visitorLen=${visitor.length}")
         val tokenQuery = continuation?.let {
             "&continuation=${URLEncoder.encode(it, "UTF-8")}&ctoken=${URLEncoder.encode(it, "UTF-8")}"
         }.orEmpty()
@@ -568,37 +533,16 @@ class InnerTubeSession(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
-            println("AuraIT post threw endpoint=$endpoint ms=${System.currentTimeMillis() - t0} error=${error::class.simpleName}: ${error.message}")
-            val failure = classifyFailure(error).let {
-                if (it == StreamFailure.Denied || it == StreamFailure.Missing || it == StreamFailure.NoAudio) StreamFailure.Network else it
-            }
-            throw ProviderFailureException(failure)
+            throw ProviderFailureException(classifyFailure(error))
         }
-        println("AuraIT post response endpoint=$endpoint status=${response.status.value} ms=${System.currentTimeMillis() - t0}")
-        val text = try {
-            response.bodyAsText()
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (error: Exception) {
-            throw ProviderFailureException(StreamFailure.Network)
-        }
-        val status = response.status.value
-        if (status !in 200..299 || text.trimStart().startsWith("<")) {
-            println("AuraIT post failed endpoint=$endpoint status=$status client=${client.name} visitorLen=${visitor.length} body=${text.take(180).replace('\n', ' ')}")
-            // Google's HTTP 403 HTML "Sorry..." page and 429/503 are anti-bot/rate-limit blocks.
-            val failure = when (status) {
-                404, 410 -> StreamFailure.Missing
-                408, 504 -> StreamFailure.Timeout
-                401 -> StreamFailure.SignIn
-                else -> StreamFailure.Busy
-            }
-            throw ProviderFailureException(failure)
-        }
+        checkStatus(response.status.value)
+        val text = response.bodyAsText()
         val root = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
             ?: throw ProviderFailureException(StreamFailure.Busy)
         if (root["error"] != null) {
             val code = ((root["error"] as? JsonObject)?.get("code") as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
-            throw ProviderFailureException(if (code == 401) StreamFailure.SignIn else StreamFailure.Busy)
+            code?.let(::checkStatus)
+            throw ProviderFailureException(StreamFailure.Busy)
         }
         return root
     }
