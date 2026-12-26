@@ -149,3 +149,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Back from a collection restores the parent results and keeps the search list position. Nested pages return to the enclosing collection.
 
 - Tap Now playing to change speed, set a sleep timer, inspect signal path or view source credits. Active values stay visible in the player.
+
+- Light mode keeps an even dark edge under the Home artwork. Full-bleed playback has a stronger theme-aware backdrop behind the title and controls.

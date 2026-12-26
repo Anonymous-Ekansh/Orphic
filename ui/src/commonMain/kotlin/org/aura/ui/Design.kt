@@ -110,11 +110,12 @@ private val AmoledPalette = DarkPalette.copy(
 )
 
 private fun accentColors(preset: AccentPreset) = when (preset) {
-        AccentPreset.Lime -> Color(0xffb6ff3b) to Color(0xff4c7c00)
-        AccentPreset.Cyan -> Color(0xff46e8ff) to Color(0xff006e82)
-        AccentPreset.Coral -> Color(0xffff786b) to Color(0xffb3261e)
-        AccentPreset.Violet -> Color(0xffb794ff) to Color(0xff5b21b6)
-    }
+    AccentPreset.Lime -> Color(0xffb6ff3b) to Color(0xff4c7c00)
+    AccentPreset.Cyan -> Color(0xff46e8ff) to Color(0xff006e82)
+    AccentPreset.Coral -> Color(0xffff786b) to Color(0xffb3261e)
+    AccentPreset.Violet -> Color(0xffb794ff) to Color(0xff5b21b6)
+}
+
 internal fun accentColor(index: Int) = accentColors(AccentPreset.entries[index % AccentPreset.entries.size]).first
 
 private fun OrphicPalette.withAccent(preset: AccentPreset): OrphicPalette {

@@ -108,7 +108,7 @@ import org.aura.core.*
                     0.34f to Color.Transparent,
                     0.65f to Color.Black.copy(alpha = 0.65f),
                     0.91f to Color.Black.copy(alpha = 0.93f),
-                    1f to p.bg,
+                    1f to if (p.dark) p.bg else Color.Black.copy(alpha = 0.93f),
                 )))
                 Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 28.dp)) {
                     Text("SPOTLIGHT   /   " + track.provider, color = Color.White.copy(alpha = 0.86f),
@@ -238,10 +238,10 @@ import org.aura.core.*
                 Tool(Glyph.Back, "Back", action = closeCollection)
                 Caption(listOfNotNull(collection?.provider, collection?.kind?.label).joinToString(" · "))
             }
-            val count = feed.tracks.size.toString() + if (feed.next.isEmpty()) "" else "+"
+            val count = if (feed.next.isEmpty()) plural(feed.tracks.size, "track") else "${feed.tracks.size}+ tracks"
             CollectionHero(title, collection?.artwork ?: feed.tracks.firstOrNull()?.artwork,
                 listOfNotNull(collection?.subtitle?.takeIf { it.isNotBlank() && it != title },
-                    if (feed.tracks.isEmpty()) null else if (feed.next.isEmpty()) plural(feed.tracks.size, "track") else "$count tracks").joinToString(" · "),
+                    count.takeIf { feed.tracks.isNotEmpty() }).joinToString(" · "),
                 collection?.kind == CollectionKind.Artist)
             feed.tracks.firstOrNull { it.availability != Availability.MetadataOnly }?.let { first ->
                 Box(Modifier.fillMaxWidth().padding(bottom = 14.dp), contentAlignment = Alignment.Center) {
@@ -516,7 +516,7 @@ import org.aura.core.*
                 }
             }
         }
-        val rows = feed.tracks.drop(picks.size)
+        val rows = if (picks.isEmpty()) feed.tracks else feed.tracks.drop(picks.size)
         if (landing && rows.isNotEmpty()) item { Box(Modifier.padding(horizontal = Gut)) { Section("In rotation") } }
         itemsIndexed(rows, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
             Box(Modifier.padding(horizontal = if (landing) Gut else 0.dp)) {

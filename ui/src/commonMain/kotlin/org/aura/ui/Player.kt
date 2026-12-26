@@ -293,8 +293,9 @@ private fun OrphicSeekBar(
                 Box(
                     Modifier.matchParentSize().background(
                         Brush.verticalGradient(
-                            0f to p.bg.copy(alpha = 0.65f),
-                            0.25f to Color.Transparent,
+                            0f to p.bg.copy(alpha = 0.94f),
+                            0.10f to p.bg.copy(alpha = 0.78f),
+                            0.30f to Color.Transparent,
                             0.62f to p.bg.copy(alpha = 0.62f),
                             1f to p.bg,
                         )
