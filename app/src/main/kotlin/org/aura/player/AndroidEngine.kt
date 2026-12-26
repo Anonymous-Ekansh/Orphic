@@ -145,6 +145,8 @@ class AndroidEngine(
         player?.apply { if (index in 0 until mediaItemCount) removeMediaItem(index) }
     }
 
+    fun pauseForHandoff() { player?.pause() }
+
     override fun toggle() {
         player?.apply {
             if (playback.value.playing) pause() else {

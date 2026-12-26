@@ -28,18 +28,21 @@ abstract class RemoteProvider(
     private val client: HttpClient,
     private val now: () -> Long,
     private val intervalMs: Long,
+    final override val capabilities: Set<Capability> = Capability.entries.toSet(),
+    private val agent: String = "Aura/0.3.0 (Android music player)",
 ) : MusicProvider {
-    final override val capabilities = setOf(Capability.Search, Capability.Discover, Capability.Playback)
     private val lock = Mutex()
     private var nextRequest = 0L
     private var backoffUntil = 0L
     private data class Cached(val time: Long, val page: Page)
     private val pages = linkedMapOf<Pair<String, Int>, Cached>()
 
+    protected open fun accepts(query: String) = true
     protected abstract fun endpoint(query: String, offset: Int): Url
     protected abstract suspend fun parse(body: JsonElement, offset: Int): Page
 
     final override fun resolve(track: Track): String? {
+        if (Capability.Playback !in capabilities) return null
         val ref = track.stream ?: return null
         return ref.url.takeIf {
             track.availability == Availability.Stream && track.provider == name &&
@@ -48,6 +51,8 @@ abstract class RemoteProvider(
     }
 
     final override suspend fun browse(query: String, offset: Int): Page = lock.withLock {
+        if (query.isBlank() && Capability.Discover !in capabilities) return Page(emptyList())
+        if (!accepts(query)) return Page(emptyList())
         val key = query to offset
         pages[key]?.takeIf { now() - it.time in 0 until FRESH_MS }?.let { return it.page }
         if (now() < backoffUntil) return busy()
@@ -63,13 +68,24 @@ abstract class RemoteProvider(
         }
     }
 
+    // Explicit detail requests share the search quota, including Retry-After.
+    protected suspend fun detail(url: Url): JsonElement = lock.withLock {
+        if (now() < backoffUntil) throw SlowDown((backoffUntil - now() + 999) / 1000)
+        try {
+            fetch(url)
+        } catch (limit: SlowDown) {
+            backoffUntil = now() + limit.seconds * 1000
+            throw limit
+        }
+    }
+
     protected suspend fun fetch(url: Url): JsonElement {
         repeat(2) { attempt ->
             delay((nextRequest - now()).coerceIn(0, intervalMs))
             nextRequest = now() + intervalMs
             try {
                 return client.prepareGet(url) {
-                    userAgent("Aura/0.2 (Android music player)")
+                    userAgent(agent)
                     timeout { connectTimeoutMillis = 5000; requestTimeoutMillis = 12000 }
                 }.execute { response ->
                     when (response.status.value) {

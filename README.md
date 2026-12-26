@@ -6,9 +6,9 @@ An Android-first music player built with Kotlin Multiplatform, Compose and Media
 
 Install JDK 17, the Android SDK platform and build tools 35, and set ANDROID_HOME. Run `./gradlew :shared:jvmTest :app:assembleDebug` and install with `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
-**Discover** opens on trending Audius tracks. **Top** searches Audius, imported music and Musopen. Tap a playable row to start the list or use **+** to queue a track. A provider label links to the recording. Restricted results are marked **Metadata only**.
+**Discover** opens on trending Audius tracks. **Top** searches Audius, MusicBrainz catalogue matches, your imported audio and Musopen. Catalogue matches open a choice sheet with an exact official YouTube relationship when one exists, or an Android music search handoff. Aura embeds YouTube’s player with its controls. It does not route catalog results through hidden streams.
 
-Top and Audius send search text to Audius. **Device** and **Musopen** search locally. Selecting **Netlabels** explicitly searches independent releases on Internet Archive. No Aura backend, listener account or developer key is needed. See [coverage and limits](docs/STATUS.md#online-catalogue).
+Select **MusicBrainz** to search commercial recording metadata without an API key. Search results are metadata until you choose an authorized listening link. Catalogue completeness depends on MusicBrainz recordings and release links. Read [catalogue status](docs/STATUS.md#online-catalogue).
 
 Use **Library → Add audio** to import files through the Android picker. Select a track to play the loaded list, tap the mini-player to seek, or use **Queue** to jump and remove tracks.
 

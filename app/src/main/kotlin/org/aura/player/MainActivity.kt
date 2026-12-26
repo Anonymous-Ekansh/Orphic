@@ -1,6 +1,10 @@
 package org.aura.player
 
 import android.app.Application
+import android.app.SearchManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.MediaStore
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -18,6 +22,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.aura.core.*
 import org.aura.ui.Aura
+import org.aura.ui.RecordingOptions
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -34,10 +39,40 @@ class MainActivity : ComponentActivity() {
             val library by model.library.collectAsStateWithLifecycle()
             val message by model.message.collectAsStateWithLifecycle()
             var expanded by remember { mutableStateOf(false) }
+            var selected by remember { mutableStateOf<Track?>(null) }
+            selected?.let { track ->
+                RecordingOptions(track, model.musicBrainz::videoFor,
+                    dismiss = { selected = null },
+                    watch = {
+                        selected = null
+                        model.engine.pauseForHandoff()
+                        startActivity(Intent(this, VideoActivity::class.java).putExtra("videoId", it.id))
+                    },
+                    handoff = { playInMusicApp(track) })
+            }
             BackHandler(expanded) { expanded = false }
-            Aura(feed, model.sources, model::selectSource, model::search, model::moreResults, library, playback, model.engine, expanded, { expanded = it },
+            Aura(feed, model.sources, model::selectSource, model::search, model::moreResults, { selected = it },
+                library, playback, model.engine, expanded, { expanded = it },
                 { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
                 message, { model.message.value = null })
+        }
+    }
+
+    private fun playInMusicApp(track: Track): Boolean {
+        val play = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
+            putExtra(MediaStore.EXTRA_MEDIA_TITLE, track.title)
+            putExtra(MediaStore.EXTRA_MEDIA_ARTIST, track.artist.name)
+            putExtra(SearchManager.QUERY, "${track.artist.name} ${track.title}")
+        }
+        return try {
+            startActivity(play)
+            model.engine.pauseForHandoff()
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 
@@ -48,6 +83,7 @@ class MainActivity : ComponentActivity() {
 }
 
 class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
+    val musicBrainz by inject<MusicBrainz>()
     private val local by inject<LocalAudio>()
     private val catalogue by inject<Catalogue>()
     val sources = catalogue.providers.map { it.name }
@@ -84,7 +120,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun refresh() {
         load(0)
-        if (feed.value.query.isNotBlank() || feed.value.source == local.library.name) search(feed.value.query)
+        if (feed.value.source == local.library.name) search(feed.value.query)
     }
     fun more() { library.value.next?.let(::load) }
 
@@ -102,6 +138,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             val failed = withContext(Dispatchers.IO) { uris.count { !local.add(it) } }
             if (failed > 0) message.value = "Couldn’t import $failed audio file(s). Check format and file access."
             refresh()
+            if (feed.value.source == null && feed.value.query.isNotBlank()) search(feed.value.query)
         }
     }
 
@@ -109,6 +146,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { local.forget(track.id) }
             refresh()
+            if (feed.value.source == null && feed.value.query.isNotBlank()) search(feed.value.query)
         }
     }
 

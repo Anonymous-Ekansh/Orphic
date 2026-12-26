@@ -24,6 +24,7 @@ import org.aura.core.*
 @Composable
 internal fun Discover(feed: Feed, sources: List<String>, selectSource: (String?) -> Unit,
                       search: (String) -> Unit, more: () -> Unit,
+                      chooseRecording: (Track) -> Unit,
                       state: Playback, engine: AudioEngine) {
     val focus = LocalFocusManager.current
     val scroll = rememberLazyListState()
@@ -105,14 +106,19 @@ internal fun Discover(feed: Feed, sources: List<String>, selectSource: (String?)
                 Text(detail, fontSize = 13.sp, color = Sub, lineHeight = 18.sp)
             } else if (feed.source == "Netlabels") {
                 Text("Independent releases by artist, album or genre", fontSize = 13.sp, color = Sub)
+            } else if (feed.source == "MusicBrainz") {
+                Text("Catalog matches. Choose a result for official listening links.", fontSize = 13.sp, color = Sub)
             }
             if (feed.tracks.isEmpty() && !feed.loading && feed.notice == null) {
                 Text("No matches in these collections. Try another title or artist.", Modifier.padding(vertical = 24.dp))
             }
         }
         items(feed.tracks, key = { it.provider + ":" + it.id }) { track ->
-            TrackRow(track, state.current?.id == track.id && state.current?.provider == track.provider, { play(track) }) {
-                if (track.availability != Availability.MetadataOnly) {
+            TrackRow(track, state.current?.id == track.id && state.current?.provider == track.provider,
+                { if (track.recording != null) chooseRecording(track) else play(track) }) {
+                if (track.recording != null) {
+                    TextButton({ chooseRecording(track) }) { Text("Listen") }
+                } else if (track.availability != Availability.MetadataOnly) {
                     IconButton({ engine.append(track) }) { Symbol(Glyph.Add, "Add to queue", Sub) }
                 }
             }

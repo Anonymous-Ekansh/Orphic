@@ -8,23 +8,26 @@
 
 ## Online catalogue
 
-- Discover opens on [Audius](https://docs.audius.co/api/). Top searches Audius, device imports and [Musopen](https://archive.org/details/MusopenCollectionAsFlac) concurrently. Only Audius receives search text. Device and Musopen filters keep queries local.
+- Discover opens on [Audius](https://docs.audius.co/api/). Top searches Audius, [MusicBrainz](https://musicbrainz.org/doc/Web_Service), device imports and [Musopen](https://archive.org/details/MusopenCollectionAsFlac) concurrently. MusicBrainz searches recording titles and artists. It provides broad metadata, not audio rights.
+- Selecting a MusicBrainz recording fetches its URL relationships on demand. An active `free streaming` relationship to an exact YouTube watch URL enables the user to start YouTube's official in-app player. Aura honours YouTube's visible controls and playback terms. If there is no suitable link, Android offers its system music search intent so an installed authorized music app can resolve it.
+- The public, configurable support contact in `gradle.properties` goes in the MusicBrainz User-Agent. Queries are tokenized, capped, paced and cached. No API key or service of Aura is needed.
 - [Netlabels](https://archive.org/details/netlabels) runs only when selected. Internet Archive receives those queries. Search matches releases by title, creator or subject. Aura checks current collection membership, license, access and MP3 files before offering playback. Each request covers two releases, up to 60 tracks each.
 - Audius requires available public streams with no gate or key restriction. Playback uses the official endpoint for that specific ID. No private URLs, cross-catalogue title matching, paid infrastructure, listener accounts or embedded credentials. ccMixter is excluded because its media host rejected requests.
-- Independent artists, mixes and remixes are well represented. Mainstream releases and regional availability vary. Missing rights mean metadata only. The provider can also decline a stream after a search.
+- Mainstream coverage is currently metadata plus links explicitly published for a recording. Hindi and English song coverage depends on those links; Aura does not claim a result is playable until the user resolves one. YouTube embeds may show ads and are not Media3 queue items, background audio, or system media sessions. Mainstream streaming subscriptions remain outside Aura.
 
 ## Engineering decisions
 
-- Traced [YumaPlayer 420ff4bd](https://github.com/MuwMx/YumaPlayer/tree/420ff4bd/app/src/main/kotlin/re/muwmix/yuma) from home and search state through metadata, queue and playback recovery. Its lyrics scheduler bounds competing requests. Aura applies independent time limits and publishes early results. Provider and recording IDs stay together across Media3 transitions.
+- Traced [YumaPlayer 420ff4bd](https://github.com/MuwMx/YumaPlayer/tree/420ff4bd/app/src/main/kotlin/re/muwmix/yuma) from home and search state through metadata, queue and playback recovery. Aura keeps provider identity on results, resolves only when selected, and leaves authorized streams in Media3. Official YouTube embeds remain separate because embedding does not grant a stream URL or background playback permission.
 - Audius and Netlabels each cache up to 16 pages for three minutes. Musopen uses a six-hour SQLDelight cache. No signed media URL cache or audio downloads. Media3 handles buffering, focus and audio output. Load errors get at most one automatic retry per failed load, with no automatic retry for permission denials or rate limits.
 - No YumaPlayer code or assets imported. Lyrics and custom audio processing remain outside this milestone.
+- YumaPlayer's unofficial extraction route is not part of Aura's authorized playback path. This implementation has no general, no-login licensed source for all mainstream releases. Exact free-streaming links can play in YouTube's in-app player; missing links remain a catalogue gap.
 
 ## Verification
 
-- `./gradlew --offline :shared:jvmTest :app:assembleDebug --continue` passed all 19 deterministic tests and built 0.2.0. Android build tools confirmed the APK signature, launcher, minimum API 26 and target API 35.
-- `./gradlew :shared:liveProviderTest` passed separately, with three live checks. Audius and Netlabels returned discovery results and two distinct search pages. Both sampled stream endpoints returned HTTP 200 and audio/mpeg headers. These checks do not decode artist streams.
+- `./gradlew --offline :shared:jvmTest :app:assembleDebug --continue` passed all 23 deterministic tests and built 0.3.0.
+- `./gradlew :shared:liveProviderTest` is separate from deterministic tests. Audius and Netlabels returned discovery results and two search pages; sampled stream endpoints returned HTTP 200 and audio/mpeg headers. MusicBrainz returned the exact English recording but throttled its detail lookup; the Musopen check also failed during its external request. These checks do not establish real in-app playback.
 - FFmpeg decoded the full public-domain Musopen test recording on macOS, 53.71 seconds of non-silent stereo PCM at 44.1 kHz. An earlier archive download timed out, so service availability remains a runtime dependency.
-- Physical-device testing of this APK was skipped by request. Verify playback, seeking and background controls on hardware before release.
+- The current APK has not been tested on-device. The user requested a popular-song playback check, but automatic approval rejected installing and launching on the connected phone because an earlier explicit instruction said to skip device testing. Confirm before installing this APK and playing audio.
 
 ## Physical Android check
 

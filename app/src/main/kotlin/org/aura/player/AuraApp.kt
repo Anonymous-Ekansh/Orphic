@@ -20,12 +20,13 @@ class AuraApp : Application() {
                 single { LocalAudio(app, get()) }
                 single { HttpClient(OkHttp) { install(HttpTimeout) } }
                 single { ArchiveClient(get()) }
+                single { MusicBrainz(get(), System::currentTimeMillis, BuildConfig.SUPPORT_EMAIL) }
                 single {
                     val now = System::currentTimeMillis
                     val audius = Audius(get(), now)
                     val musopen = Musopen(get(), now, get<ArchiveClient>()::manifest)
                     Catalogue(
-                        defaults = listOf(audius, get<LocalAudio>().library, musopen),
+                        defaults = listOf(audius, get<MusicBrainz>(), get<LocalAudio>().library, musopen),
                         optional = listOf(Netlabels(get(), now)),
                         featured = audius
                     )

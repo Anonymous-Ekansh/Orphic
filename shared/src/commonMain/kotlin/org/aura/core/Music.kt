@@ -9,6 +9,9 @@ data class Credit(val page: String, val license: String? = null, val licenseUrl:
 // A provider grants a specific recording, never a title or another provider's ID.
 class StreamRef internal constructor(val provider: String, val id: String, internal val url: String)
 
+// A catalogue entry can offer a user-initiated handoff, never a Media3 URI.
+data class Recording(val video: Boolean, val version: String? = null)
+
 data class Track(
     val id: String,
     val provider: String,
@@ -20,6 +23,7 @@ data class Track(
     val availability: Availability = Availability.MetadataOnly,
     val credit: Credit? = null,
     internal val stream: StreamRef? = null,
+    val recording: Recording? = null,
 )
 enum class Availability { Local, Stream, MetadataOnly }
 data class Playlist(val name: String, val tracks: List<Track>)

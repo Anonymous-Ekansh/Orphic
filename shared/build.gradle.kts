@@ -49,5 +49,6 @@ tasks.register<Test>("liveProviderTest") {
     classpath = compiled.classpath
     include(livePattern)
     outputs.upToDateWhen { false }
+    systemProperty("auraSupportEmail", providers.gradleProperty("auraSupportEmail").get())
     testLogging.showStandardStreams = true
 }

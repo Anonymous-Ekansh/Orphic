@@ -1,12 +1,13 @@
 package org.aura.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.*
 import coil3.compose.AsyncImage
 import org.aura.core.Track
 import org.aura.resources.*
+import org.aura.core.YouTubeVideo
 import org.jetbrains.compose.resources.Font
 
 internal val Ink = Color(0xfff7f6fc)
@@ -140,4 +142,47 @@ internal fun SourceCredit(track: Track, expanded: Boolean = false) {
     } else {
         link(listOfNotNull(track.provider, credit.license).joinToString(" · "), credit.page)
     }
+}
+
+@Composable
+fun RecordingOptions(
+    track: Track,
+    findVideo: suspend (Track) -> YouTubeVideo?,
+    dismiss: () -> Unit,
+    watch: (YouTubeVideo) -> Unit,
+    handoff: () -> Boolean,
+) {
+    var video by remember(track.provider, track.id) { mutableStateOf<YouTubeVideo?>(null) }
+    var loading by remember(track.provider, track.id) { mutableStateOf(true) }
+    var failed by remember(track.provider, track.id) { mutableStateOf(false) }
+    LaunchedEffect(track.provider, track.id) {
+        try { video = findVideo(track) } catch (_: Exception) { failed = true }
+        loading = false
+    }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Heading(track.title, 20) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(track.artist.name, color = Sub)
+                val version = track.recording?.version
+                if (!version.isNullOrBlank()) Text(version, color = Sub)
+                when {
+                    loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    video != null -> Text("Watch the officially linked video on YouTube.", color = Sub)
+                    failed -> Text("Couldn’t look up a listening link. Try again.", color = Sub)
+                    else -> Text("No official free video link found for this recording.", color = Sub)
+                }
+            }
+        },
+        confirmButton = {
+            if (video != null) TextButton({ video?.let(watch) }) { Text("Watch on YouTube") }
+        },
+        dismissButton = {
+            Row {
+                TextButton({ if (handoff()) dismiss() }) { Text("Try music apps") }
+                TextButton(dismiss) { Text("Close") }
+            }
+        }
+    )
 }

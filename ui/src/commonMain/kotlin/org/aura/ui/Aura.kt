@@ -23,6 +23,7 @@ fun Aura(
     selectSource: (String?) -> Unit,
     search: (String) -> Unit,
     moreResults: () -> Unit,
+    chooseRecording: (Track) -> Unit,
     library: Page,
     state: Playback,
     engine: AudioEngine,
@@ -46,7 +47,7 @@ fun Aura(
                     } else {
                         Box(Modifier.weight(1f)) {
                             when (tab) {
-                                Tab.Discover -> Discover(feed, sources, selectSource, search, moreResults, state, engine)
+                                Tab.Discover -> Discover(feed, sources, selectSource, search, moreResults, chooseRecording, state, engine)
                                 Tab.Library -> Library(library, engine, state, add, forget, more)
                                 Tab.Queue -> Queue(state, engine)
                             }

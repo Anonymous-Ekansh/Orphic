@@ -97,7 +97,7 @@ class Catalogue(
         }
         return mixed.sortedBy { track ->
             when {
-                track.availability == Availability.MetadataOnly -> 3
+                track.availability == Availability.MetadataOnly && track.recording == null -> 3
                 query.isBlank() -> 0
                 track.title.equals(query, true) || track.artist.name.equals(query, true) -> 0
                 track.title.contains(query, true) || track.artist.name.contains(query, true) -> 1
