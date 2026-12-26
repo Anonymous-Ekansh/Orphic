@@ -160,3 +160,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Emulator captures are local build artifacts in `build/orphic-review/`. Test tones may appear in emulator history. No third-party media is bundled with the app.
 
 - Removed the accent picker. Older listening files and backups can still round-trip their retired accent field, which no longer affects rendering.
+
+- The dock stays in place through tab transitions. Spotlight art and page markers respond to swipes. Reduced motion skips the entrance and artwork effects.

@@ -114,7 +114,12 @@ fun Orphic(
     }
     val full = expanded && state.current != null
     val hasMini = state.current != null
-    val bottomClearance = if (ime) 18.dp else if (hasMini) 156.dp else 88.dp
+    val bottomClearance = when {
+        ime -> 18.dp
+        settings -> if (hasMini) 96.dp else 28.dp
+        hasMini -> 156.dp
+        else -> 88.dp
+    }
     val effectiveMotion = motionAllowed && listening.motionMode == MotionMode.System
     BackHandler(full || settings || feed.heading != null || tab != Tab.Home) {
         when {
@@ -168,16 +173,30 @@ fun Orphic(
                             NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related)
                         } else {
                             Box(Modifier.fillMaxSize()) {
-                                // Main scrollable content flows smoothly behind the floating glass dock.
-                                if (settings) Settings(darkTheme, effectiveMotion, state) { settings = false }
-                                else screens.SaveableStateProvider(tab.name) {
-                                    when (tab) {
-                                        Tab.Home, Tab.Search -> Discover(
-                                            tab == Tab.Home, feed, sources, selectSource, selectFilter,
-                                            search, moreResults, openCollection, closeCollection,
-                                            state.current, { settings = true }, retry,
-                                        )
-                                        Tab.Library -> Library(library, state, add, more, { settings = true }, { queue = true })
+                                AnimatedContent(
+                                    targetState = tab.takeUnless { settings },
+                                    transitionSpec = {
+                                        if (!effectiveMotion) {
+                                            EnterTransition.None togetherWith ExitTransition.None
+                                        } else {
+                                            val direction = if ((targetState?.ordinal ?: 3) > (initialState?.ordinal ?: 3)) 1 else -1
+                                            (fadeIn(tween(180, delayMillis = 35)) +
+                                                slideInHorizontally(tween(230)) { direction * it / 18 }) togetherWith
+                                                fadeOut(tween(110))
+                                        }
+                                    },
+                                    label = "destination",
+                                ) { page ->
+                                    if (page == null) Settings(darkTheme, effectiveMotion, state) { settings = false }
+                                    else screens.SaveableStateProvider(page.name) {
+                                        when (page) {
+                                            Tab.Home, Tab.Search -> Discover(
+                                                page == Tab.Home, feed, sources, selectSource, selectFilter,
+                                                search, moreResults, openCollection, closeCollection,
+                                                state.current, { settings = true }, retry,
+                                            )
+                                            Tab.Library -> Library(library, state, add, more, { settings = true }, { queue = true })
+                                        }
                                     }
                                 }
                                 if (!ime) {

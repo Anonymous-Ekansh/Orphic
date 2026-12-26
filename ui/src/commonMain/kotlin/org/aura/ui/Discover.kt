@@ -2,6 +2,7 @@ package org.aura.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -91,6 +92,7 @@ import org.aura.core.*
 
 @Composable private fun Spotlight(tracks: List<Track>, settings: () -> Unit, play: (Track) -> Unit) {
     val p = O
+    val motion = LocalMotion.current
     val count = tracks.size.coerceAtMost(5)
     val pager = rememberPagerState { count }
     Box(Modifier.fillMaxWidth()) {
@@ -98,10 +100,12 @@ import org.aura.core.*
             val track = tracks[index]
             Box(Modifier.fillMaxWidth().heightIn(max = 430.dp).aspectRatio(1.03f).clip(RectangleShape)) {
                 Cover(track, Modifier.matchParentSize().graphicsLayer {
-                    if (track.provider == "YouTube") {
-                        scaleX = 1.34f
-                        scaleY = 1.34f
-                    }
+                    val crop = if (track.provider == "YouTube") 1.34f else 1f
+                    val offset = if (motion) (pager.currentPage - index) + pager.currentPageOffsetFraction else 0f
+                    val zoom = kotlin.math.abs(offset) * 0.08f
+                    scaleX = crop + zoom
+                    scaleY = crop + zoom
+                    translationX = offset * size.width * 0.035f
                 }, RectangleShape)
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.84f),
@@ -130,7 +134,9 @@ import org.aura.core.*
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             repeat(count) {
                 val selected = it == pager.currentPage
-                Box(Modifier.size(if (selected) 19.dp else 5.dp, 5.dp)
+                val width by animateDpAsState(if (selected) 19.dp else 5.dp,
+                    tween(if (motion) 190 else 0), label = "spotlightPage")
+                Box(Modifier.size(width, 5.dp)
                     .background(if (selected) p.lime else Color.White.copy(alpha = 0.48f), EdgePill))
             }
         }
