@@ -955,6 +955,14 @@ import org.aura.core.*
                 pos = SegmentPos.Middle,
                 onChange = { v -> a.change { it.copy(skipSilence = v) } },
             )
+            SettingsSwitchRow(
+                icon = Glyph.Volume,
+                title = "Loudness normalization",
+                subtitle = "Attenuate loud tracks using source loudness metadata.",
+                checked = s.loudnessNormalization,
+                pos = SegmentPos.Middle,
+                onChange = { v -> a.change { it.copy(loudnessNormalization = v) } },
+            )
             SettingsValueRow(
                 icon = Glyph.Timer,
                 title = "Sleep timer",

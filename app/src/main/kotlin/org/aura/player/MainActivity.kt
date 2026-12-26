@@ -190,6 +190,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
                         if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
                         if (updated.skipSilence != previous.skipSilence) engine.setSkipSilence(updated.skipSilence)
+                        if (updated.loudnessNormalization != previous.loudnessNormalization) {
+                            engine.setLoudnessNormalization(updated.loudnessNormalization)
+                        }
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -218,6 +221,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     engine.setPitch(loaded.playbackPitch)
                     youtube.audioQuality = loaded.audioQuality
                     engine.setSkipSilence(loaded.skipSilence)
+                    engine.setLoudnessNormalization(loaded.loudnessNormalization)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {

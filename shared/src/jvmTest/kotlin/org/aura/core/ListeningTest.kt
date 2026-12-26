@@ -79,4 +79,12 @@ class ListeningTest {
         assertEquals(listOf(t2, t1, t3), listOf(t1, t2, t3).sortedByMode(LibrarySort.Artist))
         assertEquals(listOf(t3, t1, t2), listOf(t1, t2, t3).sortedByMode(LibrarySort.Duration))
     }
+
+    @Test fun normalizedVolumeOnlyAttenuatesAndNeverClips() {
+        assertEquals(1.0f, normalizedVolume(null))
+        assertEquals(1.0f, normalizedVolume(-4.0f))
+        assertEquals(1.0f, normalizedVolume(0.0f))
+        assertTrue(normalizedVolume(6.0f) in 0.49f..0.51f)
+        assertEquals(0.2f, normalizedVolume(24.0f))
+    }
 }

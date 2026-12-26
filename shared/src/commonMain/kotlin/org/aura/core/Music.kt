@@ -153,4 +153,5 @@ interface AudioEngine {
     fun setSpeed(rate: Float) {}
     fun setPitch(pitch: Float) {}
     fun setSkipSilence(enabled: Boolean) {}
+    fun setLoudnessNormalization(enabled: Boolean) {}
 }

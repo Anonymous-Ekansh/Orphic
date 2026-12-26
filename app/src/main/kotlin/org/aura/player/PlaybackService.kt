@@ -38,6 +38,7 @@ import org.aura.core.SpotifyProvider
 import org.aura.core.StreamFailure
 import org.aura.core.Track
 import org.aura.core.YouTubeProvider
+import org.aura.core.normalizedVolume
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
@@ -47,6 +48,7 @@ class PlaybackService : MediaSessionService() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val lastNetworkId = AtomicReference<String?>(null)
     private val streamMeta = ConcurrentHashMap<String, ResolvedStream>()
+    @Volatile private var normalizeLoudness: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -109,7 +111,13 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        fun applyLoudness(exo: ExoPlayer) {
+            val mediaId = exo.currentMediaItem?.mediaId
+            val db = mediaId?.let(streamMeta::get)?.loudnessDb
+            exo.volume = if (normalizeLoudness) normalizedVolume(db) else 1.0f
+        }
         fun publishSignal(exo: ExoPlayer) {
+            applyLoudness(exo)
             val mediaId = exo.currentMediaItem?.mediaId
             val meta = mediaId?.let(streamMeta::get)
             val fmt = exo.audioFormat
@@ -190,6 +198,7 @@ class PlaybackService : MediaSessionService() {
                 ): MediaSession.ConnectionResult {
                     val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                         .add(SessionCommand(CMD_SKIP_SILENCE, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_LOUDNESS_NORM, Bundle.EMPTY))
                         .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(commands)
@@ -203,6 +212,10 @@ class PlaybackService : MediaSessionService() {
                     args: Bundle,
                 ) = if (controller.packageName == packageName && customCommand.customAction == CMD_SKIP_SILENCE) {
                     (session.player as? ExoPlayer)?.skipSilenceEnabled = args.getBoolean(ARG_ENABLED, false)
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                } else if (controller.packageName == packageName && customCommand.customAction == CMD_LOUDNESS_NORM) {
+                    normalizeLoudness = args.getBoolean(ARG_ENABLED, false)
+                    (session.player as? ExoPlayer)?.let(::applyLoudness)
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 } else {
                     super.onCustomCommand(session, controller, customCommand, args)
@@ -230,6 +243,7 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val CMD_SKIP_SILENCE = "org.aura.player.SKIP_SILENCE"
+        const val CMD_LOUDNESS_NORM = "org.aura.player.LOUDNESS_NORM"
         const val ARG_ENABLED = "enabled"
         private val mutableSignal = MutableStateFlow(AudioSignal())
         val activeSignal = mutableSignal.asStateFlow()

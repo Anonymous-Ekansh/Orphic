@@ -31,6 +31,7 @@ class AndroidEngine(
     private var desiredSpeed: Float = 1.0f
     private var desiredPitch: Float = 1.0f
     private var desiredSkipSilence: Boolean = false
+    private var desiredLoudnessNorm: Boolean = false
     private val connection = MediaController.Builder(
         context, SessionToken(context, ComponentName(context, PlaybackService::class.java))
     ).buildAsync()
@@ -48,6 +49,7 @@ class AndroidEngine(
                         it.addListener(this)
                         it.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
                         applySkipSilence(it, desiredSkipSilence)
+                        applyLoudnessNorm(it, desiredLoudnessNorm)
                     }
                     sync()
                     pending?.invoke()
@@ -62,6 +64,11 @@ class AndroidEngine(
     private fun applySkipSilence(controller: MediaController, enabled: Boolean) {
         val args = Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) }
         controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_SKIP_SILENCE, Bundle.EMPTY), args)
+    }
+
+    private fun applyLoudnessNorm(controller: MediaController, enabled: Boolean) {
+        val args = Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) }
+        controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_LOUDNESS_NORM, Bundle.EMPTY), args)
     }
 
     fun close() {
@@ -264,5 +271,10 @@ class AndroidEngine(
     override fun setSkipSilence(enabled: Boolean) {
         desiredSkipSilence = enabled
         player?.let { applySkipSilence(it, enabled) }
+    }
+
+    override fun setLoudnessNormalization(enabled: Boolean) {
+        desiredLoudnessNorm = enabled
+        player?.let { applyLoudnessNorm(it, enabled) }
     }
 }

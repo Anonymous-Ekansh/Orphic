@@ -1,5 +1,7 @@
 package org.aura.core
 
+import kotlin.math.pow
+
 fun Track.sameAs(other: Track?) = provider == other?.provider && id == other.id
 
 @kotlinx.serialization.Serializable
@@ -38,6 +40,15 @@ enum class AudioQuality(val label: String) {
 val PlaybackSpeeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 val PlaybackPitches = listOf(0.75f, 0.85f, 1.0f, 1.15f, 1.25f, 1.5f)
 
+/**
+ * Converts YouTube's reported loudness offset (`loudnessDb`, positive = louder than target)
+ * into a safe attenuation-only linear player gain in `0.2f..1.0f` (never amplifies/clips).
+ */
+fun normalizedVolume(loudnessDb: Float?): Float {
+    if (loudnessDb == null || !loudnessDb.isFinite() || loudnessDb <= 0f) return 1.0f
+    return 10.0.pow((-loudnessDb / 20.0)).toFloat().coerceIn(0.2f, 1.0f)
+}
+
 @kotlinx.serialization.Serializable
 enum class LibrarySort(val label: String) {
     Default("Order"),
@@ -69,6 +80,7 @@ data class Listening(
     val glassBlur: Boolean = true,
     val inlineLyrics: Boolean = true,
     val skipSilence: Boolean = false,
+    val loudnessNormalization: Boolean = false,
     val playbackSpeed: Float = 1.0f,
     val playbackPitch: Float = 1.0f,
     val audioQuality: AudioQuality = AudioQuality.High,
