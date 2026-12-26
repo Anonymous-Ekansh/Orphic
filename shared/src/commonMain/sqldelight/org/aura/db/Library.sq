@@ -1,0 +1,17 @@
+CREATE TABLE local_file (
+    uri TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    album TEXT,
+    duration INTEGER NOT NULL,
+    artwork TEXT
+);
+
+save:
+INSERT OR REPLACE INTO local_file VALUES (?, ?, ?, ?, ?, ?);
+
+listFiles:
+SELECT * FROM local_file ORDER BY title COLLATE NOCASE;
+
+forget:
+DELETE FROM local_file WHERE uri = ?;
