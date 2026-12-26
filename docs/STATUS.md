@@ -186,3 +186,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Swipe up on the left half for lyrics or the right half for queue. Pull the reader header down to exit. Full-bleed covers now pan and fade into the ambient layer. Skipping setup retains any history opt-out.
 
 - The same cover animates between dock and player when motion is enabled. Lyrics fade out before the follow control to keep its label clear.
+
+- Welcome explains both upward swipe zones without blocking the first playback session.

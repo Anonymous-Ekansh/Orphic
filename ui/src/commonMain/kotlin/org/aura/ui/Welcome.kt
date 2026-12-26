@@ -52,11 +52,23 @@ internal fun Welcome(editing: Boolean, error: String?, dismiss: () -> Unit, clos
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
                 when (step) {
                     0 -> {
-                        Sleeve(null, "Orphic night", Modifier.fillMaxWidth().heightIn(max = 312.dp).aspectRatio(1.16f), EdgeCover)
+                        Sleeve(null, "Orphic night", Modifier.fillMaxWidth().heightIn(max = 278.dp).aspectRatio(1.37f), EdgeCover)
                         Spacer(Modifier.height(26.dp))
                         Heading("Your first listen", 32)
                         IntroText("Bring your own audio or find music online. Set up a personal shelf in two steps, or jump straight into Home.")
                         IntroText("No account needed. You can change your choices in Settings.")
+                        Spacer(Modifier.height(24.dp))
+                        Caption("On the player artwork", p.limeInk)
+                        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Symbol(Glyph.Lyrics, tint = p.sub, size = 19.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Swipe up on the left for lyrics", color = p.ink)
+                        }
+                        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Symbol(Glyph.Queue, tint = p.sub, size = 19.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Swipe up on the right for the queue", color = p.ink)
+                        }
                     }
                     1 -> {
                         Caption("Music preferences", p.limeInk)
