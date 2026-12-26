@@ -79,8 +79,8 @@ import kotlin.math.abs
             TrackTitle(track, false, Modifier.weight(1f).padding(horizontal = 11.dp))
             Box(
                 Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(42.dp)
+                    .clip(CircleShape)
                     .background(p.lime)
                     .clickable(role = Role.Button, onClick = engine::toggle),
                 contentAlignment = Alignment.Center,
@@ -164,9 +164,9 @@ private fun OrphicSeekBar(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val trackH = if (dragging) 6.dp.toPx() else 4.5.dp.toPx()
+            val trackH = if (dragging) 10.dp.toPx() else 6.dp.toPx()
             val trackY = (size.height - trackH) / 2f
-            val thumbSize = if (dragging) 15.dp.toPx() else 12.dp.toPx()
+            val thumbSize = if (dragging) 16.dp.toPx() else 6.dp.toPx()
             val usableW = (size.width - thumbSize).coerceAtLeast(1f)
             val thumbX = usableW * currentFraction
             drawRoundRect(
@@ -242,13 +242,13 @@ private fun OrphicSeekBar(
 
     Box(Modifier.fillMaxSize()) {
         // Optional subtle blurred artwork ambient layer (Yuma-inspired, GPU-friendly static backdrop).
-        if (s.ambientGlow && s.glassBlur) {
+        if (s.ambientGlow && s.glassBlur && s.themeMode != ThemeMode.Amoled) {
             Box(Modifier.matchParentSize()) {
                 Cover(
                     track,
                     Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = if (p.dark) 0.22f else 0.16f }
+                        .graphicsLayer { alpha = if (p.dark) 0.78f else 0.52f }
                         .blur(48.dp),
                     shape = RectangleShape,
                 )
@@ -256,8 +256,8 @@ private fun OrphicSeekBar(
                     Modifier.matchParentSize().background(
                         Brush.verticalGradient(
                             0f to p.bg.copy(alpha = if (p.dark) 0.62f else 0.70f),
-                            0.5f to p.bg.copy(alpha = if (p.dark) 0.76f else 0.84f),
-                            1f to p.bg.copy(alpha = 0.96f),
+                            0.5f to p.bg.copy(alpha = if (p.dark) 0.58f else 0.77f),
+                            1f to p.bg.copy(alpha = 0.86f),
                         )
                     )
                 )
@@ -321,38 +321,44 @@ private fun OrphicSeekBar(
                     Arrangement.SpaceBetween,
                     Alignment.CenterVertically,
                 ) {
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .pressScale(target = 0.94f, onClickLabel = "Collapse", onClick = collapse)
-                            .glassCard(SegmentPos.Single, shape = RoundedCornerShape(13.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Symbol(Glyph.Down, "Collapse", p.ink, 20.dp)
+                    Tool(Glyph.Down, "Collapse", action = collapse)
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Heading("Now playing", 18)
+                        Label(track.provider, p.sub)
                     }
-                    Heading("Now playing", 19)
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .pressScale(target = 0.94f, onClickLabel = "Track options") { actions.options(track, null) }
-                            .glassCard(SegmentPos.Single, shape = RoundedCornerShape(13.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Symbol(Glyph.More, "Track options", p.ink, 20.dp)
-                    }
+                    Tool(Glyph.More, "Track options") { actions.options(track, null) }
                 }
                 Spacer(Modifier.height(10.dp))
 
-                Box(Modifier.widthIn(max = 460.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    when {
-                        fullBleed -> Spacer(Modifier.height((coverSize * 0.85f).coerceAtLeast(160.dp)))
-                        else -> Box(
-                            Modifier.size(coverSize),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Cover(track, Modifier.fillMaxSize(), shape = RoundedCornerShape(22.dp))
+                val threshold = with(LocalDensity.current) { 56.dp.toPx() }
+                val motion = LocalMotion.current
+                var drag by remember(track) { mutableStateOf(Offset.Zero) }
+                Box(Modifier.widthIn(max = 460.dp).fillMaxWidth()
+                    .pointerInput(state.index, state.queue.size, threshold) {
+                        detectDragGestures(
+                            onDragCancel = { drag = Offset.Zero },
+                            onDragEnd = {
+                                if (abs(drag.x) > abs(drag.y)) {
+                                    if (drag.x < -threshold && state.index < state.queue.lastIndex) engine.jump(state.index + 1)
+                                    if (drag.x > threshold && state.index > 0) engine.jump(state.index - 1)
+                                } else {
+                                    if (drag.y > threshold) collapse()
+                                    if (drag.y < -threshold) queue()
+                                }
+                                drag = Offset.Zero
+                            },
+                        ) { change, amount ->
+                            change.consume()
+                            drag += amount
                         }
-                    }
+                    }, contentAlignment = Alignment.Center) {
+                    if (fullBleed) Spacer(Modifier.height((coverSize * 0.85f).coerceAtLeast(160.dp)))
+                    else Cover(track, Modifier.size(coverSize).graphicsLayer {
+                        if (motion) {
+                            translationX = drag.x.coerceIn(-threshold, threshold) * 0.45f
+                            translationY = drag.y.coerceIn(-threshold, threshold) * 0.25f
+                        }
+                    }, shape = RoundedCornerShape(19.dp))
                 }
 
                 Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
@@ -426,7 +432,7 @@ private fun OrphicSeekBar(
                         )
                         Row(
                             Modifier
-                                .floatingGlass(EdgePill, elevation = 6.dp)
+                                .background(p.ink.copy(alpha = 0.09f), CircleShape)
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -436,7 +442,7 @@ private fun OrphicSeekBar(
                             }
                             Box(
                                 Modifier
-                                    .size(56.dp)
+                                    .size(60.dp)
                                     .pressScale(target = 0.93f, onClick = engine::toggle)
                                     .clip(CircleShape)
                                     .background(p.lime),
@@ -481,64 +487,22 @@ private fun OrphicSeekBar(
                         Spacer(Modifier.height(6.dp))
                     }
 
-                    // Bottom studio utility dock: Lyrics | Card/Full toggle | Queue
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        Arrangement.SpaceBetween,
-                        Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            Modifier
-                                .pressScale(target = 0.95f) { showLyrics = !showLyrics }
-                                .glassCard(SegmentPos.Single, active = showLyrics, shape = EdgePill)
-                                .padding(horizontal = 13.dp, vertical = 8.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Symbol(Glyph.Lyrics, tint = if (showLyrics) p.limeInk else p.ink, size = 17.dp)
-                                Text(
-                                    if (showLyrics) "  Cover" else "  Lyrics",
-                                    color = if (showLyrics) p.limeInk else p.ink,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Tool(Glyph.Lyrics, "Lyrics", action = { showLyrics = true })
+                        val card = s.playerStyle == PlayerStyle.Card
+                        Row(Modifier.clip(EdgePill).pressScale(onClickLabel = "Change player style") {
+                            actions.change { it.copy(playerStyle = if (card) PlayerStyle.FullBleed else PlayerStyle.Card) }
+                        }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Symbol(if (card) Glyph.CardView else Glyph.Fullscreen, tint = p.sub, size = 16.dp)
+                            Spacer(Modifier.width(7.dp))
+                            Label(if (card) "Cover" else "Full bleed")
                         }
-                        Box(
-                            Modifier
-                                .pressScale(target = 0.95f) {
-                                    showLyrics = false
-                                    actions.change {
-                                        it.copy(playerStyle = if (it.playerStyle == PlayerStyle.Card) PlayerStyle.FullBleed else PlayerStyle.Card)
-                                    }
-                                }
-                                .glassCard(SegmentPos.Single, shape = EdgePill)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                if (s.playerStyle == PlayerStyle.Card) "Card" else "Full",
-                                color = p.sub,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Box(
-                            Modifier
-                                .pressScale(target = 0.95f, onClick = queue)
-                                .glassCard(SegmentPos.Single, shape = EdgePill)
-                                .padding(horizontal = 13.dp, vertical = 8.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Symbol(Glyph.Queue, tint = p.ink, size = 17.dp)
-                                Text("  Queue", color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
+                        Tool(Glyph.Queue, "Queue", action = queue)
                     }
 
                     // Secondary compact controls: Speed, Sleep Timer, Provenance
                     Row(
-                        Modifier.fillMaxWidth().padding(top = 12.dp),
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -586,7 +550,6 @@ private fun OrphicSeekBar(
                                 )
                             }
                         }
-                        Spacer(Modifier.weight(1f))
                         SourceCredit(track)
                     }
 

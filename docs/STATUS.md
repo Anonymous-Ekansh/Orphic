@@ -133,3 +133,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - The queue sheet wraps short lists and opens long queues at the current item.
 
 - Lyrics expand into a full-height reader with compact transport, line seeking, sharing and motion-aware scrolling.
+
+- Swipe the cover left or right to change tracks, up for queue and down to collapse. Secondary controls scroll on narrow screens.
