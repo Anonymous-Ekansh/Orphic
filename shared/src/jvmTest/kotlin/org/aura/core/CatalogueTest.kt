@@ -66,6 +66,21 @@ class CatalogueTest {
         assertEquals(listOf("T1"), opened.tracks.map { it.title })
     }
 
+    @Test fun collectionPagingUsesIdentityEvenWhenSearchScopeIsAll() = runBlocking {
+        val album = MusicCollection("1", "A", CollectionKind.Album, "Same", artwork = "cover", url = "album1")
+        val provider = Fake("A", setOf(Capability.Collections), onCollection = { item, offset ->
+            Page(listOf(Track("${item.id}-$offset", "A", "Song", Artist("Band"))), next = offset + 1)
+        })
+        val catalogue = Catalogue(listOf(provider))
+        val first = catalogue.open(album).copy(source = null)
+        val next = catalogue.open(album, first)
+        assertEquals(album, next.collection)
+        assertEquals(listOf("1-0", "1-1"), next.tracks.map { it.id })
+        val other = catalogue.open(album.copy(id = "2", url = "album2"), next)
+        assertEquals("2-0", other.tracks.single().id)
+        assertTrue(provider.resolved.isEmpty())
+    }
+
     @Test fun failedProviderShowsNoticeAndOthersContinue() = runBlocking {
         val local = Fake("Device", setOf(Capability.Search, Capability.Playback)) { _, _, _ ->
             Page(listOf(Track("content://a", "Device", "Aria", Artist("Artist"), availability = Availability.Local)))

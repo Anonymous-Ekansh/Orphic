@@ -137,3 +137,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Swipe the cover left or right to change tracks, up for queue and down to collapse. Secondary controls scroll on narrow screens.
 
 - Home uses a compact brand lockup over artwork and groups the first nine catalogue rows into swipeable pages on larger feeds.
+
+- Collection paging uses the selected provider collection independently of search scope. Added deterministic coverage for same-title albums and All-source pagination. JVM tests and debug build passed.

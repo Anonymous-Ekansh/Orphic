@@ -91,7 +91,7 @@ class Catalogue(
         val provider = providers.firstOrNull {
             it.name == item.provider && Capability.Collections in it.capabilities
         }
-        val prior = previous?.takeIf { it.heading == item.title && it.source == item.provider }
+        val prior = previous?.takeIf { it.collection == item }
         if (provider == null) return@coroutineScope Feed(heading = item.title, collection = item, notice = "${item.provider} is unavailable.")
         val offset = prior?.next?.get(provider.name) ?: 0
         val page = try {
