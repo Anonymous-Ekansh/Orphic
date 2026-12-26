@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Bundle
@@ -52,8 +53,20 @@ class MainActivity : ComponentActivity() {
             val lyricsLoading by model.lyricsLoading.collectAsStateWithLifecycle()
             val related by model.related.collectAsStateWithLifecycle()
             val listening by model.listening.collectAsStateWithLifecycle()
+            val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
+            val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val darkTheme = when (listening.themeMode) {
+                ThemeMode.Dark -> true
+                ThemeMode.Light -> false
+                ThemeMode.System -> systemDark
+            }
+            SideEffect {
+                val style = if (darkTheme) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
+                enableEdgeToEdge(style, style)
+            }
             Orphic(
-                listening, model::change, motionAllowed, model::home, model::retry,
+                listening, model::change, darkTheme, motionAllowed, sleepTimer, model::setSleepTimer,
+                model::home, model::retry,
                 feed, model.sources, model::selectSource, model::selectFilter,
                 model::search, model::moreResults, model::openCollection, model::closeCollection,
                 library, playback, model.engine,
@@ -117,17 +130,52 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val store = ListeningStore(app.filesDir.resolve("listening.json"))
     private val writes = Mutex()
     val listening = MutableStateFlow(Listening())
+    val sleepTimer = MutableStateFlow(SleepTimer.Off)
+    private var sleepJob: Job? = null
     private val ready = viewModelScope.async(Dispatchers.IO) { store.read() }
+
+    fun setSleepTimer(timer: SleepTimer) {
+        sleepJob?.cancel()
+        sleepTimer.value = timer
+        when {
+            timer == SleepTimer.Off -> Unit
+            timer == SleepTimer.EndOfTrack -> {
+                val startKey = engine.state.value.current?.let { it.provider + ":" + it.id } ?: return
+                sleepJob = viewModelScope.launch {
+                    engine.state.map { it.current?.let { t -> t.provider + ":" + t.id } }
+                        .distinctUntilChanged()
+                        .collect { key ->
+                            if (key != startKey) {
+                                engine.pause()
+                                sleepTimer.value = SleepTimer.Off
+                                cancel()
+                            }
+                        }
+                }
+            }
+            else -> {
+                val mins = timer.minutes ?: return
+                sleepJob = viewModelScope.launch {
+                    delay(mins * 60_000L)
+                    engine.pause()
+                    sleepTimer.value = SleepTimer.Off
+                }
+            }
+        }
+    }
 
     fun change(edit: (Listening) -> Listening) {
         viewModelScope.launch {
             writes.withLock {
                 try {
                     ready.await()
-                    val updated = edit(listening.value)
-                    if (updated != listening.value) {
+                    val previous = listening.value
+                    val updated = edit(previous)
+                    if (updated != previous) {
                         withContext(Dispatchers.IO) { store.write(updated) }
                         listening.value = updated
+                        if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
+                        if (updated.skipSilence != previous.skipSilence) engine.setSkipSilence(updated.skipSilence)
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -150,7 +198,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch {
             writes.withLock {
                 try {
-                    listening.value = ready.await()
+                    val loaded = ready.await()
+                    listening.value = loaded
+                    engine.setSpeed(loaded.playbackSpeed)
+                    engine.setSkipSilence(loaded.skipSilence)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -308,6 +359,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     override fun onCleared() {
+        sleepJob?.cancel()
         lyricJob?.cancel()
         relatedJob?.cancel()
         engine.close()

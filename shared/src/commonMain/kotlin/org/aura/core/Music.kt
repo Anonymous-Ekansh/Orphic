@@ -112,4 +112,7 @@ interface AudioEngine {
     fun seek(positionMs: Long)
     fun shuffle()
     fun repeat()
+    fun pause() {}
+    fun setSpeed(rate: Float) {}
+    fun setSkipSilence(enabled: Boolean) {}
 }

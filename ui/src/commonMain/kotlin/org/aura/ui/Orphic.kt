@@ -1,29 +1,28 @@
 package org.aura.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.backhandler.BackHandler
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
-import kotlinx.coroutines.delay
 import org.aura.core.*
-import kotlin.random.Random
 
 private enum class Tab(val icon: Glyph) { Home(Glyph.Home), Search(Glyph.Search), Library(Glyph.Library), Queue(Glyph.Queue) }
 
@@ -31,50 +30,44 @@ internal class Actions(
     val saved: Listening,
     val change: ((Listening) -> Listening) -> Unit,
     val engine: AudioEngine,
+    val sleepTimer: SleepTimer,
+    val setSleepTimer: (SleepTimer) -> Unit,
     val options: (Track, String?) -> Unit,
 )
 
 internal val LocalActions = staticCompositionLocalOf<Actions> { error("No player") }
-
-@Composable
-private fun Snow() {
-    val points = remember { Random(76).let { r -> List(120) { FloatArray(4) { r.nextFloat() } } } }
-    val seconds = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        var last = withFrameNanos { it }
-        var total = 0f
-        while (true) {
-            delay(64)
-            val now = withFrameNanos { it }
-            val dt = ((now - last) / 1e9f).coerceIn(0f, 0.2f)
-            last = now
-            total += dt
-            seconds.floatValue = total
-        }
-    }
-    Canvas(Modifier.fillMaxSize().graphicsLayer()) {
-        val time = seconds.floatValue
-        val count = (size.width * size.height / density / density / 3800).toInt().coerceIn(18, points.size)
-        for (i in 0 until count) {
-            val (x, y, s, d) = points[i]
-            val w = if (d < 0.72f) 1.dp.toPx() else 2.dp.toPx()
-            val pos = Offset(
-                (x * size.width + time * density * (1.8f + s)) % size.width,
-                (y * size.height + time * density * (4.5f + 9f * s)) % size.height,
-            )
-            drawRect(Ink.copy(alpha = 0.08f + 0.26f * d), pos, Size(w, w))
-        }
-    }
-}
+internal val LocalBottomPadding = staticCompositionLocalOf { 96.dp }
 
 @Composable
 @OptIn(ExperimentalComposeUiApi::class)
 fun Orphic(
-    listening: Listening, change: ((Listening) -> Listening) -> Unit, motionAllowed: Boolean, home: () -> Unit, retry: () -> Unit,
-    feed: Feed, sources: List<String>, selectSource: (String?) -> Unit, selectFilter: (SearchFilter) -> Unit,
-    search: (String) -> Unit, moreResults: () -> Unit, openCollection: (MusicCollection) -> Unit, closeCollection: () -> Unit,
-    library: Page, state: Playback, engine: AudioEngine, add: () -> Unit, forget: (Track) -> Unit, more: () -> Unit,
-    lyrics: Lyrics?, lyricsLoading: Boolean, related: List<Track>, message: String?, dismiss: () -> Unit,
+    listening: Listening,
+    change: ((Listening) -> Listening) -> Unit,
+    darkTheme: Boolean,
+    motionAllowed: Boolean,
+    sleepTimer: SleepTimer,
+    setSleepTimer: (SleepTimer) -> Unit,
+    home: () -> Unit,
+    retry: () -> Unit,
+    feed: Feed,
+    sources: List<String>,
+    selectSource: (String?) -> Unit,
+    selectFilter: (SearchFilter) -> Unit,
+    search: (String) -> Unit,
+    moreResults: () -> Unit,
+    openCollection: (MusicCollection) -> Unit,
+    closeCollection: () -> Unit,
+    library: Page,
+    state: Playback,
+    engine: AudioEngine,
+    add: () -> Unit,
+    forget: (Track) -> Unit,
+    more: () -> Unit,
+    lyrics: Lyrics?,
+    lyricsLoading: Boolean,
+    related: List<Track>,
+    message: String?,
+    dismiss: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -84,8 +77,11 @@ fun Orphic(
     val screens = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val actions = remember(listening, engine) {
-        Actions(listening, change, engine) { track, from -> origin = from; options = track }
+    val actions = remember(listening, engine, sleepTimer) {
+        Actions(listening, change, engine, sleepTimer, setSleepTimer) { track, from ->
+            origin = from
+            options = track
+        }
     }
     fun navigate(target: Tab) {
         focus.clearFocus()
@@ -97,6 +93,8 @@ fun Orphic(
         tab = target
     }
     val full = expanded && state.current != null
+    val hasMini = state.current != null
+    val bottomClearance = if (ime) 18.dp else if (hasMini) 156.dp else 88.dp
     BackHandler(full || settings || feed.heading != null || tab != Tab.Home) {
         when {
             full -> expanded = false
@@ -105,15 +103,33 @@ fun Orphic(
             else -> navigate(Tab.Home)
         }
     }
-    Theme {
-        CompositionLocalProvider(LocalActions provides actions, LocalContentColor provides Ink) {
-            Box(Modifier.fillMaxSize().background(Night)) {
-                if (listening.snow && motionAllowed) Snow()
-                Column(Modifier.safeDrawingPadding().imePadding().widthIn(max = 760.dp).fillMaxSize().align(Alignment.TopCenter)) {
+    Theme(dark = darkTheme, motion = motionAllowed) {
+        val p = O
+        CompositionLocalProvider(
+            LocalActions provides actions,
+            LocalBottomPadding provides bottomClearance,
+        ) {
+            Box(Modifier.fillMaxSize().background(p.bg)) {
+                // Restrained static ambient top glow (zero particle animation / zero snow)
+                if (listening.ambientGlow) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(340.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to p.lime.copy(alpha = if (p.dark) 0.055f else 0.14f),
+                                    0.45f to p.raised.copy(alpha = if (p.dark) 0.18f else 0.35f),
+                                    1f to Color.Transparent,
+                                )
+                            )
+                    )
+                }
+                Box(Modifier.safeDrawingPadding().imePadding().widthIn(max = 760.dp).fillMaxSize().align(Alignment.TopCenter)) {
                     AnimatedContent(
                         targetState = full,
                         transitionSpec = {
-                            if (motionAllowed) fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                            if (motionAllowed) fadeIn(tween(220)) togetherWith fadeOut(tween(150))
                             else fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                         },
                         label = "playerShell",
@@ -121,59 +137,51 @@ fun Orphic(
                         if (isFull) {
                             NowPlaying(state, engine, { expanded = false }, { navigate(Tab.Queue) }, lyrics, lyricsLoading, related)
                         } else {
-                            Column(Modifier.fillMaxSize()) {
-                                Box(Modifier.weight(1f)) {
-                                    if (settings) Settings(motionAllowed) { settings = false }
-                                    else screens.SaveableStateProvider(tab.name) {
-                                        when (tab) {
-                                            Tab.Home, Tab.Search -> Discover(
-                                                tab == Tab.Home, feed, sources, selectSource, selectFilter,
-                                                search, moreResults, openCollection, closeCollection,
-                                                state.current, { settings = true }, retry,
-                                            )
-                                            Tab.Library -> Library(library, state, add, more)
-                                            Tab.Queue -> Queue(state, engine)
-                                        }
+                            Box(Modifier.fillMaxSize()) {
+                                // Main scrollable content flows smoothly behind the floating glass dock.
+                                if (settings) Settings(darkTheme, motionAllowed) { settings = false }
+                                else screens.SaveableStateProvider(tab.name) {
+                                    when (tab) {
+                                        Tab.Home, Tab.Search -> Discover(
+                                            tab == Tab.Home, feed, sources, selectSource, selectFilter,
+                                            search, moreResults, openCollection, closeCollection,
+                                            state.current, { settings = true }, retry,
+                                        )
+                                        Tab.Library -> Library(library, state, add, more)
+                                        Tab.Queue -> Queue(state, engine)
                                     }
                                 }
                                 if (!ime) {
-                                    val notice = message ?: state.error
-                                    if (notice != null) Notice(
-                                        notice,
-                                        if (message != null) "OK" else "Retry",
-                                        if (message != null) dismiss else engine::toggle,
-                                    )
-                                    MiniPlayer(state, engine) { expanded = true }
-                                    Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
-                                    Row(Modifier.fillMaxWidth().background(Night).padding(top = 2.dp, bottom = 6.dp)) {
-                                        Tab.entries.forEach { item ->
-                                            val selected = !settings && tab == item
-                                            val color = if (selected) Lime else Sub
-                                            Column(
-                                                Modifier
-                                                    .weight(1f)
-                                                    .selectable(selected, role = Role.Tab) { navigate(item) }
-                                                    .padding(top = 4.dp, bottom = 4.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                            ) {
-                                                Box(
-                                                    Modifier
-                                                        .width(18.dp)
-                                                        .height(2.dp)
-                                                        .background(if (selected) Lime else Color.Transparent)
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    0f to Color.Transparent,
+                                                    0.38f to p.bg.copy(alpha = 0.72f),
+                                                    0.78f to p.bg.copy(alpha = 0.94f),
+                                                    1f to p.bg,
                                                 )
-                                                Spacer(Modifier.height(5.dp))
-                                                Symbol(item.icon, tint = color, size = 21.dp)
-                                                Text(
-                                                    item.name,
-                                                    color = color,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 15.sp,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                    modifier = Modifier.padding(top = 3.dp),
-                                                    maxLines = 1,
-                                                )
-                                            }
+                                            )
+                                            .padding(top = 18.dp, bottom = 10.dp),
+                                    ) {
+                                        Column(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            val notice = message ?: state.error
+                                            if (notice != null) Notice(
+                                                notice,
+                                                if (message != null) "OK" else "Retry",
+                                                if (message != null) dismiss else engine::toggle,
+                                            )
+                                            MiniPlayer(state, engine) { expanded = true }
+                                            Spacer(Modifier.height(8.dp))
+                                            FloatingNavBar(
+                                                selected = if (settings) null else tab,
+                                                onSelect = ::navigate,
+                                            )
                                         }
                                     }
                                 }
@@ -182,6 +190,54 @@ fun Orphic(
                     }
                 }
                 options?.let { TrackOptions(it, origin, state, forget) { options = null } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingNavBar(selected: Tab?, onSelect: (Tab) -> Unit) {
+    val p = O
+    val motion = LocalMotion.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .floatingGlass(EdgePill, elevation = if (p.dark) 16.dp else 10.dp)
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Tab.entries.forEach { item ->
+            val isSelected = selected == item
+            val tint by animateColorAsState(
+                targetValue = if (isSelected) p.onLime else p.sub,
+                animationSpec = if (motion) tween(180) else tween(0),
+                label = "navTint",
+            )
+            val pillBg by animateColorAsState(
+                targetValue = if (isSelected) p.lime else Color.Transparent,
+                animationSpec = if (motion) tween(200) else tween(0),
+                label = "navPill",
+            )
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(pillBg)
+                    .selectable(isSelected, role = Role.Tab) { onSelect(item) }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Symbol(item.icon, tint = tint, size = 20.dp)
+                Text(
+                    item.name,
+                    color = tint,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    modifier = Modifier.padding(top = 2.dp),
+                    maxLines = 1,
+                )
             }
         }
     }

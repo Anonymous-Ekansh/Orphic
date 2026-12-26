@@ -5,11 +5,13 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -22,56 +24,50 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.aura.core.*
-
-@Composable private fun Toggle(state: Playback, engine: AudioEngine, large: Boolean) {
-    val icon = if (state.playing) Glyph.Pause else Glyph.Play
-    val label = if (state.playing) "Pause" else "Play"
-    if (large) {
-        Box(
-            Modifier
-                .size(60.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Lime)
-                .clickable(role = Role.Button, onClick = engine::toggle),
-            contentAlignment = Alignment.Center,
-        ) {
-            Symbol(icon, label, Night, 28.dp)
-        }
-    } else {
-        Tool(icon, label, Lime, 24.dp, action = engine::toggle)
-    }
-}
+import kotlin.math.abs
 
 @Composable internal fun MiniPlayer(state: Playback, engine: AudioEngine, expand: () -> Unit) {
+    val p = O
     val track = state.current ?: return
     val hasNext = state.index < state.queue.lastIndex
     Column(
         Modifier
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .clip(Edge)
-            .background(Panel)
-            .border(1.dp, HairlineStrong, Edge)
-            .clickable(onClickLabel = "Expand player", onClick = expand)
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .pressScale(target = 0.98f, onClickLabel = "Expand player", onClick = expand)
+            .floatingGlass(RoundedCornerShape(20.dp), elevation = if (p.dark) 12.dp else 6.dp),
     ) {
-        Row(Modifier.padding(start = 8.dp, end = 2.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Cover(track, Modifier.size(42.dp))
+        Row(
+            Modifier.padding(start = 8.dp, end = if (hasNext) 2.dp else 8.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Cover(track, Modifier.size(44.dp), shape = RoundedCornerShape(12.dp))
             TrackTitle(track, false, Modifier.weight(1f).padding(horizontal = 11.dp))
-            Toggle(state, engine, false)
-            if (hasNext) Tool(Glyph.Next, "Next", Ink, 20.dp) { engine.jump(state.index + 1) }
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.lime)
+                    .clickable(role = Role.Button, onClick = engine::toggle),
+                contentAlignment = Alignment.Center,
+            ) {
+                Symbol(if (state.playing) Glyph.Pause else Glyph.Play, if (state.playing) "Pause" else "Play", p.onLime, 20.dp)
+            }
+            if (hasNext) Tool(Glyph.Next, "Next", p.ink, 20.dp) { engine.jump(state.index + 1) }
         }
         if (state.buffering) {
             LinearProgressIndicator(
-                Modifier.fillMaxWidth().height(2.dp),
-                color = Lime,
-                trackColor = Raised,
+                Modifier.fillMaxWidth().height(2.5.dp),
+                color = p.limeInk,
+                trackColor = p.raised,
             )
         } else if (state.duration > 0) {
-            Box(Modifier.fillMaxWidth().height(2.dp).background(Raised)) {
+            Box(Modifier.fillMaxWidth().height(2.5.dp).background(p.hairline)) {
                 Box(
                     Modifier
                         .fillMaxHeight()
                         .fillMaxWidth((state.elapsed.toFloat() / state.duration).coerceIn(0f, 1f))
-                        .background(Lime)
+                        .background(p.limeInk)
                 )
             }
         }
@@ -86,13 +82,14 @@ private fun OrphicSeekBar(
     onSeek: (Long) -> Unit,
     onPreview: (Long?) -> Unit,
 ) {
+    val p = O
     val safeDuration = durationMs.coerceAtLeast(1L)
     var dragging by remember { mutableStateOf(false) }
     val currentFraction = (positionMs.toFloat() / safeDuration).coerceIn(0f, 1f)
     Box(
         Modifier
             .fillMaxWidth()
-            .height(32.dp)
+            .height(34.dp)
             .semantics {
                 contentDescription = "Seek position"
                 progressBarRangeInfo = ProgressBarRangeInfo(currentFraction, 0f..1f)
@@ -119,14 +116,8 @@ private fun OrphicSeekBar(
                                     val f = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                                     onPreview((f * durationMs).toLong())
                                 },
-                                onDragEnd = {
-                                    dragging = false
-                                    onPreview(null)
-                                },
-                                onDragCancel = {
-                                    dragging = false
-                                    onPreview(null)
-                                },
+                                onDragEnd = { dragging = false; onPreview(null) },
+                                onDragCancel = { dragging = false; onPreview(null) },
                                 onHorizontalDrag = { change, _ ->
                                     change.consume()
                                     val f = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -139,30 +130,30 @@ private fun OrphicSeekBar(
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val trackH = 4.dp.toPx()
+            val trackH = if (dragging) 6.dp.toPx() else 4.5.dp.toPx()
             val trackY = (size.height - trackH) / 2f
             val thumbSize = if (dragging) 15.dp.toPx() else 12.dp.toPx()
             val usableW = (size.width - thumbSize).coerceAtLeast(1f)
             val thumbX = usableW * currentFraction
             drawRoundRect(
-                Raised,
+                p.raised,
                 Offset(0f, trackY),
                 Size(size.width, trackH),
-                CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                CornerRadius(trackH / 2f, trackH / 2f),
             )
             val fillW = (thumbX + thumbSize / 2f).coerceIn(0f, size.width)
             drawRoundRect(
-                if (enabled) Lime else Sub.copy(alpha = 0.5f),
+                if (enabled) p.limeInk else p.sub.copy(alpha = 0.45f),
                 Offset(0f, trackY),
                 Size(fillW, trackH),
-                CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                CornerRadius(trackH / 2f, trackH / 2f),
             )
             if (durationMs > 0) {
                 drawRoundRect(
-                    if (enabled) Lime else Sub,
+                    if (enabled) p.limeInk else p.sub,
                     Offset(thumbX, (size.height - thumbSize) / 2f),
                     Size(thumbSize, thumbSize),
-                    CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
+                    CornerRadius(4.dp.toPx(), 4.dp.toPx()),
                 )
             }
         }
@@ -173,186 +164,378 @@ private fun OrphicSeekBar(
     state: Playback, engine: AudioEngine, collapse: () -> Unit, queue: () -> Unit,
     lyrics: Lyrics?, lyricsLoading: Boolean, related: List<Track>,
 ) {
+    val p = O
     val track = state.current ?: return
     val actions = LocalActions.current
+    val s = actions.saved
     val fontScale = LocalDensity.current.fontScale
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var pickSpeed by remember { mutableStateOf(false) }
+    var pickSleep by remember { mutableStateOf(false) }
     var previewMs by remember(track.id, track.provider) { mutableStateOf<Long?>(null) }
     val displayTime = previewMs ?: state.elapsed
+    val fullBleed = s.playerStyle == PlayerStyle.FullBleed && !showLyrics
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Reserve generous room for top bar, metadata, seekbar, transport, and Lyrics/Queue row on compact screens.
-        val reserved = (348f + (if (track.album != null) 18f else 0f) + (if (state.error != null) 54f else 0f) + (fontScale - 1f).coerceAtLeast(0f) * 85f).dp
-        val coverSize = (maxHeight - reserved).coerceIn(136.dp, 396.dp)
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
-                Arrangement.SpaceBetween,
-                Alignment.CenterVertically,
-            ) {
-                Tool(Glyph.Down, "Collapse", action = collapse)
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Heading("Now playing", 20)
-                }
-                Tool(Glyph.More, "Track options") { actions.options(track, null) }
-            }
-            Spacer(Modifier.height(6.dp))
-            Box(
-                Modifier.widthIn(max = 460.dp).fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (showLyrics) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(coverSize.coerceAtLeast(220.dp))
-                            .clip(Edge)
-                            .background(Panel)
-                            .border(1.dp, HairlineStrong, Edge)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        LyricsPanel(lyrics, lyricsLoading, state.elapsed, Modifier.fillMaxSize()) { seekMs ->
-                            if (state.seekable && state.duration > 0) engine.seek(seekMs)
-                        }
-                    }
-                } else {
-                    Box(
-                        Modifier
-                            .size(coverSize)
-                            .background(
-                                Brush.radialGradient(
-                                    0f to Lime.copy(alpha = 0.06f),
-                                    0.72f to Color.Transparent,
-                                )
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Cover(track, Modifier.fillMaxSize())
-                    }
-                }
-            }
-            Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
-                Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 6.dp)) {
-                        Text(
-                            track.title,
-                            color = Ink,
-                            fontSize = 21.sp,
-                            lineHeight = 25.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            track.artist.name,
-                            color = Sub,
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                        track.album?.let { Label(it.title, Sub.copy(alpha = 0.8f), Modifier.padding(top = 1.dp)) }
-                    }
-                    Favourite(track)
-                }
-                Spacer(Modifier.height(6.dp))
-                OrphicSeekBar(
-                    positionMs = displayTime,
-                    durationMs = state.duration,
-                    enabled = state.seekable && state.duration > 0,
-                    onSeek = { engine.seek(it) },
-                    onPreview = { target ->
-                        if (target == null && previewMs != null) {
-                            engine.seek(previewMs!!)
-                        }
-                        previewMs = target
-                    },
+    val activeLyricLine = remember(lyrics, state.elapsed) {
+        if (lyrics != null && lyrics.synced && lyrics.lines.isNotEmpty()) {
+            lyrics.lines.lastOrNull { it.timeMs?.let { t -> t <= state.elapsed } == true }?.text
+        } else null
+    }
+
+    if (pickSpeed) {
+        OptionSheet(
+            title = "Playback speed",
+            items = PlaybackSpeeds.map { it to "${it}×" },
+            selected = s.playbackSpeed,
+            onSelect = { rate -> actions.change { it.copy(playbackSpeed = rate) } },
+            onDismiss = { pickSpeed = false },
+        )
+    }
+    if (pickSleep) {
+        OptionSheet(
+            title = "Sleep timer",
+            items = SleepTimer.entries.map { it to it.label },
+            selected = actions.sleepTimer,
+            onSelect = { actions.setSleepTimer(it) },
+            onDismiss = { pickSleep = false },
+        )
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        // Optional subtle blurred artwork ambient layer (Yuma-inspired, GPU-friendly static backdrop).
+        if (s.ambientGlow && s.glassBlur) {
+            Box(Modifier.matchParentSize()) {
+                Cover(
+                    track,
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = if (p.dark) 0.22f else 0.16f }
+                        .blur(48.dp),
+                    shape = RectangleShape,
                 )
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Label(clock(displayTime), Sub, tabular = true)
-                    if (state.buffering) Caption("Buffering…", Lime)
-                    Label(if (state.duration == 0L) "–:––" else clock(state.duration), Sub, tabular = true)
-                }
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.verticalGradient(
+                            0f to p.bg.copy(alpha = if (p.dark) 0.62f else 0.70f),
+                            0.5f to p.bg.copy(alpha = if (p.dark) 0.76f else 0.84f),
+                            1f to p.bg.copy(alpha = 0.96f),
+                        )
+                    )
+                )
+            }
+        }
+
+        // Full-bleed artwork mode behind top player section.
+        if (fullBleed) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.62f)) {
+                Cover(track, Modifier.fillMaxSize(), shape = RectangleShape)
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.verticalGradient(
+                            0f to p.bg.copy(alpha = 0.65f),
+                            0.25f to Color.Transparent,
+                            0.62f to p.bg.copy(alpha = 0.62f),
+                            1f to p.bg,
+                        )
+                    )
+                )
+            }
+        }
+
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val inlineExtra = if (s.inlineLyrics && !showLyrics && activeLyricLine != null) 26f else 0f
+            val reserved = (376f + inlineExtra + (if (track.album != null) 18f else 0f) +
+                (if (state.error != null) 54f else 0f) + (fontScale - 1f).coerceAtLeast(0f) * 85f).dp
+            val coverSize = (maxHeight - reserved).coerceIn(132.dp, 384.dp)
+
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
                     Arrangement.SpaceBetween,
                     Alignment.CenterVertically,
                 ) {
-                    Tool(
-                        Glyph.Shuffle,
-                        if (state.shuffle) "Disable shuffle" else "Enable shuffle",
-                        if (state.shuffle) Lime else Sub,
-                        21.dp,
-                        action = engine::shuffle,
-                    )
-                    Tool(Glyph.Previous, "Previous or restart", Ink, 27.dp) {
-                        if (state.elapsed > 3000 || state.index == 0) engine.seek(0) else engine.jump(state.index - 1)
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .pressScale(target = 0.94f, onClickLabel = "Collapse", onClick = collapse)
+                            .glassCard(SegmentPos.Single, shape = RoundedCornerShape(13.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Symbol(Glyph.Down, "Collapse", p.ink, 20.dp)
                     }
-                    Toggle(state, engine, true)
-                    val next = state.index < state.queue.lastIndex
-                    Tool(Glyph.Next, "Next", Ink, 27.dp, enabled = next) { engine.jump(state.index + 1) }
-                    Box(contentAlignment = Alignment.Center) {
-                        Tool(
-                            Glyph.Repeat,
-                            "Repeat ${state.repeat.name}",
-                            if (state.repeat == Repeat.Off) Sub else Lime,
-                            21.dp,
-                            action = engine::repeat,
-                        )
-                        if (state.repeat == Repeat.One) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = (-6).dp, y = 7.dp)
-                                    .size(13.dp)
-                                    .background(Lime, EdgeSmall),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("1", fontSize = 8.sp, lineHeight = 8.sp, color = Night, fontWeight = FontWeight.Bold)
+                    Heading("Now playing", 19)
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .pressScale(target = 0.94f, onClickLabel = "Track options") { actions.options(track, null) }
+                            .glassCard(SegmentPos.Single, shape = RoundedCornerShape(13.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Symbol(Glyph.More, "Track options", p.ink, 20.dp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+
+                Box(Modifier.widthIn(max = 460.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    when {
+                        showLyrics -> Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(coverSize.coerceAtLeast(220.dp))
+                                .glassCard(SegmentPos.Single, shape = RoundedCornerShape(22.dp))
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LyricsPanel(lyrics, lyricsLoading, state.elapsed, Modifier.fillMaxSize()) { seekMs ->
+                                if (state.seekable && state.duration > 0) engine.seek(seekMs)
                             }
+                        }
+                        fullBleed -> Spacer(Modifier.height((coverSize * 0.85f).coerceAtLeast(160.dp)))
+                        else -> Box(
+                            Modifier.size(coverSize),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Cover(track, Modifier.fillMaxSize(), shape = RoundedCornerShape(22.dp))
                         }
                     }
                 }
-                state.error?.let {
-                    Spacer(Modifier.height(4.dp))
-                    Notice(it, "Retry", engine::toggle)
-                    Spacer(Modifier.height(4.dp))
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(
-                        { showLyrics = !showLyrics },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Symbol(Glyph.Lyrics, tint = if (showLyrics) Lime else Ink, size = 18.dp)
+
+                Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
+                    if (s.inlineLyrics && !showLyrics && activeLyricLine != null) {
                         Text(
-                            if (showLyrics) "  Artwork" else "  Lyrics",
-                            color = if (showLyrics) Lime else Ink,
+                            activeLyricLine,
+                            color = p.limeInk,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(top = 12.dp)
+                                .clip(EdgeSmall)
+                                .clickable { showLyrics = true }
+                                .padding(vertical = 2.dp),
                         )
                     }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(queue, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                        Symbol(Glyph.Queue, tint = Ink, size = 18.dp)
-                        Text("  Queue", color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.padding(top = if (s.inlineLyrics && !showLyrics && activeLyricLine != null) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                            Text(
+                                track.title,
+                                color = p.ink,
+                                fontSize = 22.sp,
+                                lineHeight = 26.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                track.artist.name,
+                                color = p.sub,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                            track.album?.let { Label(it.title, p.sub.copy(alpha = 0.8f), Modifier.padding(top = 1.dp)) }
+                        }
+                        Favourite(track)
                     }
-                }
-                Spacer(Modifier.height(6.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
-                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SourceCredit(track)
-                }
-                if (related.isNotEmpty()) {
-                    Section("More like this")
-                    related.take(5).forEach { t ->
-                        TrackRow(t, t.sameAs(track), { engine.play(Playlist("More like this", related), t) })
+                    Spacer(Modifier.height(6.dp))
+                    OrphicSeekBar(
+                        positionMs = displayTime,
+                        durationMs = state.duration,
+                        enabled = state.seekable && state.duration > 0,
+                        onSeek = { engine.seek(it) },
+                        onPreview = { target ->
+                            if (target == null && previewMs != null) engine.seek(previewMs!!)
+                            previewMs = target
+                        },
+                    )
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Label(clock(displayTime), p.sub, tabular = true)
+                        if (state.buffering) Caption("Buffering…", p.limeInk)
+                        Label(if (state.duration == 0L) "–:––" else clock(state.duration), p.sub, tabular = true)
                     }
+
+                    // Yuma-inspired pill-enclosed transport cluster flanked by Shuffle & Repeat.
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        Arrangement.SpaceBetween,
+                        Alignment.CenterVertically,
+                    ) {
+                        Tool(
+                            Glyph.Shuffle,
+                            if (state.shuffle) "Disable shuffle" else "Enable shuffle",
+                            if (state.shuffle) p.limeInk else p.sub,
+                            21.dp,
+                            action = engine::shuffle,
+                        )
+                        Row(
+                            Modifier
+                                .floatingGlass(EdgePill, elevation = 6.dp)
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Tool(Glyph.Previous, "Previous or restart", p.ink, 24.dp) {
+                                if (state.elapsed > 3000 || state.index == 0) engine.seek(0) else engine.jump(state.index - 1)
+                            }
+                            Box(
+                                Modifier
+                                    .size(56.dp)
+                                    .pressScale(target = 0.93f, onClick = engine::toggle)
+                                    .clip(CircleShape)
+                                    .background(p.lime),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Symbol(
+                                    if (state.playing) Glyph.Pause else Glyph.Play,
+                                    if (state.playing) "Pause" else "Play",
+                                    p.onLime,
+                                    26.dp,
+                                )
+                            }
+                            val next = state.index < state.queue.lastIndex
+                            Tool(Glyph.Next, "Next", p.ink, 24.dp, enabled = next) { engine.jump(state.index + 1) }
+                        }
+                        Box(contentAlignment = Alignment.Center) {
+                            Tool(
+                                Glyph.Repeat,
+                                "Repeat ${state.repeat.name}",
+                                if (state.repeat == Repeat.Off) p.sub else p.limeInk,
+                                21.dp,
+                                action = engine::repeat,
+                            )
+                            if (state.repeat == Repeat.One) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .offset(x = (-6).dp, y = 7.dp)
+                                        .size(13.dp)
+                                        .background(p.lime, EdgeSmall),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("1", fontSize = 8.sp, lineHeight = 8.sp, color = p.onLime, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    state.error?.let {
+                        Spacer(Modifier.height(4.dp))
+                        Notice(it, "Retry", engine::toggle)
+                        Spacer(Modifier.height(6.dp))
+                    }
+
+                    // Bottom studio utility dock: Lyrics | Card/Full toggle | Queue
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        Arrangement.SpaceBetween,
+                        Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .pressScale(target = 0.95f) { showLyrics = !showLyrics }
+                                .glassCard(SegmentPos.Single, active = showLyrics, shape = EdgePill)
+                                .padding(horizontal = 13.dp, vertical = 8.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Symbol(Glyph.Lyrics, tint = if (showLyrics) p.limeInk else p.ink, size = 17.dp)
+                                Text(
+                                    if (showLyrics) "  Cover" else "  Lyrics",
+                                    color = if (showLyrics) p.limeInk else p.ink,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .pressScale(target = 0.95f) {
+                                    showLyrics = false
+                                    actions.change {
+                                        it.copy(playerStyle = if (it.playerStyle == PlayerStyle.Card) PlayerStyle.FullBleed else PlayerStyle.Card)
+                                    }
+                                }
+                                .glassCard(SegmentPos.Single, shape = EdgePill)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                if (s.playerStyle == PlayerStyle.Card) "Card" else "Full",
+                                color = p.sub,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .pressScale(target = 0.95f, onClick = queue)
+                                .glassCard(SegmentPos.Single, shape = EdgePill)
+                                .padding(horizontal = 13.dp, vertical = 8.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Symbol(Glyph.Queue, tint = p.ink, size = 17.dp)
+                                Text("  Queue", color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    // Secondary compact controls: Speed, Sleep Timer, Provenance
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .pressScale(target = 0.96f) { pickSpeed = true }
+                                .glassCard(SegmentPos.Single, shape = EdgePill)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                "${s.playbackSpeed}×",
+                                color = if (s.playbackSpeed != 1.0f) p.limeInk else p.sub,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .pressScale(target = 0.96f) { pickSleep = true }
+                                .glassCard(SegmentPos.Single, active = actions.sleepTimer != SleepTimer.Off, shape = EdgePill)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Symbol(Glyph.Timer, tint = if (actions.sleepTimer != SleepTimer.Off) p.limeInk else p.sub, size = 14.dp)
+                                if (actions.sleepTimer != SleepTimer.Off) {
+                                    Text(" ${actions.sleepTimer.label}", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        SourceCredit(track)
+                    }
+
+                    if (related.isNotEmpty()) {
+                        Section("More like this")
+                        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                            related.take(5).forEachIndexed { idx, t ->
+                                TrackRow(
+                                    t,
+                                    t.sameAs(track),
+                                    { engine.play(Playlist("More like this", related), t) },
+                                    pos = segmentPos(idx, related.take(5).size),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(22.dp))
                 }
-                Spacer(Modifier.height(20.dp))
             }
         }
     }
@@ -366,6 +549,7 @@ private fun LyricsPanel(
     modifier: Modifier,
     onSeekLine: (Long) -> Unit,
 ) {
+    val p = O
     Column(modifier) {
         when {
             lyrics != null && lyrics.synced && lyrics.lines.any { it.timeMs != null } -> {
@@ -376,28 +560,29 @@ private fun LyricsPanel(
                 LaunchedEffect(lyrics, current) {
                     if (lyrics.lines.isNotEmpty()) list.animateScrollToItem((current - 1).coerceAtLeast(0))
                 }
-                LazyColumn(state = list, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                LazyColumn(state = list, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     itemsIndexed(lyrics.lines) { index, line ->
                         val active = index == current
+                        val dist = abs(index - current)
                         val time = line.timeMs
                         Text(
                             line.text,
-                            color = if (active) Lime else Sub.copy(alpha = if (kotlin.math.abs(index - current) <= 1) 0.85f else 0.45f),
-                            fontSize = if (active) 17.sp else 15.sp,
-                            lineHeight = 23.sp,
+                            color = if (active) p.limeInk else p.sub.copy(alpha = (0.85f - dist * 0.16f).coerceAtLeast(0.32f)),
+                            fontSize = if (active) 18.sp else 15.sp,
+                            lineHeight = if (active) 24.sp else 21.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(EdgeSmall)
+                                .clip(RoundedCornerShape(8.dp))
                                 .then(if (time != null) Modifier.clickable { onSeekLine(time) } else Modifier)
-                                .padding(vertical = 5.dp, horizontal = 4.dp),
+                                .padding(vertical = 5.dp, horizontal = 6.dp),
                         )
                     }
                 }
             }
             lyrics != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 lyrics.lines.forEach {
-                    Text(it.text, color = Ink.copy(alpha = 0.86f), fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.padding(vertical = 4.dp))
+                    Text(it.text, color = p.ink.copy(alpha = 0.86f), fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.padding(vertical = 4.dp))
                 }
             }
             loading -> Column(
@@ -405,16 +590,16 @@ private fun LyricsPanel(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Symbol(Glyph.Lyrics, tint = Lime, size = 24.dp)
-                Label("Looking for lyrics…", Sub, Modifier.padding(top = 8.dp))
+                Symbol(Glyph.Lyrics, tint = p.limeInk, size = 26.dp)
+                Label("Looking for lyrics…", p.sub, Modifier.padding(top = 8.dp))
             }
             else -> Column(
                 Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Symbol(Glyph.Lyrics, tint = Sub.copy(alpha = 0.55f), size = 24.dp)
-                Text("No lyrics found for this track.", color = Sub, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+                Symbol(Glyph.Lyrics, tint = p.sub.copy(alpha = 0.55f), size = 26.dp)
+                Text("No lyrics found for this track.", color = p.sub, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
             }
         }
     }

@@ -9,6 +9,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,8 @@ class AndroidEngine(
     private var player: MediaController? = null
     private var ticker: Job? = null
     private var pending: (() -> Unit)? = null
+    private var desiredSpeed: Float = 1.0f
+    private var desiredSkipSilence: Boolean = false
     private val connection = MediaController.Builder(
         context, SessionToken(context, ComponentName(context, PlaybackService::class.java))
     ).buildAsync()
@@ -34,7 +37,11 @@ class AndroidEngine(
         connection.addListener({
             if (scope.isActive) {
                 try {
-                    player = connection.get().also { it.addListener(this) }
+                    player = connection.get().also {
+                        it.addListener(this)
+                        it.setPlaybackSpeed(desiredSpeed)
+                        applySkipSilence(it, desiredSkipSilence)
+                    }
                     sync()
                     pending?.invoke()
                     pending = null
@@ -43,6 +50,11 @@ class AndroidEngine(
                 }
             }
         }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun applySkipSilence(controller: MediaController, enabled: Boolean) {
+        val args = Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) }
+        controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_SKIP_SILENCE, Bundle.EMPTY), args)
     }
 
     fun close() {
@@ -213,5 +225,19 @@ class AndroidEngine(
                 else -> Player.REPEAT_MODE_OFF
             }
         }
+    }
+
+    override fun pause() {
+        player?.pause()
+    }
+
+    override fun setSpeed(rate: Float) {
+        desiredSpeed = rate.coerceIn(0.5f, 2.5f)
+        player?.setPlaybackSpeed(desiredSpeed)
+    }
+
+    override fun setSkipSilence(enabled: Boolean) {
+        desiredSkipSilence = enabled
+        player?.let { applySkipSilence(it, enabled) }
     }
 }

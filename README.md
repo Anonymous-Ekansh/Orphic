@@ -7,7 +7,7 @@ Orphic is a free Android music player built with Kotlin Multiplatform, Compose a
 - **Home** features artwork, recent listens and playlist picks. **Search** filters songs, albums, playlists and artists by provider. Device searches stay local.
 - **Library** keeps favourites, personal playlists and audio imported through Android’s file picker. Use a track’s menu to save it or add it to the queue.
 - **Now playing** opens from the mini-player. Seek, shuffle, repeat, read synced lyrics and explore related tracks. **Queue** lets you jump to or remove songs.
-- **Settings** opens from the Home gear. Turn off snowfall or clear recent listens. Battery saver and reduced motion suspend snowfall automatically.
+- **Settings** opens from the Home gear. Switch between Dark, Light and System themes, choose Card or Full-bleed player style, toggle ambient glow & inline lyrics, set playback speed, skip silence, sleep timer, pause listening history or clear recent listens.
 
 Spotify provides discovery metadata. Matched tracks require an independent YouTube playback check. See the track menu for provenance. Use music you have permission to play.
 

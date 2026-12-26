@@ -4,7 +4,7 @@
 
 Built on `a9b2493`. The Android identity `org.aura.player`, existing `aura.db`, media URIs, playback engine and providers remain compatible. Personal playlists, favourites, recent listens and the snowfall preference live in a private, atomically replaced metadata file. There is no database migration.
 
-Home, Search, Library and Queue share a compact player. The Home gear opens Settings. The supplied pixel mark and wordmark, local Pixelify Sans and Outfit, six night colours and optional snowfall define the visual system. Snow pauses in the background, in battery saver and with animations disabled.
+Home, Search, Library and Queue share a floating frosted glass mini-player and pill navigation bar over a smooth fade scrim. The Home gear opens segmented Settings. The supplied pixel mark and wordmark, local Pixelify Sans and Outfit, Orphic's Dark and new Light palettes (with System follow), Card/Full-bleed player styles, ambient glow & blur, inline lyrics preview, playback speed, skip silence, sleep timer, and pause listening history define the visual and preference system. Pixel snowfall has been completely removed. See [YUMA_FEATURE_GAP.md](YUMA_FEATURE_GAP.md) for the full YumaPlayer options & feature gap analysis.
 
 ## Android foundation
 
@@ -33,13 +33,14 @@ Home, Search, Library and Queue share a compact player. The Home gear opens Sett
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
-### Results on 2026-12-26 (Orphic redesign completion)
+### Results on 2026-12-26 (Glassmorphic redesign, Light theme, snow removal & feature gap study)
 
-- JDK 17 and SDK 35. All **36 deterministic tests** passed (`./gradlew :shared:jvmTest --rerun-tasks`, including `ListeningTest`). Built `app/build/outputs/apk/debug/app-debug.apk` (17 MB, SHA-256 `4acff3ecc25f4e62782d0f97542be3198cc6423a1166074b54c7d0a5b40f013c`).
-- Visually inspected Home, scrolled Home, Search (including focused input), Library (`Local`, `Favourites`, `Playlists`, `Recent`), Track options sheet, New playlist dialog, Queue, Now Playing (including Repeat-1 badge and Lyrics), and Settings on `emulator-5580` (API 32) at both compact **`320dp × 640dp`** (`640×1280 @ 320dpi`) and standard **`1080×2220 @ 440dpi`** displays.
-- Verified upgrade preserved existing `aura.db` (28 KB) and `listening.json` (679 B), active Media3 playback via `dumpsys media_session` (`state=3`, `error=null`), live reduced-motion pause (`animator_duration_scale=0`), and zero clip/overlap issues on compact `320dp` Now Playing.
-- Refinements completed in this pass: custom `OrphicSeekBar` (fixes Material 3 slider thumb offset/stop-dot glitch), compact-safe `NowPlaying` cover sizing & `fontScale` accounting, singular/plural labels (`1 track`, `1 song`), tap-to-seek synced lyrics with empty/loading states, top-right Repeat-1 badge pill, Library `Recent` tab + direct `+ New` playlist dialog + `Play` button on opened playlists, refined Search source underline & suggestion chips, hairline borders & active indicator on Bottom Nav and MiniPlayer, symmetrical `TrackRow` padding & `tnum` tabular numerals, clickable `Metadata only` rows opening provenance, fixed subpixel vertical striping in generated pixel-landscape sleeves, refined 8-tooth gear & rounded pause glyphs, and cohesive Settings cards with motion/power notice.
-- Note: Soft keyboard overlay on the emulator was suppressed by the AVD hardware-keyboard configuration; `imePadding()` / bottom-chrome hiding remains active for soft keyboards on physical devices. Live external audio streaming and physical-device playback (`7b9a9637` intentionally untouched) remain manual checks below.
+- JDK 17 and SDK 35. All **37 deterministic tests** passed (`./gradlew :shared:jvmTest`, including `ListeningTest.legacyJsonWithSnowFieldLoadsCleanly` confirming backward compatibility with older `listening.json` files). Built `app/build/outputs/apk/debug/app-debug.apk`.
+- Removed pixel snowfall completely. Added **Dark / Light / System** theme support (with automatic status/navigation bar appearance switching), **Card / Full bleed** player style toggle, **Ambient glow & blur**, **Inline lyrics preview**, real **Playback speed** (`0.75×`–`2.0×` via Media3), real **Skip silence** (wired via custom Media3 session command to `ExoPlayer.skipSilenceEnabled`), **Sleep timer** (`Off`, `15/30/45/60 min`, `End of track`), and **Pause history**.
+- Upgraded all screens to Yuma-inspired **segmented glass cards** (`SegmentGap = 3.dp`, composite `20.dp`/`6.dp` radii, position-aware vertical specular hairline rims, spring whole-card press compression), floating frosted mini-player & pill navigation bar with opaque elevated tint + fade scrim (eliminating scroll bleed-through), pill-enclosed transport cluster in Now Playing, and segmented `OptionSheet` modals — keeping Orphic's exact dark palette and bundled `Pixelify Sans` + `Outfit` fonts.
+- Visually inspected **both Dark and Light themes** on `emulator-5580` (`1080×2220 @ 440dpi`): Home, scrolled Home, Search, Library, Settings, Theme selector sheet, MiniPlayer, and Now Playing (both **Card** and **Full bleed** modes).
+- Installed and launched on connected physical phone **`7b9a9637` (`CPH2723`)** via `adb -s 7b9a9637 install -r` → `Success`, COLD start `700 ms`.
+- Documented complete YumaPlayer options & feature gap analysis in [YUMA_FEATURE_GAP.md](YUMA_FEATURE_GAP.md).
 
 ## Physical Android check
 

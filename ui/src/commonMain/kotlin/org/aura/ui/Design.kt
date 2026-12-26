@@ -1,12 +1,19 @@
 package org.aura.ui
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
@@ -24,24 +31,197 @@ import org.jetbrains.compose.resources.Font
 import org.jetbrains.compose.resources.imageResource
 import kotlin.math.*
 
-internal val Night = Color(0xff050508)
-internal val Panel = Color(0xff101014)
-internal val Raised = Color(0xff1c1c24)
-internal val Ink = Color(0xffeaf6ff)
-internal val Sub = Color(0xffa7a3c2)
-internal val Lime = Color(0xffb6ff3b)
-internal val Hairline = Ink.copy(alpha = 0.08f)
-internal val HairlineStrong = Ink.copy(alpha = 0.14f)
-internal val Edge = RoundedCornerShape(6.dp)
-internal val EdgeSmall = RoundedCornerShape(4.dp)
-internal val Gut = 18.dp
-internal val colors = darkColorScheme(
-    primary = Lime, onPrimary = Night, background = Night, surface = Panel, onSurface = Ink,
-    onBackground = Ink, onSurfaceVariant = Sub, surfaceContainer = Raised, secondaryContainer = Raised,
-    secondary = Sub, onSecondary = Night, surfaceVariant = Raised, outline = Sub.copy(alpha = 0.45f),
-    outlineVariant = Hairline, surfaceContainerHigh = Raised, error = Ink,
-    primaryContainer = Lime, onPrimaryContainer = Night
+/**
+ * Orphic's signature palette (kept intact in Dark, paired with a crisp high-contrast Light theme).
+ */
+internal val LimeFill = Color(0xffb6ff3b)
+internal val OnLime = Color(0xff050508)
+
+@Immutable
+internal data class OrphicPalette(
+    val dark: Boolean,
+    val bg: Color,
+    val panel: Color,
+    val raised: Color,
+    val ink: Color,
+    val sub: Color,
+    val lime: Color,        // accent fill (always #B6FF3B)
+    val limeInk: Color,     // readable accent for text/icons on bg/panel surfaces
+    val onLime: Color,      // text/icons on top of lime fill
+    val glass: Color,       // translucent card fill (segmented lists)
+    val chromeGlass: Color, // frosted floating bar / pill fill
+    val sheetBg: Color,     // elevated modal/sheet container
+    val rimTop: Color,      // top specular hairline
+    val rimBottom: Color,   // bottom chamfer hairline
+    val hairline: Color,
+    val hairlineStrong: Color,
+    val shadowColor: Color,
 )
+
+private val DarkPalette = OrphicPalette(
+    dark = true,
+    bg = Color(0xff050508),
+    panel = Color(0xff101014),
+    raised = Color(0xff1c1c24),
+    ink = Color(0xffeaf6ff),
+    sub = Color(0xffa7a3c2),
+    lime = LimeFill,
+    limeInk = LimeFill,
+    onLime = OnLime,
+    glass = Color(0xff121218).copy(alpha = 0.84f),
+    chromeGlass = Color(0xff16161f),
+    sheetBg = Color(0xff16161e),
+    rimTop = Color(0xffeaf6ff),
+    rimBottom = Color(0xff000000),
+    hairline = Color(0xffeaf6ff).copy(alpha = 0.08f),
+    hairlineStrong = Color(0xffeaf6ff).copy(alpha = 0.14f),
+    shadowColor = Color.Black.copy(alpha = 0.55f),
+)
+
+private val LightPalette = OrphicPalette(
+    dark = false,
+    bg = Color(0xfff3f4f8),
+    panel = Color(0xffffffff),
+    raised = Color(0xffe7e9f2),
+    ink = Color(0xff0c0d12),
+    sub = Color(0xff595570),
+    lime = LimeFill,
+    limeInk = Color(0xff4c7c00), // WCAG AA (>4.8:1) on light surfaces
+    onLime = OnLime,
+    glass = Color(0xffffffff).copy(alpha = 0.88f),
+    chromeGlass = Color(0xffffffff),
+    sheetBg = Color(0xfff8f9fc),
+    rimTop = Color.White,
+    rimBottom = Color(0xff0c0d12),
+    hairline = Color(0xff0c0d12).copy(alpha = 0.08f),
+    hairlineStrong = Color(0xff0c0d12).copy(alpha = 0.14f),
+    shadowColor = Color(0xff0c0d12).copy(alpha = 0.12f),
+)
+
+internal val LocalPalette = staticCompositionLocalOf { DarkPalette }
+internal val LocalMotion = staticCompositionLocalOf { true }
+
+internal val O: OrphicPalette
+    @Composable @ReadOnlyComposable get() = LocalPalette.current
+
+// Geometry tokens (YDS-inspired segmented glass structure with Orphic restraint)
+internal val Gut = 16.dp
+internal val SegmentGap = 3.dp
+internal val SegmentLarge = 20.dp
+internal val SegmentSmall = 6.dp
+internal val Edge = RoundedCornerShape(10.dp)
+internal val EdgeCover = RoundedCornerShape(16.dp)
+internal val EdgeSmall = RoundedCornerShape(5.dp)
+internal val EdgePill = RoundedCornerShape(28.dp)
+
+internal enum class SegmentPos { Single, First, Middle, Last }
+
+internal fun segmentPos(index: Int, count: Int): SegmentPos = when {
+    count <= 1 -> SegmentPos.Single
+    index == 0 -> SegmentPos.First
+    index == count - 1 -> SegmentPos.Last
+    else -> SegmentPos.Middle
+}
+
+internal fun segmentShape(pos: SegmentPos): RoundedCornerShape = when (pos) {
+    SegmentPos.Single -> RoundedCornerShape(SegmentLarge)
+    SegmentPos.First -> RoundedCornerShape(topStart = SegmentLarge, topEnd = SegmentLarge, bottomStart = SegmentSmall, bottomEnd = SegmentSmall)
+    SegmentPos.Middle -> RoundedCornerShape(SegmentSmall)
+    SegmentPos.Last -> RoundedCornerShape(topStart = SegmentSmall, topEnd = SegmentSmall, bottomStart = SegmentLarge, bottomEnd = SegmentLarge)
+}
+
+private fun segmentAlphas(pos: SegmentPos, dark: Boolean): Pair<Float, Float> {
+    val boost = if (dark) 1f else 0.72f
+    return when (pos) {
+        SegmentPos.Single -> (0.20f * boost) to 0.05f
+        SegmentPos.First -> (0.20f * boost) to 0.07f
+        SegmentPos.Middle -> (0.09f * boost) to 0.07f
+        SegmentPos.Last -> (0.09f * boost) to 0.05f
+    }
+}
+
+/**
+ * Tactile whole-card press compression (spring-damped when motion is allowed; instant snap otherwise).
+ * Place BEFORE [glassCard] so background, border and content scale together cleanly.
+ */
+@Composable
+internal fun Modifier.pressScale(
+    enabled: Boolean = true,
+    target: Float = 0.97f,
+    onClickLabel: String? = null,
+    onClick: () -> Unit,
+): Modifier {
+    val motion = LocalMotion.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) target else 1f,
+        animationSpec = if (motion) spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium) else snap(),
+        label = "pressScale",
+    )
+    return this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interaction,
+            indication = LocalIndication.current,
+            enabled = enabled,
+            onClickLabel = onClickLabel,
+            onClick = onClick,
+        )
+}
+
+/**
+ * Static translucent glass card with position-aware top/bottom hairline rim lighting.
+ * Zero runtime blur shader cost on scrolling lists.
+ */
+@Composable
+internal fun Modifier.glassCard(
+    pos: SegmentPos = SegmentPos.Single,
+    active: Boolean = false,
+    shape: Shape = segmentShape(pos),
+    fill: Color? = null,
+): Modifier {
+    val p = O
+    val (topA, bottomA) = segmentAlphas(pos, p.dark)
+    val bgColor = fill ?: if (active) p.raised else p.glass
+    val strokeBrush = if (active) {
+        Brush.verticalGradient(
+            0f to p.limeInk.copy(alpha = if (p.dark) 0.45f else 0.55f),
+            1f to p.limeInk.copy(alpha = 0.14f),
+        )
+    } else {
+        Brush.verticalGradient(
+            0f to p.rimTop.copy(alpha = topA),
+            1f to p.rimBottom.copy(alpha = if (p.dark) bottomA + 0.12f else bottomA + 0.04f),
+        )
+    }
+    return this
+        .clip(shape)
+        .background(bgColor, shape)
+        .border(0.85.dp, strokeBrush, shape)
+}
+
+/**
+ * Floating frosted chrome glass surface for bottom navigation pill, mini-player pill and overlays.
+ * Uses an opaque elevated tint so scrolling content never bleeds through labels, with specular rim + clean outer shadow.
+ */
+@Composable
+internal fun Modifier.floatingGlass(shape: Shape = EdgePill, elevation: Dp = 12.dp): Modifier {
+    val p = O
+    val rim = Brush.verticalGradient(
+        0f to p.rimTop.copy(alpha = if (p.dark) 0.24f else 0.95f),
+        0.55f to p.rimTop.copy(alpha = if (p.dark) 0.06f else 0.30f),
+        1f to p.rimBottom.copy(alpha = if (p.dark) 0.35f else 0.12f),
+    )
+    return this
+        .shadow(elevation, shape, ambientColor = p.shadowColor, spotColor = p.shadowColor)
+        .background(p.chromeGlass, shape)
+        .border(0.9.dp, rim, shape)
+        .clip(shape)
+}
 
 internal fun plural(count: Long, singular: String, pluralForm: String = "${singular}s"): String =
     "$count ${if (count == 1L) singular else pluralForm}"
@@ -49,21 +229,49 @@ internal fun plural(count: Long, singular: String, pluralForm: String = "${singu
 internal fun plural(count: Int, singular: String, pluralForm: String = "${singular}s"): String =
     plural(count.toLong(), singular, pluralForm)
 
-@Composable internal fun Theme(content: @Composable () -> Unit) {
+@Composable internal fun Theme(dark: Boolean, motion: Boolean, content: @Composable () -> Unit) {
+    val palette = if (dark) DarkPalette else LightPalette
+    val scheme = if (dark) {
+        darkColorScheme(
+            primary = palette.lime, onPrimary = palette.onLime, background = palette.bg,
+            surface = palette.panel, onSurface = palette.ink, onBackground = palette.ink,
+            onSurfaceVariant = palette.sub, surfaceContainer = palette.raised,
+            secondaryContainer = palette.raised, secondary = palette.sub, onSecondary = palette.onLime,
+            surfaceVariant = palette.raised, outline = palette.sub.copy(alpha = 0.45f),
+            outlineVariant = palette.hairline, surfaceContainerHigh = palette.sheetBg,
+            error = palette.ink, primaryContainer = palette.lime, onPrimaryContainer = palette.onLime,
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.limeInk, onPrimary = Color.White, background = palette.bg,
+            surface = palette.panel, onSurface = palette.ink, onBackground = palette.ink,
+            onSurfaceVariant = palette.sub, surfaceContainer = palette.raised,
+            secondaryContainer = palette.raised, secondary = palette.sub, onSecondary = Color.White,
+            surfaceVariant = palette.raised, outline = palette.sub.copy(alpha = 0.4f),
+            outlineVariant = palette.hairline, surfaceContainerHigh = palette.sheetBg,
+            error = palette.ink, primaryContainer = palette.lime, onPrimaryContainer = palette.onLime,
+        )
+    }
     val family = FontFamily(Font(Res.font.outfit), Font(Res.font.outfit_semibold, FontWeight.SemiBold))
     val style = TextStyle(fontFamily = family, fontSize = 15.sp, lineHeight = 20.sp)
     val label = style.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-    MaterialTheme(
-        colors,
-        typography = Typography(
-            bodyLarge = style,
-            bodyMedium = style,
-            labelLarge = label,
-            labelMedium = label,
-            titleLarge = style.copy(fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
-        ),
-        content = content,
-    )
+    CompositionLocalProvider(
+        LocalPalette provides palette,
+        LocalMotion provides motion,
+        LocalContentColor provides palette.ink,
+    ) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = Typography(
+                bodyLarge = style,
+                bodyMedium = style,
+                labelLarge = label,
+                labelMedium = label,
+                titleLarge = style.copy(fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+            ),
+            content = content,
+        )
+    }
 }
 
 @Composable internal fun Heading(text: String, size: Int = 27, modifier: Modifier = Modifier) {
@@ -71,7 +279,7 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
         text,
         modifier.semantics { heading() },
         fontFamily = FontFamily(Font(Res.font.pixelifysans)),
-        color = Ink,
+        color = O.ink,
         fontSize = size.sp,
         lineHeight = (size + 4).sp,
         maxLines = 2,
@@ -81,7 +289,7 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
 
 @Composable internal fun Label(
     text: String,
-    color: Color = Sub,
+    color: Color = O.sub,
     modifier: Modifier = Modifier,
     tabular: Boolean = false,
 ) {
@@ -97,7 +305,7 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
     )
 }
 
-@Composable internal fun Caption(text: String, color: Color = Sub, tabular: Boolean = false) {
+@Composable internal fun Caption(text: String, color: Color = O.sub, tabular: Boolean = false) {
     Text(
         text.uppercase(),
         color = color,
@@ -111,14 +319,15 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
     )
 }
 
-@Composable internal fun Badge(text: String, color: Color = Sub, background: Color = Raised) {
+@Composable internal fun Badge(text: String, color: Color? = null, background: Color? = null) {
+    val p = O
     Text(
         text.uppercase(),
         modifier = Modifier
-            .background(background, EdgeSmall)
-            .border(1.dp, Hairline, EdgeSmall)
+            .background(background ?: p.raised, EdgeSmall)
+            .border(0.8.dp, p.hairline, EdgeSmall)
             .padding(horizontal = 6.dp, vertical = 2.dp),
-        color = color,
+        color = color ?: p.sub,
         fontSize = 9.sp,
         lineHeight = 12.sp,
         letterSpacing = 1.sp,
@@ -128,41 +337,91 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
     )
 }
 
-// Draw directly from the supplied brand sheet to preserve the lettering and note.
+// Draw directly from the supplied brand sheet; tint the white lettering to dark ink on Light theme.
 @Composable internal fun Brand() {
+    val dark = O.dark
     val sheet = imageResource(Res.drawable.orphic)
     val note = imageResource(Res.drawable.note)
-    Canvas(Modifier.size(147.dp, 38.dp).semantics { contentDescription = "Orphic" }) {
-        drawImage(
-            note, IntOffset(317, 252), IntSize(390, 520), IntOffset(0, 3.dp.roundToPx()),
-            IntSize(24.dp.roundToPx(), 32.dp.roundToPx()), filterQuality = FilterQuality.Medium,
-        )
-        drawImage(
-            sheet, IntOffset(1188, 340), IntSize(864, 210), IntOffset(34.dp.roundToPx(), 6.dp.roundToPx()),
-            IntSize(113.dp.roundToPx(), 28.dp.roundToPx()), filterQuality = FilterQuality.Medium,
-        )
+    val p = O
+    if (dark) {
+        Canvas(Modifier.size(147.dp, 38.dp).semantics { contentDescription = "Orphic" }) {
+            drawImage(
+                note, IntOffset(317, 252), IntSize(390, 520), IntOffset(0, 3.dp.roundToPx()),
+                IntSize(24.dp.roundToPx(), 32.dp.roundToPx()), filterQuality = FilterQuality.Medium,
+            )
+            drawImage(
+                sheet, IntOffset(1188, 340), IntSize(864, 210), IntOffset(34.dp.roundToPx(), 6.dp.roundToPx()),
+                IntSize(113.dp.roundToPx(), 28.dp.roundToPx()), filterQuality = FilterQuality.Medium,
+            )
+        }
+    } else {
+        // On Light theme render the crisp pixel note badge + Pixelify Sans wordmark with lime dot for clean contrast.
+        Row(
+            Modifier.height(38.dp).semantics { contentDescription = "Orphic" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xff050508)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(16.dp, 22.dp)) {
+                    drawImage(
+                        note, IntOffset(317, 252), IntSize(390, 520), IntOffset.Zero,
+                        IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Medium,
+                    )
+                }
+            }
+            Spacer(Modifier.width(9.dp))
+            Text(
+                "orphic",
+                fontFamily = FontFamily(Font(Res.font.pixelifysans)),
+                color = p.ink,
+                fontSize = 26.sp,
+                lineHeight = 28.sp,
+            )
+            Box(
+                Modifier
+                    .padding(start = 2.dp, top = 12.dp)
+                    .size(5.dp)
+                    .background(p.limeInk, RoundedCornerShape(1.dp))
+            )
+        }
     }
 }
 
 internal enum class Glyph {
     Play, Pause, Previous, Next, Add, Remove, Library, Queue, Down, Search,
-    Home, Gear, Heart, Saved, More, Back, Right, Repeat, Shuffle, Lyrics, Bars, Folder, Check, History
+    Home, Gear, Heart, Saved, More, Back, Right, Repeat, Shuffle, Lyrics, Bars, Folder,
+    Check, History, Sun, Moon, Spark, Timer, Speed, Fullscreen, CardView, Volume
 }
 
 @Composable internal fun Tool(
     icon: Glyph,
     description: String,
-    tint: Color = Ink,
+    tint: Color = O.ink,
     size: Dp = 22.dp,
     enabled: Boolean = true,
     action: () -> Unit,
 ) {
     IconButton(action, enabled = enabled) {
-        Symbol(icon, description, if (enabled) tint else Sub.copy(alpha = 0.3f), size)
+        Symbol(icon, description, if (enabled) tint else O.sub.copy(alpha = 0.35f), size)
     }
 }
 
-@Composable internal fun Symbol(icon: Glyph, description: String = "", tint: Color = Ink, size: Dp = 24.dp) {
+@Composable internal fun IconBadge(icon: Glyph, tint: Color = O.ink, bg: Color = O.raised, size: Dp = 40.dp) {
+    Box(
+        Modifier
+            .size(size)
+            .clip(RoundedCornerShape(13.dp))
+            .background(bg)
+            .border(0.75.dp, O.hairline, RoundedCornerShape(13.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Symbol(icon, tint = tint, size = size * 0.50f)
+    }
+}
+
+@Composable internal fun Symbol(icon: Glyph, description: String = "", tint: Color = O.ink, size: Dp = 24.dp) {
     Canvas(
         Modifier.size(size).then(
             if (description.isBlank()) Modifier else Modifier.semantics { contentDescription = description }
@@ -183,8 +442,8 @@ internal enum class Glyph {
             when (icon) {
                 Glyph.Play -> path(6.5f, 3.5f, 19.5f, 12f, 6.5f, 20.5f, solid = true, close = true)
                 Glyph.Pause -> {
-                    drawRoundRect(tint, Offset(5.5f, 4f), Size(4.5f, 16f), CornerRadius(1.2f, 1.2f))
-                    drawRoundRect(tint, Offset(14f, 4f), Size(4.5f, 16f), CornerRadius(1.2f, 1.2f))
+                    drawRoundRect(tint, Offset(5.5f, 4f), Size(4.5f, 16f), CornerRadius(1.4f, 1.4f))
+                    drawRoundRect(tint, Offset(14f, 4f), Size(4.5f, 16f), CornerRadius(1.4f, 1.4f))
                 }
                 Glyph.Previous -> {
                     path(5.5f, 5f, 5.5f, 19f)
@@ -217,7 +476,7 @@ internal enum class Glyph {
                         val y1 = 12f + sin(angle).toFloat() * 7.2f
                         val x2 = 12f + cos(angle).toFloat() * 9.8f
                         val y2 = 12f + sin(angle).toFloat() * 9.8f
-                        drawLine(tint, Offset(x1, y1), Offset(x2, y2), strokeWidth = 2.4f, cap = StrokeCap.Round)
+                        drawLine(tint, Offset(x1, y1), Offset(x2, y2), strokeWidth = 2.3f, cap = StrokeCap.Round)
                     }
                 }
                 Glyph.Heart, Glyph.Saved -> drawPath(
@@ -255,7 +514,7 @@ internal enum class Glyph {
                         tint,
                         Offset(2f + i * 4.5f, 12f - h / 2f),
                         Size(2.6f, h.toFloat()),
-                        CornerRadius(1f, 1f),
+                        CornerRadius(1.2f, 1.2f),
                     )
                 }
                 Glyph.Folder -> path(2.5f, 5.5f, 9.5f, 5.5f, 11.8f, 8.2f, 21.5f, 8.2f, 21.5f, 19.5f, 2.5f, 19.5f, close = true)
@@ -265,22 +524,87 @@ internal enum class Glyph {
                     path(4f, 4.5f, 4f, 9.5f, 9f, 9.5f)
                     path(12f, 8f, 12f, 12.5f, 15.2f, 14.5f)
                 }
+                Glyph.Sun -> {
+                    circle(12f, 12f, 4.2f)
+                    repeat(8) { i ->
+                        val a = i * PI / 4.0
+                        drawLine(
+                            tint,
+                            Offset(12f + cos(a).toFloat() * 6.8f, 12f + sin(a).toFloat() * 6.8f),
+                            Offset(12f + cos(a).toFloat() * 9.5f, 12f + sin(a).toFloat() * 9.5f),
+                            strokeWidth = 1.8f, cap = StrokeCap.Round,
+                        )
+                    }
+                }
+                Glyph.Moon -> {
+                    val p = Path().apply {
+                        moveTo(19.5f, 14.5f)
+                        cubicTo(15f, 15f, 10f, 10f, 10.5f, 4.5f)
+                        cubicTo(5.5f, 5.5f, 3f, 10.5f, 4.8f, 15.2f)
+                        cubicTo(6.6f, 19.8f, 12f, 21.5f, 16.5f, 19f)
+                        cubicTo(18f, 18f, 19f, 16.4f, 19.5f, 14.5f)
+                        close()
+                    }
+                    drawPath(p, tint, style = stroke)
+                }
+                Glyph.Spark -> {
+                    val p = Path().apply {
+                        moveTo(12f, 2.5f)
+                        lineTo(14.5f, 9.5f)
+                        lineTo(21.5f, 12f)
+                        lineTo(14.5f, 14.5f)
+                        lineTo(12f, 21.5f)
+                        lineTo(9.5f, 14.5f)
+                        lineTo(2.5f, 12f)
+                        lineTo(9.5f, 9.5f)
+                        close()
+                    }
+                    drawPath(p, tint, style = stroke)
+                }
+                Glyph.Timer -> {
+                    circle(12f, 13f, 7.5f)
+                    path(9.5f, 2.5f, 14.5f, 2.5f)
+                    path(12f, 2.5f, 12f, 5.5f)
+                    path(12f, 9.5f, 12f, 13.2f, 14.8f, 14.8f)
+                }
+                Glyph.Speed -> {
+                    drawArc(tint, 140f, 260f, false, Offset(3.5f, 4.5f), Size(17f, 17f), style = stroke)
+                    path(12f, 13f, 16.5f, 8.5f)
+                    drawCircle(tint, 1.5f, Offset(12f, 13f))
+                }
+                Glyph.Fullscreen -> {
+                    path(4f, 9f, 4f, 4f, 9f, 4f)
+                    path(15f, 4f, 20f, 4f, 20f, 9f)
+                    path(20f, 15f, 20f, 20f, 15f, 20f)
+                    path(9f, 20f, 4f, 20f, 4f, 15f)
+                }
+                Glyph.CardView -> {
+                    drawRoundRect(tint, Offset(4f, 3.5f), Size(16f, 12f), CornerRadius(2.5f, 2.5f), style = stroke)
+                    path(6f, 19.5f, 18f, 19.5f)
+                }
+                Glyph.Volume -> {
+                    path(3.5f, 9.5f, 7.5f, 9.5f, 12f, 5.5f, 12f, 18.5f, 7.5f, 14.5f, 3.5f, 14.5f, close = true)
+                    drawArc(tint, -45f, 90f, false, Offset(11.5f, 8.5f), Size(6f, 7f), style = stroke)
+                    drawArc(tint, -50f, 100f, false, Offset(13.5f, 6f), Size(7f, 12f), style = stroke)
+                }
             }
         }
     }
 }
 
-@Composable internal fun Cover(track: Track, modifier: Modifier) = Sleeve(track.artwork, track.title, modifier)
+@Composable internal fun Cover(track: Track, modifier: Modifier, shape: Shape = Edge) =
+    Sleeve(track.artwork, track.title, modifier, shape)
 
-@Composable internal fun Sleeve(url: String?, key: String, modifier: Modifier) {
-    Box(modifier.clip(Edge).background(Raised).border(1.dp, Hairline, Edge)) {
-        // Seed each missing sleeve with its own low-resolution night landscape.
+@Composable internal fun Sleeve(url: String?, key: String, modifier: Modifier, shape: Shape = Edge) {
+    val p = O
+    Box(modifier.clip(shape).background(p.raised).border(0.8.dp, p.hairline, shape)) {
+        // Seed each missing sleeve with its own clean twilight landscape (zero subpixel striping).
         val seed = key.hashCode().ushr(1)
         Canvas(Modifier.matchParentSize().graphicsLayer()) {
             val cols = 64
             val step = size.minDimension / cols.toFloat()
             val left = (size.width - step * cols) / 2f
-            val overlap = 1.25f
+            val overlap = 1.35f
             fun block(x: Int, y: Int, w: Int, h: Int, color: Color) {
                 if (w <= 0 || h <= 0) return
                 drawRect(
@@ -289,63 +613,54 @@ internal enum class Glyph {
                     Size(w * step + overlap, h * step + overlap),
                 )
             }
-            // Subtle night sky vertical banding
             drawRect(
                 Brush.verticalGradient(
                     0f to Color(0xff0d0d16),
-                    0.55f to Color(0xff171726),
-                    1f to Night,
+                    0.55f to Color(0xff19192b),
+                    1f to Color(0xff08080e),
                 )
             )
-            repeat(36) { i ->
+            repeat(32) { i ->
                 val sx = (seed % 67 + i * 29) % cols
                 val sy = (seed % 19 + i * i * 3) % 30
-                val alpha = if (i % 5 == 0) 0.78f else 0.38f
-                block(sx, sy, 1, 1, Ink.copy(alpha = alpha))
+                val alpha = if (i % 5 == 0) 0.78f else 0.35f
+                block(sx, sy, 1, 1, Color(0xffeaf6ff).copy(alpha = alpha))
             }
             val moon = 16 + seed % 32
-            // Faint moon halo
             for (y in -12..12) {
                 val half = sqrt((144 - y * y).coerceAtLeast(0).toFloat()).toInt()
-                block(moon - half, 19 + y, half * 2, 1, Ink.copy(alpha = 0.08f))
+                block(moon - half, 19 + y, half * 2, 1, Color(0xffeaf6ff).copy(alpha = 0.08f))
             }
             for (y in -8..8) {
                 val half = sqrt((68 - y * y).coerceAtLeast(0).toFloat()).toInt()
-                block(moon - half, 19 + y, half * 2, 1, Ink)
+                block(moon - half, 19 + y, half * 2, 1, Color(0xffeaf6ff))
             }
-            // Far ridges (drawn as single solid vertical columns to eliminate subpixel stripes)
             for (x in 0 until cols) {
                 val ridge = 27 + (6 * sin(x * 0.16 + seed % 17) + 2 * sin(x * 0.49)).toInt()
-                block(x, ridge, 1, 46 - ridge, Color(0xff34324a))
+                block(x, ridge, 1, 46 - ridge, Color(0xff383652))
             }
-            // Mid ridges
             for (x in 0 until cols) {
                 val near = 34 + (5 * cos(x * 0.15 + seed % 11) + 2 * sin(x * 0.31)).toInt()
-                block(x, near, 1, 46 - near, Color(0xff1d1c2b))
+                block(x, near, 1, 46 - near, Color(0xff1f1e30))
             }
-            // Water basin
             block(0, 44, cols, 21, Color(0xff0b0b12))
-            // Crisp moonlight water shimmer
             repeat(9) { i ->
                 val w = (10 - i).coerceAtLeast(2)
                 val shift = ((seed + i * 3) % 3) - 1
-                block(moon - w / 2 + shift, 46 + i * 2, w, 1, Sub.copy(alpha = 0.52f - i * 0.045f))
+                block(moon - w / 2 + shift, 46 + i * 2, w, 1, Color(0xffa7a3c2).copy(alpha = 0.52f - i * 0.045f))
             }
-            // Shore silhouettes
             for (x in 0 until cols) {
                 val shore = 63 - abs(x - cols / 2) / 3 + (1.5f * sin(x * 0.29)).toInt()
-                block(x, shore, 1, 65 - shore, Night)
+                block(x, shore, 1, 65 - shore, Color(0xff050508))
             }
-            // Pine silhouettes
             for (x in listOf(4, 9, 14, 52, 57, 61)) {
                 val y = 32 + (seed % 11 + x * 3) % 9
-                for (level in 0..4) block(x - level, y + level * 3, 1 + level * 2, 3, Night)
-                block(x, y + 14, 1, 12, Night)
+                for (level in 0..4) block(x - level, y + level * 3, 1 + level * 2, 3, Color(0xff050508))
+                block(x, y + 14, 1, 12, Color(0xff050508))
             }
-            // Signature lime beacon
             val beaconX = if (moon < cols / 2) 44 else 14
-            block(beaconX, 46, 4, 1, Lime)
-            block(beaconX + 1, 45, 2, 1, Lime.copy(alpha = 0.8f))
+            block(beaconX, 46, 4, 1, LimeFill)
+            block(beaconX + 1, 45, 2, 1, LimeFill.copy(alpha = 0.8f))
         }
         if (url != null) AsyncImage(url, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
     }
@@ -361,79 +676,204 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
         Heading(title, 22, Modifier.weight(1f))
         if (action != null && onAction != null) {
             TextButton(onAction, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
-                Text(action, color = Lime, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(action, color = O.limeInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
 }
 
-@Composable internal fun Empty(icon: Glyph, title: String, detail: String, action: String? = null, onAction: (() -> Unit)? = null) {
+@Composable internal fun Empty(
+    icon: Glyph,
+    title: String,
+    detail: String,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val p = O
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 36.dp, horizontal = 12.dp),
+        Modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(contentAlignment = Alignment.BottomCenter) {
-            Canvas(Modifier.size(220.dp, 96.dp)) {
-                val unit = size.width / 110f
-                val overlap = 0.9f
-                fun pixel(x: Int, y: Int, w: Int, h: Int, c: Color) =
-                    drawRect(c, Offset(x * unit, y * unit), Size(w * unit + overlap, h * unit + overlap))
-                for (x in 0 until 110 step 2) {
-                    val ridge = (11 + 3 * cos(x * 0.24) + 5 * cos(x * 0.085)).toInt()
-                    val front = (7 + 4 * sin(x * 0.12)).toInt()
-                    pixel(x, 48 - ridge, 2, ridge, Raised)
-                    pixel(x, 48 - front, 2, front, Panel)
-                }
-                for (x in -7..7) for (y in -7..7) {
-                    if (x * x + y * y <= 49 && (x - 3) * (x - 3) + (y + 3) * (y + 3) > 40) pixel(78 + x, 13 + y, 1, 1, Ink)
-                }
-                repeat(20) { pixel(5 + it * 37 % 100, 2 + it * 13 % 25, 1, 1, Sub.copy(alpha = 0.7f)) }
-                pixel(28, 14, 5, 1, Lime)
-                pixel(30, 12, 1, 5, Lime)
-            }
+        Box(
+            Modifier.size(72.dp).glassCard(SegmentPos.Single, shape = RoundedCornerShape(22.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
             Box(
-                Modifier.size(44.dp).background(Raised, Edge).border(1.dp, HairlineStrong, Edge),
+                Modifier.size(44.dp).background(p.raised, RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Symbol(icon, tint = Ink, size = 22.dp)
+                Symbol(icon, tint = p.limeInk, size = 22.dp)
             }
         }
-        Heading(title, 22, Modifier.padding(top = 14.dp, bottom = 6.dp))
-        Text(detail, color = Sub, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
+        Heading(title, 22, Modifier.padding(top = 16.dp, bottom = 6.dp))
+        Text(detail, color = p.sub, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
         if (action != null && onAction != null) {
-            Spacer(Modifier.height(14.dp))
-            TextButton(
-                onAction,
-                Modifier.background(Raised, Edge).border(1.dp, HairlineStrong, Edge),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            Spacer(Modifier.height(16.dp))
+            Box(
+                Modifier
+                    .pressScale(onClick = onAction)
+                    .glassCard(SegmentPos.Single, shape = EdgePill, fill = p.lime)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
             ) {
-                Text(action, color = Lime, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(action, color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             }
         }
     }
 }
 
 @Composable internal fun Notice(text: String, action: String, click: () -> Unit) {
+    val p = O
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .clip(Edge)
-            .background(Raised)
-            .border(1.dp, Hairline, Edge)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .floatingGlass(RoundedCornerShape(16.dp), elevation = 6.dp)
             .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(3.dp).fillMaxHeight().background(Lime))
+        Box(Modifier.width(3.5.dp).fillMaxHeight().background(p.lime))
         Text(
             text,
-            Modifier.weight(1f).padding(start = 12.dp, top = 9.dp, bottom = 9.dp, end = 6.dp),
-            color = Ink,
+            Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+            color = p.ink,
             fontSize = 13.sp,
             lineHeight = 18.sp,
         )
         TextButton(click, contentPadding = PaddingValues(horizontal = 12.dp)) {
-            Text(action, color = Lime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text(action, color = p.limeInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        }
+    }
+}
+
+/**
+ * Reusable segmented glass toggle row (YDS-inspired, zero dividers, spring press feedback).
+ */
+@Composable internal fun SettingsSwitchRow(
+    icon: Glyph,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    pos: SegmentPos,
+    onChange: (Boolean) -> Unit,
+) {
+    val p = O
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressScale(target = 0.98f) { onChange(!checked) }
+            .glassCard(pos)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconBadge(icon, tint = if (checked) p.limeInk else p.sub, bg = p.raised)
+        Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
+            Text(title, color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = p.sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            modifier = Modifier.semantics { contentDescription = title },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = p.onLime,
+                checkedTrackColor = p.lime,
+                checkedBorderColor = p.lime,
+                uncheckedThumbColor = p.sub,
+                uncheckedTrackColor = p.raised,
+                uncheckedBorderColor = p.hairlineStrong,
+            ),
+        )
+    }
+}
+
+/**
+ * Reusable segmented glass navigation/action row displaying a current value + chevron.
+ */
+@Composable internal fun SettingsValueRow(
+    icon: Glyph,
+    title: String,
+    subtitle: String,
+    value: String? = null,
+    pos: SegmentPos,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val p = O
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressScale(enabled = enabled, target = 0.98f, onClick = onClick)
+            .glassCard(pos)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconBadge(icon, tint = if (enabled) p.limeInk else p.sub.copy(alpha = 0.5f), bg = p.raised)
+        Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
+            Text(title, color = if (enabled) p.ink else p.sub, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = p.sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (value != null) {
+            Text(
+                value,
+                color = if (enabled) p.limeInk else p.sub.copy(alpha = 0.5f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(end = 6.dp),
+                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+            )
+        }
+        Symbol(Glyph.Right, tint = p.sub.copy(alpha = if (enabled) 0.7f else 0.3f), size = 18.dp)
+    }
+}
+
+/**
+ * Segmented glass single-choice selector modal sheet.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun <T> OptionSheet(
+    title: String,
+    items: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = O
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = p.sheetBg,
+        contentColor = p.ink,
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.32f), EdgePill))
+        },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Gut).padding(bottom = 24.dp)) {
+            Heading(title, 22, Modifier.padding(vertical = 10.dp))
+            Spacer(Modifier.height(4.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                items.forEachIndexed { idx, (value, label) ->
+                    val isSelected = value == selected
+                    val pos = segmentPos(idx, items.size)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .pressScale(target = 0.98f) { onSelect(value); onDismiss() }
+                            .glassCard(pos, active = isSelected, fill = if (isSelected) p.lime.copy(alpha = if (p.dark) 0.14f else 0.28f) else p.glass)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            label,
+                            Modifier.weight(1f),
+                            color = p.ink,
+                            fontSize = 15.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                        if (isSelected) Symbol(Glyph.Check, "Selected", p.limeInk, 19.dp)
+                    }
+                }
+            }
         }
     }
 }

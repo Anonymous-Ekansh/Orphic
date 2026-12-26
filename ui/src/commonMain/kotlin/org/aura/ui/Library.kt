@@ -9,8 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.backhandler.BackHandler
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -19,21 +18,23 @@ import androidx.compose.ui.unit.*
 import org.aura.core.*
 
 @Composable internal fun TrackTitle(track: Track, active: Boolean, modifier: Modifier) {
+    val p = O
     Column(modifier) {
         Text(
             track.title,
-            color = if (active) Lime else Ink,
+            color = if (active) p.limeInk else p.ink,
             maxLines = 1,
             fontWeight = FontWeight.SemiBold,
             overflow = TextOverflow.Ellipsis,
             fontSize = 15.sp,
             lineHeight = 19.sp,
         )
-        Label(track.artist.name, modifier = Modifier.padding(top = 2.dp))
+        Label(track.artist.name, p.sub, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
 @Composable internal fun SourceCredit(track: Track) {
+    val p = O
     val links = LocalUriHandler.current
     val credit = track.credit
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -44,7 +45,7 @@ import org.aura.core.*
             ) {
                 Text(
                     listOfNotNull(track.provider, credit.license).joinToString(" · ") + " ↗",
-                    color = Sub,
+                    color = p.sub,
                     fontSize = 12.sp,
                 )
             }
@@ -53,11 +54,11 @@ import org.aura.core.*
                     { runCatching { links.openUri(url) } },
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                 ) {
-                    Text("Licence", color = Lime, fontSize = 12.sp)
+                    Text("Licence", color = p.limeInk, fontSize = 12.sp)
                 }
             }
         } else {
-            Badge(track.provider, Sub, Raised)
+            Badge(track.provider)
         }
     }
 }
@@ -67,36 +68,41 @@ import org.aura.core.*
     active: Boolean,
     play: () -> Unit,
     playlist: String? = null,
+    pos: SegmentPos = SegmentPos.Single,
     remove: (() -> Unit)? = null,
 ) {
+    val p = O
     val actions = LocalActions.current
     val playable = track.availability != Availability.MetadataOnly
     val rowClick: () -> Unit = if (playable) play else ({ actions.options(track, playlist) })
     Row(
         Modifier
-            .padding(bottom = 6.dp)
             .fillMaxWidth()
-            .clip(Edge)
-            .background(if (active) Raised else Panel)
-            .border(1.dp, if (active) Lime.copy(alpha = 0.28f) else Hairline, Edge)
-            .clickable(onClickLabel = if (playable) "Play ${track.title}" else "Details for ${track.title}", onClick = rowClick)
-            .padding(start = 9.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+            .pressScale(
+                target = 0.98f,
+                onClickLabel = if (playable) "Play ${track.title}" else "Details for ${track.title}",
+                onClick = rowClick,
+            )
+            .glassCard(pos, active = active)
+            .padding(start = 10.dp, end = 2.dp, top = 9.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Cover(track, Modifier.size(50.dp))
+            Cover(track, Modifier.size(50.dp), shape = RoundedCornerShape(11.dp))
             if (active) Box(
-                Modifier.size(50.dp).background(Night.copy(alpha = 0.68f), Edge),
+                Modifier
+                    .size(50.dp)
+                    .background(Color(0xff050508).copy(alpha = 0.62f), RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Symbol(Glyph.Bars, "Current track", Lime, 22.dp)
+                Symbol(Glyph.Bars, "Current track", LimeFill, 22.dp)
             }
         }
-        Column(Modifier.weight(1f).padding(horizontal = 11.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             TrackTitle(track, active, Modifier.fillMaxWidth())
             if (!playable) {
                 Spacer(Modifier.height(3.dp))
-                Badge("Metadata only", Sub, Raised)
+                Badge("Metadata only")
             } else if (track.credit != null) {
                 Text(
                     listOfNotNull(track.provider, track.credit?.license).joinToString(" · "),
@@ -104,24 +110,25 @@ import org.aura.core.*
                     lineHeight = 14.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = Sub.copy(alpha = 0.8f),
+                    color = p.sub.copy(alpha = 0.82f),
                     modifier = Modifier.padding(top = 1.dp),
                 )
             }
         }
-        if (track.durationMs > 0) Label(clock(track.durationMs), Sub, Modifier.padding(end = 2.dp), tabular = true)
-        if (remove != null) Tool(Glyph.Remove, "Remove ${track.title} from queue", Sub, 19.dp, action = remove)
-        else Tool(Glyph.More, "Options for ${track.title}", Sub, 20.dp) { actions.options(track, playlist) }
+        if (track.durationMs > 0) Label(clock(track.durationMs), p.sub, Modifier.padding(end = 2.dp), tabular = true)
+        if (remove != null) Tool(Glyph.Remove, "Remove ${track.title} from queue", p.sub, 19.dp, action = remove)
+        else Tool(Glyph.More, "Options for ${track.title}", p.sub, 20.dp) { actions.options(track, playlist) }
     }
 }
 
 @Composable internal fun Favourite(track: Track) {
+    val p = O
     val actions = LocalActions.current
     val liked = actions.saved.favourite(track)
     Tool(
         if (liked) Glyph.Saved else Glyph.Heart,
         if (liked) "Remove favourite" else "Add favourite",
-        if (liked) Lime else Ink,
+        if (liked) p.limeInk else p.ink,
         22.dp,
     ) { actions.change { it.toggle(track) } }
 }
@@ -134,6 +141,7 @@ import org.aura.core.*
     forget: (Track) -> Unit,
     close: () -> Unit,
 ) {
+    val p = O
     val a = LocalActions.current
     var choosing by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
@@ -144,20 +152,17 @@ import org.aura.core.*
     }
     ModalBottomSheet(
         close,
-        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
-        containerColor = Raised,
-        contentColor = Ink,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = p.sheetBg,
+        contentColor = p.ink,
         dragHandle = {
-            Box(
-                Modifier.padding(top = 10.dp, bottom = 6.dp).size(36.dp, 4.dp)
-                    .background(Sub.copy(alpha = 0.35f), EdgeSmall)
-            )
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.32f), EdgePill))
         },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = Gut)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                Cover(track, Modifier.size(56.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp, bottom = 14.dp)) {
+                Cover(track, Modifier.size(56.dp), shape = RoundedCornerShape(13.dp))
                 Column(Modifier.padding(start = 12.dp).weight(1f)) {
                     TrackTitle(track, false, Modifier.fillMaxWidth())
                     Spacer(Modifier.height(4.dp))
@@ -165,9 +170,6 @@ import org.aura.core.*
                 }
                 if (playable) Favourite(track)
             }
-            Spacer(Modifier.height(14.dp))
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
-            Spacer(Modifier.height(10.dp))
             if (choosing) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Tool(Glyph.Back, "Back", size = 20.dp) { choosing = false }
@@ -180,79 +182,108 @@ import org.aura.core.*
                         Modifier.weight(1f),
                         singleLine = true,
                         label = { Text("New playlist") },
-                        shape = Edge,
+                        shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Lime,
-                            unfocusedBorderColor = HairlineStrong,
-                            focusedLabelColor = Lime,
-                            unfocusedLabelColor = Sub,
-                            focusedTextColor = Ink,
-                            unfocusedTextColor = Ink,
-                            cursorColor = Lime,
+                            focusedBorderColor = p.limeInk,
+                            unfocusedBorderColor = p.hairlineStrong,
+                            focusedLabelColor = p.limeInk,
+                            unfocusedLabelColor = p.sub,
+                            focusedTextColor = p.ink,
+                            unfocusedTextColor = p.ink,
+                            cursorColor = p.limeInk,
                         ),
                     )
                     Spacer(Modifier.width(8.dp))
                     val valid = name.isNotBlank() && a.saved.playlists.none { it.name == name.trim() }
-                    TextButton({ save(name.trim()) }, enabled = valid) {
-                        Text("Create", color = if (valid) Lime else Sub.copy(alpha = 0.4f), fontWeight = FontWeight.SemiBold)
+                    Box(
+                        Modifier
+                            .pressScale(enabled = valid, target = 0.96f) { save(name.trim()) }
+                            .glassCard(
+                                SegmentPos.Single,
+                                shape = EdgePill,
+                                fill = if (valid) p.lime else p.raised,
+                            )
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text("Create", color = if (valid) p.onLime else p.sub.copy(alpha = 0.5f), fontWeight = FontWeight.SemiBold)
                     }
                 }
-                a.saved.playlists.forEach { list ->
-                    val added = list.tracks.any(track::sameAs)
-                    DropdownMenuItem(
-                        { Text(list.name, color = if (added) Sub else Ink) },
-                        { save(list.name) },
-                        enabled = !added,
-                        leadingIcon = { Symbol(Glyph.Library, tint = Sub, size = 19.dp) },
-                        trailingIcon = { if (added) Symbol(Glyph.Check, "Already added", Lime, 18.dp) },
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                    a.saved.playlists.forEachIndexed { idx, list ->
+                        val added = list.tracks.any(track::sameAs)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .pressScale(enabled = !added, target = 0.98f) { save(list.name) }
+                                .glassCard(segmentPos(idx, a.saved.playlists.size), active = added)
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconBadge(Glyph.Library, tint = if (added) p.limeInk else p.sub, size = 34.dp)
+                            Text(list.name, Modifier.weight(1f).padding(horizontal = 12.dp), color = if (added) p.sub else p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            if (added) Symbol(Glyph.Check, "Already added", p.limeInk, 18.dp)
+                        }
+                    }
                 }
             } else {
-                if (playable) {
-                    DropdownMenuItem(
-                        { Text("Add to queue", color = Ink) },
-                        { a.engine.append(track); close() },
-                        leadingIcon = { Symbol(Glyph.Queue, size = 20.dp) },
-                    )
-                    DropdownMenuItem(
-                        { Text("Add to playlist", color = Ink) },
-                        { choosing = true },
-                        leadingIcon = { Symbol(Glyph.Add, size = 20.dp) },
-                    )
-                } else {
-                    Text(
-                        "This listing provides metadata only and cannot be played directly.",
-                        color = Sub,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+                val actionsList = buildList {
+                    if (playable) {
+                        add(Triple(Glyph.Queue, "Add to queue") { a.engine.append(track); close() })
+                        add(Triple(Glyph.Add, "Add to playlist") { choosing = true })
+                    }
+                    if (origin != null) add(Triple(Glyph.Remove, "Remove from playlist") { a.change { it.remove(track, origin) }; close() })
+                    if (track.provider == "Device") {
+                        val queued = state.queue.any(track::sameAs)
+                        add(
+                            Triple(
+                                Glyph.Folder,
+                                if (queued) "Remove from queue first" else "Remove from library",
+                            ) { if (!queued) { forget(track); close() } }
+                        )
+                    }
                 }
-                if (origin != null) {
-                    DropdownMenuItem(
-                        { Text("Remove from playlist", color = Ink) },
-                        { a.change { it.remove(track, origin) }; close() },
-                        leadingIcon = { Symbol(Glyph.Remove, size = 20.dp) },
-                    )
+                if (!playable) {
+                    Box(Modifier.fillMaxWidth().glassCard(SegmentPos.Single).padding(14.dp)) {
+                        Text(
+                            "This listing provides metadata only and cannot be played directly.",
+                            color = p.sub, fontSize = 13.sp, lineHeight = 18.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
                 }
-                if (track.provider == "Device") {
-                    val queued = state.queue.any(track::sameAs)
-                    DropdownMenuItem(
-                        { Text(if (queued) "Remove from queue first" else "Remove from library", color = if (queued) Sub else Ink) },
-                        { forget(track); close() },
-                        enabled = !queued,
-                        leadingIcon = { Symbol(Glyph.Folder, tint = if (queued) Sub else Ink, size = 20.dp) },
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                    actionsList.forEachIndexed { idx, (icon, label, action) ->
+                        val disabled = label == "Remove from queue first"
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .pressScale(enabled = !disabled, target = 0.98f, onClick = action)
+                                .glassCard(segmentPos(idx, actionsList.size))
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconBadge(icon, tint = if (disabled) p.sub.copy(alpha = 0.45f) else p.ink, size = 34.dp)
+                            Text(
+                                label,
+                                Modifier.weight(1f).padding(start = 12.dp),
+                                color = if (disabled) p.sub else p.ink,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(22.dp))
         }
     }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable internal fun Library(page: Page, state: Playback, add: () -> Unit, more: () -> Unit) {
+    val p = O
     val a = LocalActions.current
+    val bottomPad = LocalBottomPadding.current
     var section by rememberSaveable { mutableStateOf("Local") }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     val list = a.saved.playlists.find { it.name == opened }
@@ -263,20 +294,20 @@ import org.aura.core.*
     if (confirm && list != null) {
         AlertDialog(
             { confirm = false },
-            containerColor = Raised,
-            titleContentColor = Ink,
-            textContentColor = Sub,
+            containerColor = p.sheetBg,
+            titleContentColor = p.ink,
+            textContentColor = p.sub,
             title = { Heading("Delete playlist?", 22) },
             text = { Text("Your audio files will stay on this device.") },
-            shape = Edge,
+            shape = RoundedCornerShape(22.dp),
             confirmButton = {
                 TextButton({
-                    a.change { it.copy(playlists = it.playlists.filterNot { p -> p.name == list.name }) }
+                    a.change { it.copy(playlists = it.playlists.filterNot { pl -> pl.name == list.name }) }
                     confirm = false
                     opened = null
-                }) { Text("Delete", color = Lime, fontWeight = FontWeight.SemiBold) }
+                }) { Text("Delete", color = p.limeInk, fontWeight = FontWeight.SemiBold) }
             },
-            dismissButton = { TextButton({ confirm = false }) { Text("Cancel", color = Sub) } },
+            dismissButton = { TextButton({ confirm = false }) { Text("Cancel", color = p.sub) } },
         )
     }
     if (creating) {
@@ -284,35 +315,37 @@ import org.aura.core.*
         val valid = trimmed.isNotEmpty() && a.saved.playlists.none { it.name == trimmed }
         AlertDialog(
             { creating = false; newName = "" },
-            containerColor = Raised,
-            titleContentColor = Ink,
-            textContentColor = Sub,
+            containerColor = p.sheetBg,
+            titleContentColor = p.ink,
+            textContentColor = p.sub,
             title = { Heading("New playlist", 22) },
             text = {
                 OutlinedTextField(
                     newName,
                     { newName = it.take(60) },
                     singleLine = true,
-                    shape = Edge,
-                    placeholder = { Text("Playlist name", color = Sub) },
+                    shape = RoundedCornerShape(14.dp),
+                    placeholder = { Text("Playlist name", color = p.sub) },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Lime,
-                        unfocusedBorderColor = HairlineStrong,
-                        focusedTextColor = Ink,
-                        unfocusedTextColor = Ink,
-                        cursorColor = Lime,
+                        focusedBorderColor = p.limeInk,
+                        unfocusedBorderColor = p.hairlineStrong,
+                        focusedTextColor = p.ink,
+                        unfocusedTextColor = p.ink,
+                        cursorColor = p.limeInk,
                     ),
                 )
             },
-            shape = Edge,
+            shape = RoundedCornerShape(22.dp),
             confirmButton = {
                 TextButton({
                     a.change { it.copy(playlists = it.playlists + Playlist(trimmed, emptyList())) }
                     creating = false
                     newName = ""
-                }, enabled = valid) { Text("Create", color = if (valid) Lime else Sub.copy(alpha = 0.4f), fontWeight = FontWeight.SemiBold) }
+                }, enabled = valid) {
+                    Text("Create", color = if (valid) p.limeInk else p.sub.copy(alpha = 0.4f), fontWeight = FontWeight.SemiBold)
+                }
             },
-            dismissButton = { TextButton({ creating = false; newName = "" }) { Text("Cancel", color = Sub) } },
+            dismissButton = { TextButton({ creating = false; newName = "" }) { Text("Cancel", color = p.sub) } },
         )
     }
     val tracks = list?.tracks ?: when (section) {
@@ -321,7 +354,10 @@ import org.aura.core.*
         else -> page.tracks
     }
     key(section, opened) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gut, end = Gut, top = 12.dp, bottom = 22.dp)) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = Gut, end = Gut, top = 12.dp, bottom = bottomPad),
+        ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (list != null) Tool(Glyph.Back, "All playlists") { opened = null }
@@ -332,28 +368,49 @@ import org.aura.core.*
                     when {
                         list != null -> {
                             if (list.tracks.isNotEmpty()) {
-                                TextButton({ a.engine.play(list, list.tracks.first()) }) {
-                                    Text("Play", color = Lime, fontWeight = FontWeight.SemiBold)
+                                Box(
+                                    Modifier
+                                        .pressScale(target = 0.96f) { a.engine.play(list, list.tracks.first()) }
+                                        .glassCard(SegmentPos.Single, shape = EdgePill, fill = p.lime)
+                                        .padding(horizontal = 15.dp, vertical = 8.dp),
+                                ) {
+                                    Text("Play", color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
                             }
-                            TextButton({ confirm = true }) { Text("Delete", color = Sub) }
+                            TextButton({ confirm = true }) { Text("Delete", color = p.sub) }
                         }
-                        section == "Local" -> TextButton(add, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Symbol(Glyph.Add, tint = Lime, size = 18.dp)
-                            Text(" Add", color = Lime, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        section == "Local" -> Box(
+                            Modifier
+                                .pressScale(target = 0.96f, onClick = add)
+                                .glassCard(SegmentPos.Single, shape = EdgePill)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Symbol(Glyph.Add, tint = p.limeInk, size = 16.dp)
+                                Spacer(Modifier.width(5.dp))
+                                Text("Add", color = p.limeInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            }
                         }
-                        section == "Playlists" -> TextButton({ creating = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Symbol(Glyph.Add, tint = Lime, size = 18.dp)
-                            Text(" New", color = Lime, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        section == "Playlists" -> Box(
+                            Modifier
+                                .pressScale(target = 0.96f) { creating = true }
+                                .glassCard(SegmentPos.Single, shape = EdgePill)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Symbol(Glyph.Add, tint = p.limeInk, size = 16.dp)
+                                Spacer(Modifier.width(5.dp))
+                                Text("New", color = p.limeInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            }
                         }
-                        else -> Label(plural(tracks.size, "track"), Sub, tabular = true)
+                        else -> Label(plural(tracks.size, "track"), p.sub, tabular = true)
                     }
                 }
                 if (list == null) {
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Choices(listOf("Local", "Favourites", "Playlists", "Recent"), section) { section = it }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
             }
             if (section == "Playlists" && list == null) {
                 if (a.saved.playlists.isEmpty()) item {
@@ -364,25 +421,23 @@ import org.aura.core.*
                         "New playlist",
                     ) { creating = true }
                 }
-                items(a.saved.playlists, key = { it.name }) { p ->
+                itemsIndexed(a.saved.playlists, key = { _, pl -> pl.name }) { idx, pl ->
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp)
-                            .clip(Edge)
-                            .background(Panel)
-                            .border(1.dp, Hairline, Edge)
-                            .clickable { opened = p.name }
-                            .padding(11.dp),
+                            .pressScale(target = 0.98f) { opened = pl.name }
+                            .glassCard(segmentPos(idx, a.saved.playlists.size))
+                            .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Sleeve(p.tracks.firstOrNull()?.artwork, p.name, Modifier.size(54.dp))
+                        Sleeve(pl.tracks.firstOrNull()?.artwork, pl.name, Modifier.size(54.dp), shape = RoundedCornerShape(12.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(p.name, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Label(plural(p.tracks.size, "track"), Sub, Modifier.padding(top = 2.dp), tabular = true)
+                            Text(pl.name, color = p.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Label(plural(pl.tracks.size, "track"), p.sub, Modifier.padding(top = 2.dp), tabular = true)
                         }
-                        Symbol(Glyph.Right, tint = Sub, size = 18.dp)
+                        Symbol(Glyph.Right, tint = p.sub, size = 18.dp)
                     }
+                    if (idx < a.saved.playlists.lastIndex) Spacer(Modifier.height(SegmentGap))
                 }
             } else {
                 if (tracks.isEmpty()) item {
@@ -393,12 +448,26 @@ import org.aura.core.*
                         else -> Empty(Glyph.History, "No listening history", "Tracks you play will appear here.")
                     }
                 }
-                items(tracks, key = { it.provider + ":" + it.id }) { t ->
-                    TrackRow(t, t.sameAs(state.current), { a.engine.play(Playlist(list?.name ?: section, tracks), t) }, list?.name)
+                itemsIndexed(tracks, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
+                    TrackRow(
+                        t,
+                        t.sameAs(state.current),
+                        { a.engine.play(Playlist(list?.name ?: section, tracks), t) },
+                        list?.name,
+                        pos = segmentPos(idx, tracks.size),
+                    )
+                    if (idx < tracks.lastIndex) Spacer(Modifier.height(SegmentGap))
                 }
                 if (section == "Local" && page.next != null) item {
-                    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                        TextButton(more) { Text("Load more", color = Lime, fontWeight = FontWeight.SemiBold) }
+                    Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier
+                                .pressScale(onClick = more)
+                                .glassCard(SegmentPos.Single, shape = EdgePill)
+                                .padding(horizontal = 18.dp, vertical = 9.dp),
+                        ) {
+                            Text("Load more", color = p.limeInk, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -407,116 +476,220 @@ import org.aura.core.*
 }
 
 @Composable internal fun Queue(state: Playback, engine: AudioEngine) {
-    LazyColumn(contentPadding = PaddingValues(start = Gut, end = Gut, top = 12.dp, bottom = 22.dp)) {
+    val p = O
+    val bottomPad = LocalBottomPadding.current
+    LazyColumn(contentPadding = PaddingValues(start = Gut, end = Gut, top = 12.dp, bottom = bottomPad)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Heading("Queue", 27, Modifier.weight(1f))
-                if (state.queue.isNotEmpty()) Label("${state.index + 1} / ${state.queue.size}", Sub, tabular = true)
+                if (state.queue.isNotEmpty()) Label("${state.index + 1} / ${state.queue.size}", p.sub, tabular = true)
             }
             Spacer(Modifier.height(14.dp))
             if (state.queue.isEmpty()) Empty(Glyph.Queue, "Nothing queued", "Play a song or add one from its menu.")
         }
         itemsIndexed(state.queue) { i, t ->
+            val sectionPos = when {
+                i == state.index -> SegmentPos.Single
+                i < state.index -> segmentPos(i, state.index)
+                else -> segmentPos(i - state.index - 1, (state.queue.size - state.index - 1).coerceAtLeast(1))
+            }
             if (i == state.index) {
                 Spacer(Modifier.height(4.dp))
-                Caption("Now playing", Lime)
+                Caption("Now playing", p.limeInk)
                 Spacer(Modifier.height(8.dp))
             } else if (i == state.index + 1) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(16.dp))
                 Caption("Up next")
                 Spacer(Modifier.height(8.dp))
             }
-            TrackRow(t, i == state.index, { engine.jump(i) }, remove = { engine.remove(i) })
+            TrackRow(t, i == state.index, { engine.jump(i) }, pos = sectionPos, remove = { engine.remove(i) })
+            if (i != state.index && i != state.index - 1 && i < state.queue.lastIndex) {
+                Spacer(Modifier.height(SegmentGap))
+            }
         }
     }
 }
 
-@Composable internal fun Settings(motion: Boolean, back: () -> Unit) {
+@Composable internal fun Settings(darkTheme: Boolean, motion: Boolean, back: () -> Unit) {
+    val p = O
     val a = LocalActions.current
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Gut, vertical = 12.dp)) {
+    val s = a.saved
+    val bottomPad = LocalBottomPadding.current
+    var pickTheme by remember { mutableStateOf(false) }
+    var pickStyle by remember { mutableStateOf(false) }
+    var pickSpeed by remember { mutableStateOf(false) }
+    var pickSleep by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    if (pickTheme) {
+        OptionSheet(
+            title = "Theme",
+            items = ThemeMode.entries.map { it to it.label },
+            selected = s.themeMode,
+            onSelect = { mode -> a.change { it.copy(themeMode = mode) } },
+            onDismiss = { pickTheme = false },
+        )
+    }
+    if (pickStyle) {
+        OptionSheet(
+            title = "Player style",
+            items = PlayerStyle.entries.map { it to it.label },
+            selected = s.playerStyle,
+            onSelect = { st -> a.change { it.copy(playerStyle = st) } },
+            onDismiss = { pickStyle = false },
+        )
+    }
+    if (pickSpeed) {
+        OptionSheet(
+            title = "Playback speed",
+            items = PlaybackSpeeds.map { it to "${it}×" },
+            selected = s.playbackSpeed,
+            onSelect = { rate -> a.change { it.copy(playbackSpeed = rate) } },
+            onDismiss = { pickSpeed = false },
+        )
+    }
+    if (pickSleep) {
+        OptionSheet(
+            title = "Sleep timer",
+            items = SleepTimer.entries.map { it to it.label },
+            selected = a.sleepTimer,
+            onSelect = { a.setSleepTimer(it) },
+            onDismiss = { pickSleep = false },
+        )
+    }
+    if (confirmClear) {
+        AlertDialog(
+            { confirmClear = false },
+            containerColor = p.sheetBg,
+            titleContentColor = p.ink,
+            textContentColor = p.sub,
+            title = { Heading("Clear history?", 22) },
+            text = { Text("This removes your ${plural(s.recent.size, "recent track")}. Favourites and playlists stay safe.") },
+            shape = RoundedCornerShape(22.dp),
+            confirmButton = {
+                TextButton({
+                    a.change { it.copy(recent = emptyList()) }
+                    confirmClear = false
+                }) { Text("Clear", color = p.limeInk, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = { TextButton({ confirmClear = false }) { Text("Cancel", color = p.sub) } },
+        )
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = Gut, end = Gut, top = 12.dp, bottom = bottomPad),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Tool(Glyph.Back, "Back", action = back)
             Heading("Settings", 26)
         }
+
         Section("Appearance")
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(Edge)
-                .background(Panel)
-                .border(1.dp, Hairline, Edge)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("Pixel snowfall", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Text(
-                    if (motion) "Gentle motion behind the music." else "Paused by battery saver or system motion settings.",
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    color = Sub,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            Switch(
-                a.saved.snow,
-                { value -> a.change { it.copy(snow = value) } },
-                Modifier.semantics { contentDescription = "Pixel snowfall" },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Night,
-                    checkedTrackColor = Lime,
-                    checkedBorderColor = Lime,
-                    uncheckedThumbColor = Sub,
-                    uncheckedTrackColor = Raised,
-                    uncheckedBorderColor = Sub.copy(alpha = 0.45f),
-                ),
+        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+            SettingsValueRow(
+                icon = if (darkTheme) Glyph.Moon else Glyph.Sun,
+                title = "Theme",
+                subtitle = "Switch between Dark, Light or System.",
+                value = s.themeMode.label,
+                pos = SegmentPos.First,
+                onClick = { pickTheme = true },
+            )
+            SettingsValueRow(
+                icon = if (s.playerStyle == PlayerStyle.FullBleed) Glyph.Fullscreen else Glyph.CardView,
+                title = "Player style",
+                subtitle = "Framed album card or full-bleed cover.",
+                value = s.playerStyle.label,
+                pos = SegmentPos.Middle,
+                onClick = { pickStyle = true },
+            )
+            SettingsSwitchRow(
+                icon = Glyph.Spark,
+                title = "Ambient glow & blur",
+                subtitle = if (motion) "Soft frosted backdrop behind music." else "Static frost active (reduced motion).",
+                checked = s.ambientGlow,
+                pos = SegmentPos.Middle,
+                onChange = { v -> a.change { it.copy(ambientGlow = v, glassBlur = v) } },
+            )
+            SettingsSwitchRow(
+                icon = Glyph.Lyrics,
+                title = "Inline lyrics preview",
+                subtitle = "Show the live line above track title.",
+                checked = s.inlineLyrics,
+                pos = SegmentPos.Last,
+                onChange = { v -> a.change { it.copy(inlineLyrics = v) } },
             )
         }
-        Section("Listening history")
-        Row(
+
+        Section("Playback")
+        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+            SettingsValueRow(
+                icon = Glyph.Speed,
+                title = "Playback speed",
+                subtitle = "Adjust tempo without changing pitch.",
+                value = "${s.playbackSpeed}×",
+                pos = SegmentPos.First,
+                onClick = { pickSpeed = true },
+            )
+            SettingsSwitchRow(
+                icon = Glyph.Volume,
+                title = "Skip silence",
+                subtitle = "Trim quiet gaps during playback.",
+                checked = s.skipSilence,
+                pos = SegmentPos.Middle,
+                onChange = { v -> a.change { it.copy(skipSilence = v) } },
+            )
+            SettingsValueRow(
+                icon = Glyph.Timer,
+                title = "Sleep timer",
+                subtitle = "Automatically pause when timer ends.",
+                value = a.sleepTimer.label,
+                pos = SegmentPos.Last,
+                onClick = { pickSleep = true },
+            )
+        }
+
+        Section("Library & privacy")
+        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+            SettingsSwitchRow(
+                icon = Glyph.History,
+                title = "Pause history",
+                subtitle = "Stop saving newly played tracks locally.",
+                checked = s.pauseHistory,
+                pos = SegmentPos.First,
+                onChange = { v -> a.change { it.copy(pauseHistory = v) } },
+            )
+            SettingsValueRow(
+                icon = Glyph.Remove,
+                title = "Clear recent tracks",
+                subtitle = if (s.recent.isEmpty()) "No tracks saved on this device."
+                else "${plural(s.recent.size, "track")} of 20 kept locally.",
+                pos = SegmentPos.Last,
+                enabled = s.recent.isNotEmpty(),
+                onClick = { confirmClear = true },
+            )
+        }
+
+        Spacer(Modifier.height(24.dp))
+        Column(
             Modifier
                 .fillMaxWidth()
-                .clip(Edge)
-                .background(Panel)
-                .border(1.dp, Hairline, Edge)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .glassCard(SegmentPos.Single)
+                .padding(18.dp),
         ) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("Recent tracks", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                Text(
-                    if (a.saved.recent.isEmpty()) "No tracks saved on this device."
-                    else "${plural(a.saved.recent.size, "track")} of 20 kept locally.",
-                    color = Sub,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            TextButton(
-                { a.change { it.copy(recent = emptyList()) } },
-                enabled = a.saved.recent.isNotEmpty(),
-            ) {
-                Text(
-                    "Clear",
-                    color = if (a.saved.recent.isNotEmpty()) Lime else Sub.copy(alpha = 0.38f),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
+            Brand()
+            Heading("Fall under the sound.", 20, Modifier.padding(top = 10.dp, bottom = 6.dp))
+            Label("v0.4.0  ·  Free & open-source  ·  Pixelify Sans & Outfit")
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Local files stay on your device. Online discovery uses YouTube, Spotify metadata (via YouTube playback), and LRCLIB synced lyrics. Zero ads, zero telemetry.",
+                color = p.sub.copy(alpha = 0.88f),
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
         }
-        Spacer(Modifier.height(28.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Hairline))
-        Spacer(Modifier.height(22.dp))
-        Brand()
-        Heading("Fall under the sound.", 21, Modifier.padding(top = 10.dp, bottom = 6.dp))
-        Label("Free and open-source  ·  Pixelify Sans & Outfit")
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "Local files stay on your device. Online discovery uses YouTube, Spotify metadata (via YouTube playback), and LRCLIB synced lyrics.",
-            color = Sub.copy(alpha = 0.85f),
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-        )
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(14.dp))
     }
 }
