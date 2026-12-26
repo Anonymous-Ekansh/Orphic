@@ -788,7 +788,6 @@ import org.aura.core.*
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(category != null) { category = null }
     var pickTheme by remember { mutableStateOf(false) }
-    var pickAccent by remember { mutableStateOf(false) }
     var pickMotion by remember { mutableStateOf(false) }
     var pickStyle by remember { mutableStateOf(false) }
     var pickSpeed by remember { mutableStateOf(false) }
@@ -806,15 +805,6 @@ import org.aura.core.*
             selected = s.themeMode,
             onSelect = { mode -> a.change { it.copy(themeMode = mode) } },
             onDismiss = { pickTheme = false },
-        )
-    }
-    if (pickAccent) {
-        OptionSheet(
-            title = "Accent color",
-            items = AccentPreset.entries.map { it to it.label },
-            selected = s.accent,
-            onSelect = { preset -> a.change { it.copy(accent = preset) } },
-            onDismiss = { pickAccent = false },
         )
     }
     if (pickMotion) {
@@ -920,14 +910,6 @@ import org.aura.core.*
                         value = s.themeMode.label,
                         pos = SegmentPos.First,
                         onClick = { pickTheme = true },
-                    )
-                    SettingsValueRow(
-                        icon = Glyph.Spark,
-                        title = "Accent color",
-                        subtitle = "Highlight color for active controls.",
-                        value = s.accent.label,
-                        pos = SegmentPos.Middle,
-                        onClick = { pickAccent = true },
                     )
                     SettingsValueRow(
                         icon = if (s.playerStyle == PlayerStyle.FullBleed) Glyph.Fullscreen else Glyph.CardView,

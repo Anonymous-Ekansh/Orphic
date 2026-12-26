@@ -386,7 +386,7 @@ import org.aura.core.*
                     Row(Modifier.padding(bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         pair.forEachIndexed { col, mood ->
                             val icon = listOf(Glyph.Sun, Glyph.Bars, Glyph.Moon, Glyph.Speed, Glyph.Heart, Glyph.Spark)[row * 2 + col]
-                            val accent = accentColor(row * 2 + col)
+                            val accent = artworkTint(row * 2 + col)
                             Box(Modifier.weight(1f).height(74.dp).clip(EdgeCover).background(lerp(p.raised, accent, if (p.dark) 0.13f else 0.32f))
                                 .pressScale {
                                     focus.clearFocus()

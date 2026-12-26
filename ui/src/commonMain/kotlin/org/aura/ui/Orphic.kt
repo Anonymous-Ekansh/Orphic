@@ -128,7 +128,6 @@ fun Orphic(
         dark = darkTheme,
         motion = effectiveMotion,
         amoled = listening.themeMode == ThemeMode.Amoled,
-        accent = listening.accent,
         marquee = listening.marqueeEnabled,
     ) {
         val p = O

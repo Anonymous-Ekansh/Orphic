@@ -109,23 +109,9 @@ private val AmoledPalette = DarkPalette.copy(
     hairlineStrong = Color(0xffeaf6ff).copy(alpha = 0.12f),
 )
 
-private fun accentColors(preset: AccentPreset) = when (preset) {
-    AccentPreset.Lime -> Color(0xffb6ff3b) to Color(0xff4c7c00)
-    AccentPreset.Cyan -> Color(0xff46e8ff) to Color(0xff006e82)
-    AccentPreset.Coral -> Color(0xffff786b) to Color(0xffb3261e)
-    AccentPreset.Violet -> Color(0xffb794ff) to Color(0xff5b21b6)
-}
-
-internal fun accentColor(index: Int) = accentColors(AccentPreset.entries[index % AccentPreset.entries.size]).first
-
-private fun OrphicPalette.withAccent(preset: AccentPreset): OrphicPalette {
-    val (fill, lightInk) = accentColors(preset)
-    return copy(
-        lime = fill,
-        limeInk = if (dark) fill else lightInk,
-        onLime = Color(0xff050508),
-    )
-}
+// Illustration colours only. All interactive elements use the theme's fixed lime.
+private val sleeveTints = listOf(LimeFill, Color(0xff46e8ff), Color(0xffff786b), Color(0xffb794ff))
+internal fun artworkTint(index: Int) = sleeveTints[index % sleeveTints.size]
 
 internal val LocalPalette = staticCompositionLocalOf { DarkPalette }
 internal val LocalMotion = staticCompositionLocalOf { true }
@@ -233,16 +219,14 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
     dark: Boolean,
     motion: Boolean,
     amoled: Boolean = false,
-    accent: AccentPreset = AccentPreset.Lime,
     marquee: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val base = when {
+    val palette = when {
         dark && amoled -> AmoledPalette
         dark -> DarkPalette
         else -> LightPalette
     }
-    val palette = base.withAccent(accent)
     val scheme = if (dark) {
         darkColorScheme(
             primary = palette.lime, onPrimary = palette.onLime, background = palette.bg,
@@ -630,7 +614,7 @@ internal enum class Glyph {
     Box(modifier.clip(shape).background(p.raised).border(0.8.dp, p.hairline, shape)) {
         // Seed each missing sleeve with its own clean twilight landscape (zero subpixel striping).
         val seed = (key.hashCode() * 2654435761L).ushr(16).toInt().ushr(1)
-        val dusk = accentColor(key.hashCode().ushr(1) xor seed)
+        val dusk = artworkTint(key.hashCode().ushr(1) xor seed)
         Canvas(Modifier.matchParentSize().graphicsLayer()) {
             val cols = 64
             val step = size.maxDimension / cols.toFloat()
