@@ -222,7 +222,7 @@ fun Orphic(
                     contentColor = p.ink,
                 ) {
                     CompositionLocalProvider(LocalBottomPadding provides 32.dp) {
-                        Box(Modifier.fillMaxWidth().fillMaxHeight(0.78f)) { Queue(state, engine) }
+                        Box(Modifier.fillMaxWidth().heightIn(max = (LocalWindowInfo.current.containerSize.height / LocalDensity.current.density * 0.78f).dp)) { Queue(state, engine) }
                     }
                 }
                 options?.let { TrackOptions(it, origin, state, forget) { options = null } }

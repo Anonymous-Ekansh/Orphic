@@ -660,119 +660,120 @@ import org.aura.core.*
         )
     }
 
-    LazyColumn(contentPadding = PaddingValues(start = Gut, end = Gut, top = 12.dp, bottom = bottomPad)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Heading("Queue", 27)
-                    if (state.queue.isNotEmpty()) Label("${state.index + 1} / ${state.queue.size}", p.sub, tabular = true)
-                }
-                if (state.queue.isNotEmpty()) {
-                    Box(
-                        Modifier
-                            .pressScale(target = 0.96f) {
-                                saveName = "Queue ${a.saved.playlists.size + 1}"
-                                saving = true
-                            }
-                            .glassCard(SegmentPos.Single, shape = EdgePill)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Symbol(Glyph.Add, tint = p.limeInk, size = 15.dp)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Save", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Tool(Glyph.Trash, "Clear queue", p.sub, 19.dp) { confirmClear = true }
-                }
+    val rows = rememberLazyListState(initialFirstVisibleItemIndex = state.index.coerceAtLeast(0))
+    Column(Modifier.padding(horizontal = Gut)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Heading("Queue", 25)
+                if (state.queue.isNotEmpty()) Label("Track ${state.index + 1} of ${state.queue.size}", tabular = true)
             }
-            Spacer(Modifier.height(14.dp))
-            if (state.queue.isEmpty()) Empty(Glyph.Queue, "Nothing queued", "Play a song or add one from its menu.")
+            if (state.queue.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .pressScale(target = 0.96f) {
+                            saveName = "Queue ${a.saved.playlists.size + 1}"
+                            saving = true
+                        }
+                        .glassCard(SegmentPos.Single, shape = EdgePill)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Symbol(Glyph.Add, tint = p.limeInk, size = 15.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Save", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                Tool(Glyph.Trash, "Clear queue", p.sub, 19.dp) { confirmClear = true }
+            }
         }
-        itemsIndexed(state.queue) { i, t ->
-            val sectionPos = when {
-                i == state.index -> SegmentPos.Single
-                i < state.index -> segmentPos(i, state.index)
-                else -> segmentPos(i - state.index - 1, (state.queue.size - state.index - 1).coerceAtLeast(1))
-            }
-            if (i == state.index) {
-                Spacer(Modifier.height(4.dp))
-                Caption("Now playing", p.limeInk)
-                Spacer(Modifier.height(8.dp))
-            } else if (i == state.index + 1) {
-                Spacer(Modifier.height(16.dp))
-                Caption("Up next")
-                Spacer(Modifier.height(8.dp))
-            }
-            val isDragged = draggedIndex == i
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .zIndex(if (isDragged) 2f else 0f)
-                    .graphicsLayer {
-                        if (isDragged) {
-                            translationY = dragOffset
-                            scaleX = 1.015f
-                            scaleY = 1.015f
-                        }
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (state.queue.size > 1) {
-                    val currentRowIndex by rememberUpdatedState(i)
-                    val moves = buildList {
-                        if (i > 0) add(CustomAccessibilityAction("Move up") { engine.move(i, i - 1); true })
-                        if (i < state.queue.lastIndex) add(CustomAccessibilityAction("Move down") { engine.move(i, i + 1); true })
-                    }
-                    Box(
-                        Modifier
-                            .size(32.dp, 52.dp)
-                            .semantics {
-                                contentDescription = "Drag to reorder ${t.title}"
-                                if (moves.isNotEmpty()) customActions = moves
+        Spacer(Modifier.height(14.dp))
+        if (state.queue.isEmpty()) Empty(Glyph.Queue, "Nothing queued", "Play a song or add one from its menu.")
+        LazyColumn(state = rows, contentPadding = PaddingValues(bottom = bottomPad)) {
+            itemsIndexed(state.queue) { i, t ->
+                val sectionPos = when {
+                    i == state.index -> SegmentPos.Single
+                    i < state.index -> segmentPos(i, state.index)
+                    else -> segmentPos(i - state.index - 1, (state.queue.size - state.index - 1).coerceAtLeast(1))
+                }
+                if (i == state.index) {
+                    Spacer(Modifier.height(4.dp))
+                    Caption("Now playing", p.limeInk)
+                    Spacer(Modifier.height(8.dp))
+                } else if (i == state.index + 1) {
+                    Spacer(Modifier.height(16.dp))
+                    Caption("Up next")
+                    Spacer(Modifier.height(8.dp))
+                }
+                val isDragged = draggedIndex == i
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (isDragged) 2f else 0f)
+                        .graphicsLayer {
+                            if (isDragged) {
+                                translationY = dragOffset
+                                scaleX = 1.015f
+                                scaleY = 1.015f
                             }
-                            .pointerInput(state.queue.size) {
-                                detectVerticalDragGestures(
-                                    onDragStart = {
-                                        draggedIndex = currentRowIndex
-                                        dragOffset = 0f
-                                    },
-                                    onDragEnd = {
-                                        draggedIndex = null
-                                        dragOffset = 0f
-                                    },
-                                    onDragCancel = {
-                                        draggedIndex = null
-                                        dragOffset = 0f
-                                    },
-                                    onVerticalDrag = { change, amount ->
-                                        change.consume()
-                                        val active = draggedIndex ?: return@detectVerticalDragGestures
-                                        dragOffset += amount
-                                        if (dragOffset > rowStepPx && active < state.queue.lastIndex) {
-                                            engine.move(active, active + 1)
-                                            draggedIndex = active + 1
-                                            dragOffset -= rowStepPx
-                                        } else if (dragOffset < -rowStepPx && active > 0) {
-                                            engine.move(active, active - 1)
-                                            draggedIndex = active - 1
-                                            dragOffset += rowStepPx
-                                        }
-                                    },
-                                )
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Symbol(Glyph.Drag, tint = if (isDragged) p.limeInk else p.sub.copy(alpha = 0.6f), size = 18.dp)
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.queue.size > 1) {
+                        val currentRowIndex by rememberUpdatedState(i)
+                        val moves = buildList {
+                            if (i > 0) add(CustomAccessibilityAction("Move up") { engine.move(i, i - 1); true })
+                            if (i < state.queue.lastIndex) add(CustomAccessibilityAction("Move down") { engine.move(i, i + 1); true })
+                        }
+                        Box(
+                            Modifier
+                                .size(32.dp, 52.dp)
+                                .semantics {
+                                    contentDescription = "Drag to reorder ${t.title}"
+                                    if (moves.isNotEmpty()) customActions = moves
+                                }
+                                .pointerInput(state.queue.size) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            draggedIndex = currentRowIndex
+                                            dragOffset = 0f
+                                        },
+                                        onDragEnd = {
+                                            draggedIndex = null
+                                            dragOffset = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggedIndex = null
+                                            dragOffset = 0f
+                                        },
+                                        onVerticalDrag = { change, amount ->
+                                            change.consume()
+                                            val active = draggedIndex ?: return@detectVerticalDragGestures
+                                            dragOffset += amount
+                                            if (dragOffset > rowStepPx && active < state.queue.lastIndex) {
+                                                engine.move(active, active + 1)
+                                                draggedIndex = active + 1
+                                                dragOffset -= rowStepPx
+                                            } else if (dragOffset < -rowStepPx && active > 0) {
+                                                engine.move(active, active - 1)
+                                                draggedIndex = active - 1
+                                                dragOffset += rowStepPx
+                                            }
+                                        },
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Symbol(Glyph.Drag, tint = if (isDragged) p.limeInk else p.sub.copy(alpha = 0.6f), size = 18.dp)
+                        }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        TrackRow(t, i == state.index, { engine.jump(i) }, pos = sectionPos, remove = { engine.remove(i) })
                     }
                 }
-                Box(Modifier.weight(1f)) {
-                    TrackRow(t, i == state.index, { engine.jump(i) }, pos = sectionPos, remove = { engine.remove(i) })
+                if (i != state.index && i != state.index - 1 && i < state.queue.lastIndex) {
+                    Spacer(Modifier.height(SegmentGap))
                 }
-            }
-            if (i != state.index && i != state.index - 1 && i < state.queue.lastIndex) {
-                Spacer(Modifier.height(SegmentGap))
             }
         }
     }

@@ -125,3 +125,9 @@ adb shell am start -n org.aura.player/.MainActivity
 4. Disconnect during a fresh search and confirm the provider notice. Reconnect and retry.
 
 For playback diagnostics, use `adb shell dumpsys media_session` and look for `org.aura.player`.
+
+## Interface refinements
+
+Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
+
+- The queue sheet wraps short lists and opens long queues at the current item.
