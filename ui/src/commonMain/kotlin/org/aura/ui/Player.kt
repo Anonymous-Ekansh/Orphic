@@ -326,7 +326,7 @@ private fun OrphicSeekBar(
                                 .padding(horizontal = 18.dp, vertical = 14.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            LyricsPanel(lyrics, lyricsLoading, state.elapsed, Modifier.fillMaxSize()) { seekMs ->
+                            LyricsPanel(lyrics, lyricsLoading, state.elapsed, s.lyricsSize, Modifier.fillMaxSize()) { seekMs ->
                                 if (state.seekable && state.duration > 0) engine.seek(seekMs)
                             }
                         }
@@ -658,6 +658,7 @@ private fun LyricsPanel(
     lyrics: Lyrics?,
     loading: Boolean,
     elapsed: Long,
+    size: LyricsSize,
     modifier: Modifier,
     onSeekLine: (Long) -> Unit,
 ) {
@@ -680,8 +681,8 @@ private fun LyricsPanel(
                         Text(
                             line.text,
                             color = if (active) p.limeInk else p.sub.copy(alpha = (0.85f - dist * 0.16f).coerceAtLeast(0.32f)),
-                            fontSize = if (active) 18.sp else 15.sp,
-                            lineHeight = if (active) 24.sp else 21.sp,
+                            fontSize = if (active) size.activeSp.sp else size.inactiveSp.sp,
+                            lineHeight = (if (active) size.activeSp + 6 else size.inactiveSp + 6).sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -694,7 +695,13 @@ private fun LyricsPanel(
             }
             lyrics != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 lyrics.lines.forEach {
-                    Text(it.text, color = p.ink.copy(alpha = 0.86f), fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.padding(vertical = 4.dp))
+                    Text(
+                        it.text,
+                        color = p.ink.copy(alpha = 0.86f),
+                        fontSize = size.inactiveSp.sp,
+                        lineHeight = (size.inactiveSp + 7).sp,
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
                 }
             }
             loading -> Column(

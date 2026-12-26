@@ -752,6 +752,7 @@ import org.aura.core.*
     var pickSpeed by remember { mutableStateOf(false) }
     var pickPitch by remember { mutableStateOf(false) }
     var pickQuality by remember { mutableStateOf(false) }
+    var pickLyricsSize by remember { mutableStateOf(false) }
     var pickSleep by remember { mutableStateOf(false) }
     var showSignal by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
@@ -821,6 +822,15 @@ import org.aura.core.*
     }
     if (showSignal) {
         SignalSheet(state.current, state.signal) { showSignal = false }
+    }
+    if (pickLyricsSize) {
+        OptionSheet(
+            title = "Lyrics text size",
+            items = LyricsSize.entries.map { it to it.label },
+            selected = s.lyricsSize,
+            onSelect = { sz -> a.change { it.copy(lyricsSize = sz) } },
+            onDismiss = { pickLyricsSize = false },
+        )
     }
     if (pickSleep) {
         OptionSheet(
@@ -916,8 +926,16 @@ import org.aura.core.*
                 title = "Inline lyrics preview",
                 subtitle = "Show the live line above track title.",
                 checked = s.inlineLyrics,
-                pos = SegmentPos.Last,
+                pos = SegmentPos.Middle,
                 onChange = { v -> a.change { it.copy(inlineLyrics = v) } },
+            )
+            SettingsValueRow(
+                icon = Glyph.Lyrics,
+                title = "Lyrics text size",
+                subtitle = "Adjust reading size in the lyrics view.",
+                value = s.lyricsSize.label,
+                pos = SegmentPos.Last,
+                onClick = { pickLyricsSize = true },
             )
         }
 

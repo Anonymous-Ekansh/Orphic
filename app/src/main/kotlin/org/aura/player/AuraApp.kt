@@ -48,7 +48,8 @@ class AuraApp : Application() {
                 single { http }
                 single { provider }
                 single { spotifyProvider }
-                single { LyricsClient(get(), System::currentTimeMillis) }
+                single { LyricsDiskCache(app.cacheDir.resolve("lyrics_cache.json")) }
+                single { LyricsClient(get(), System::currentTimeMillis, get<LyricsDiskCache>()) }
                 single {
                     Catalogue(
                         defaults = listOf(provider, spotifyProvider, get<LocalAudio>().library),

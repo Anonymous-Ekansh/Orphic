@@ -5,6 +5,7 @@ import io.ktor.client.engine.mock.*
 import io.ktor.client.plugins.*
 import io.ktor.http.*
 import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
 import kotlin.test.*
 
 class LyricsTest {
@@ -52,7 +53,7 @@ class LyricsTest {
         val client = HttpClient(engine) { install(HttpTimeout) }
         try {
             var now = 1_000_000L
-            val lyrics = LyricsClient(client) { now }
+            val lyrics = LyricsClient(client, { now })
             val track = Track("v1", "YouTube", "Kesariya (From \"Brahmastra\")", Artist("Arijit Singh"),
                 durationMs = 269_000L, availability = Availability.Stream)
             val result = assertNotNull(lyrics.forTrack(track))
@@ -66,6 +67,41 @@ class LyricsTest {
             assertEquals(2, requests)
         } finally {
             client.close()
+        }
+        Unit
+    }
+
+    @Test fun diskCacheServesLyricsOfflineAndEnforcesBound() = runBlocking {
+        val dir = Files.createTempDirectory("orphic-lyrics").toFile()
+        val file = dir.resolve("lyrics_cache.json")
+        try {
+            val cache = LyricsDiskCache(file, maxEntries = 2)
+            val l1 = Lyrics(listOf(LyricLine(1000L, "Hello")), synced = true)
+            val l2 = Lyrics(listOf(LyricLine(2000L, "World")), synced = true)
+            val l3 = Lyrics(listOf(LyricLine(3000L, "Third")), synced = true)
+            cache.put("YouTube:a", l1)
+            cache.put("YouTube:b", l2)
+            cache.put("YouTube:c", l3)
+            val reopened = LyricsDiskCache(file, maxEntries = 2)
+            assertEquals(2, reopened.count())
+            assertNull(reopened.get("YouTube:a"))
+            assertEquals(l2, reopened.get("YouTube:b"))
+            assertEquals(l3, reopened.get("YouTube:c"))
+
+            // Offline fallback returns cached lyrics even when network fails.
+            val failingClient = HttpClient(MockEngine { respond("", HttpStatusCode.ServiceUnavailable) }) {
+                install(HttpTimeout)
+            }
+            try {
+                val track = Track("b", "YouTube", "Song B", Artist("Artist"), availability = Availability.Stream)
+                val served = LyricsClient(failingClient, { 0L }, reopened).forTrack(track)
+                assertEquals(l2, served)
+            } finally {
+                failingClient.close()
+            }
+        } finally {
+            file.delete()
+            dir.delete()
         }
         Unit
     }

@@ -11,8 +11,15 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import kotlin.math.abs
 
+@kotlinx.serialization.Serializable
 data class LyricLine(val timeMs: Long?, val text: String)
+@kotlinx.serialization.Serializable
 data class Lyrics(val lines: List<LyricLine>, val synced: Boolean, val plain: String = "")
+
+interface LyricsCache {
+    fun get(key: String): Lyrics?
+    fun put(key: String, lyrics: Lyrics)
+}
 
 object LrcParser {
     private val stamp = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?]")
@@ -89,8 +96,12 @@ private fun cleanArtist(artist: String): String = artist
     .replace(Regex("""\s*\b(VEVO|Official)\b""", RegexOption.IGNORE_CASE), "")
     .trim().ifBlank { artist.trim() }
 
-/** Fetch synced lyrics for a track from LRCLIB on demand. Results stay in memory only. */
-class LyricsClient(private val client: HttpClient, private val now: () -> Long) {
+/** Fetch synced lyrics for a track from LRCLIB on demand with optional offline disk cache. */
+class LyricsClient(
+    private val client: HttpClient,
+    private val now: () -> Long,
+    private val diskCache: LyricsCache? = null,
+) {
     private data class Cached(val at: Long, val lyrics: Lyrics?)
     private val lock = Mutex()
     private val cache = linkedMapOf<String, Cached>()
@@ -105,7 +116,19 @@ class LyricsClient(private val client: HttpClient, private val now: () -> Long) 
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
+            diskCache?.get(key)?.let { cached ->
+                lock.withLock { cache[key] = Cached(now(), cached) }
+                return cached
+            }
             null
+        }
+        if (lyrics != null) {
+            runCatching { diskCache?.put(key, lyrics) }
+        } else {
+            diskCache?.get(key)?.let { cached ->
+                lock.withLock { cache[key] = Cached(now(), cached) }
+                return cached
+            }
         }
         lock.withLock {
             if (cache.size >= 32) cache.remove(cache.keys.first())

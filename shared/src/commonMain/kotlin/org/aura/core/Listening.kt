@@ -19,6 +19,13 @@ enum class AccentPreset(val label: String) {
 }
 
 @kotlinx.serialization.Serializable
+enum class LyricsSize(val label: String, val inactiveSp: Int, val activeSp: Int) {
+    Small("Compact", 13, 16),
+    Medium("Standard", 15, 18),
+    Large("Large", 17, 21),
+}
+
+@kotlinx.serialization.Serializable
 enum class PlayerStyle(val label: String) { Card("Card"), FullBleed("Full bleed") }
 
 enum class SleepTimer(val label: String, val minutes: Int?) {
@@ -79,6 +86,7 @@ data class Listening(
     val ambientGlow: Boolean = true,
     val glassBlur: Boolean = true,
     val inlineLyrics: Boolean = true,
+    val lyricsSize: LyricsSize = LyricsSize.Medium,
     val skipSilence: Boolean = false,
     val loudnessNormalization: Boolean = false,
     val playbackSpeed: Float = 1.0f,
