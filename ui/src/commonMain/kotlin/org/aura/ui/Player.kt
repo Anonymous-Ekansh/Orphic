@@ -122,7 +122,7 @@ private fun PlayerArt(track: Track, modifier: Modifier, shape: Shape = Rectangle
     }
 }
 
-@Composable internal fun MiniPlayer(state: Playback, engine: AudioEngine, expand: () -> Unit) {
+@Composable internal fun MiniPlayer(state: Playback, engine: AudioEngine, artwork: Modifier, expand: () -> Unit) {
     val p = O
     val track = state.current ?: return
     val motion = LocalMotion.current
@@ -139,7 +139,7 @@ private fun PlayerArt(track: Track, modifier: Modifier, shape: Shape = Rectangle
             Modifier.padding(start = 8.dp, end = if (hasNext) 2.dp else 8.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PlayerArt(track, Modifier.size(46.dp), RoundedCornerShape(12.dp))
+            PlayerArt(track, Modifier.size(46.dp).then(artwork), RoundedCornerShape(12.dp))
             Crossfade(track, Modifier.weight(1f).padding(horizontal = 11.dp),
                 animationSpec = tween(if (motion) 190 else 0), label = "miniTitle") {
                 TrackTitle(it, false, Modifier.fillMaxWidth())
@@ -268,7 +268,7 @@ private fun OrphicSeekBar(
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable internal fun NowPlaying(
     state: Playback, engine: AudioEngine, collapse: () -> Unit, queue: () -> Unit,
-    lyrics: Lyrics?, lyricsLoading: Boolean, related: List<Track>,
+    lyrics: Lyrics?, lyricsLoading: Boolean, related: List<Track>, artwork: Modifier,
 ) {
     val p = O
     val track = state.current ?: return
@@ -366,6 +366,7 @@ private fun OrphicSeekBar(
             val drag by animateFloatAsState(if (motion) pull.value.x else 0f,
                 if (pull.value == Offset.Zero && motion) spring(0.86f, 440f) else snap(), label = "bleedPan")
             Box(Modifier.fillMaxWidth().fillMaxHeight(0.68f)
+                .then(if (fullBleed) artwork else Modifier)
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
@@ -478,7 +479,7 @@ private fun OrphicSeekBar(
                                 }
                             }
                         } else {
-                            PlayerArt(track, Modifier.size(coverSize).graphicsLayer {
+                            PlayerArt(track, Modifier.size(coverSize).then(artwork).graphicsLayer {
                                 scaleX = coverScale
                                 scaleY = coverScale
                             }.shadow(14.dp, shape), shape)
@@ -747,7 +748,16 @@ private fun LyricsPanel(
                 }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val inset = maxHeight * 0.37f
-                    LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
+                    LazyColumn(state = list, modifier = Modifier.fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            val edge = if (following) 1f else (1f - 55.dp.toPx() / this.size.height.coerceAtLeast(1f)).coerceIn(0.6f, 1f)
+                            drawRect(Brush.verticalGradient(
+                                0f to Color.Transparent, 0.07f to Color.Black,
+                                (edge - 0.11f) to Color.Black, edge to Color.Transparent,
+                            ), blendMode = BlendMode.DstIn)
+                        },
                         contentPadding = PaddingValues(top = inset, bottom = maxHeight * 0.53f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         itemsIndexed(lyrics.lines) { index, line ->
@@ -782,7 +792,7 @@ private fun LyricsPanel(
                         }
                     }
                     if (!following) {
-                        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+                        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
                             .clip(EdgePill).background(p.lime).clickable { following = true }
                             .padding(horizontal = 18.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically) {

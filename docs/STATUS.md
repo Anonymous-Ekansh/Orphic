@@ -184,3 +184,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - New listeners can skip setup, choose a starting style and control listening history. Settings > Music preferences reopens the choices. The Home shelf uses actual catalogue results with provider attribution, local ranking and empty-state retry.
 
 - Swipe up on the left half for lyrics or the right half for queue. Pull the reader header down to exit. Full-bleed covers now pan and fade into the ambient layer. Skipping setup retains any history opt-out.
+
+- The same cover animates between dock and player when motion is enabled. Lyrics fade out before the follow control to keep its label clear.

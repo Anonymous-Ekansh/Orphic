@@ -48,7 +48,7 @@ internal val LocalActions = staticCompositionLocalOf<Actions> { error("No player
 internal val LocalBottomPadding = staticCompositionLocalOf { 96.dp }
 
 @Composable
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 fun Orphic(
     listening: Listening,
     change: ((Listening) -> Listening) -> Unit,
@@ -164,20 +164,26 @@ fun Orphic(
                             )
                     )
                 }
-                Box(Modifier.safeDrawingPadding().imePadding().widthIn(max = 760.dp).fillMaxSize().align(Alignment.TopCenter)) {
+                SharedTransitionLayout(Modifier.safeDrawingPadding().imePadding().widthIn(max = 760.dp).fillMaxSize().align(Alignment.TopCenter)) {
                     AnimatedContent(
                         targetState = full,
                         transitionSpec = {
                             if (effectiveMotion) {
-                                if (targetState) (fadeIn(tween(210)) + slideInVertically(tween(300)) { it / 3 }) togetherWith fadeOut(tween(180))
-                                else fadeIn(tween(200)) togetherWith (fadeOut(tween(190)) + slideOutVertically(tween(250)) { it / 3 })
+                                if (targetState) (fadeIn(tween(210)) + slideInVertically(tween(310)) { it / 7 }) togetherWith fadeOut(tween(180))
+                                else fadeIn(tween(200)) togetherWith (fadeOut(tween(190)) + slideOutVertically(tween(270)) { it / 7 })
                             }
                             else fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                         },
                         label = "playerShell",
                     ) { isFull ->
+                        val current = state.current
+                        val cover = if (effectiveMotion && current != null) Modifier.sharedElement(
+                            sharedContentState = rememberSharedContentState(current.provider to current.id),
+                            animatedVisibilityScope = this,
+                            boundsTransform = { _, _ -> tween(320) },
+                        ) else Modifier
                         if (isFull) {
-                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related)
+                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover)
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 AnimatedContent(
@@ -231,7 +237,7 @@ fun Orphic(
                                                 if (message != null) "OK" else "Retry",
                                                 if (message != null) dismiss else engine::toggle,
                                             )
-                                            MiniPlayer(state, engine) { expanded = true }
+                                            MiniPlayer(state, engine, cover) { expanded = true }
                                             Spacer(Modifier.height(8.dp))
                                             if (!settings) FloatingNavBar(
                                                 selected = tab,
