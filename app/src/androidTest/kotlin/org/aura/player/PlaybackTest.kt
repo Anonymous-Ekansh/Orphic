@@ -7,6 +7,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.*
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.http.*
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.*
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
@@ -18,6 +19,7 @@ import org.koin.core.context.unloadKoinModules
 import org.koin.dsl.module
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HttpsURLConnection
 import kotlin.math.sin
@@ -72,6 +74,7 @@ class PlaybackTest {
         server.start()
         val app = instrumentation.targetContext.applicationContext as AuraApp
         val original = app.youtube
+        val originalStreamHttp = app.streamHttpClient
         val http = HttpClient(MockEngine { request ->
             when (request.url.encodedPath) {
                 "/sw.js_data" -> respond("""["Cgt00000000000000000000000"]""")
@@ -94,6 +97,11 @@ class PlaybackTest {
         var activity: MainActivity? = null
         try {
             HttpsURLConnection.setDefaultSSLSocketFactory(trust.sslSocketFactory())
+            app.streamHttpClient = OkHttpClient.Builder()
+                .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager)
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build()
             loadKoinModules(fixtures)
             app.youtube = youtube
             val screen = instrumentation.startActivitySync(
@@ -139,6 +147,7 @@ class PlaybackTest {
         } finally {
             main { activity?.finish() }
             app.youtube = original
+            app.streamHttpClient = originalStreamHttp
             unloadKoinModules(fixtures)
             HttpsURLConnection.setDefaultSSLSocketFactory(previous)
             http.close()

@@ -733,6 +733,13 @@ class SpotifyProvider(
         failures.remove(track.id)
     }
 
+    /** Delegates a Media3 HTTP failure to the matched YouTube recording so fallback clients are used on retry. */
+    fun onStreamHttpError(track: Track, httpStatus: Int, urlExpired: Boolean) {
+        if (track.provider != name) return
+        matches[track.id]?.let { video -> youtube.onStreamHttpError(video, httpStatus, urlExpired) }
+        failures.remove(track.id)
+    }
+
     fun failure(trackId: String): StreamFailure? = failures[trackId]
 
     override fun notice(error: Throwable): String = when (error) {

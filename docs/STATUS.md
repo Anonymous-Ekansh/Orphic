@@ -33,6 +33,28 @@ Home, Search, Library and Queue share a floating frosted glass mini-player and p
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-26 (Phase 1 — Playback reliability fix)
+
+- Root-caused the intermittent `"This recording isn’t allowed to play here."` (`StreamFailure.Denied`) error across multiple songs by inspecting Orphic's resolver alongside YumaPlayer's fallback ladder, `StreamUrlCache`, and `StreamErrorRouter`, and probing live InnerTube client responses:
+  1. Orphic's primary fallback client (`IOS@19.29.1`) was returning HTTP `400` live, while `IOS@21.03.1` and `IOS@20.10.4` returned HTTP `206` with direct audio URLs and no `n`-parameter throttling.
+  2. `YouTubePlaybackResolver.formatUrl()` swallowed `n`-parameter deobfuscation failures via `.getOrDefault(patched)`, passing raw URLs that `googlevideo.com` rejects with HTTP `403`, and `getSignatureTimestamp()` was uncaught.
+  3. Any single-client CDN `probe()` HTTP `403`/`404`/`410`/`416` immediately aborted the entire client ladder as `StreamFailure.Denied`, with no per-`(videoId, client)` or global client cooldown.
+  4. `InnerTubeSession` pinned `visitorData` for 30 minutes with no invalidation or stale-token bot-check refresh; `isBotCheck()` only checked curly apostrophes (`’`).
+  5. `PlaybackService` used `DefaultHttpDataSource` (`HttpURLConnection`) while the resolver probed with Ktor `OkHttp`, only invalidated cached streams inside `AndroidEngine` (missed when backgrounded/UI closed), and didn't react to Wi-Fi ↔ cellular network switches (IP-bound `403`s).
+- **Fixes implemented:**
+  - Updated `IOS` to `21.03.1` and added `IOS_20` (`20.10.4`) ahead of legacy clients; normalized apostrophes in `isBotCheck()`.
+  - Added `InnerTubeSession.invalidateVisitor()`, `isVisitorOlderThan()`, and bounded **1-time** refresh on bot-check when the cached `visitorData` is already stale (`> 5 min`). Fresh-session bot challenges and all player-API refusals (`playabilityStatus` denials, HTTP `401/403/404/410/429/451` on `sw.js_data` and `/youtubei/v1/player`, `401`/`429`/`451` on probe, HTML challenges) remain strictly terminal.
+  - Added `PlaybackClientHealth` (10-min per-`(videoId, client)` backoff + 2-min global cooldown after 2 distinct videos fail within 60s, max 128 entries) and bounded CDN fallback (`MAX_CLIENT_ATTEMPTS = 3`) across healthy clients on `403/404/410/416` without probing extra formats on the same rejected client.
+  - Stopped swallowing `n`-parameter deobfuscation failures (`getOrNull()`); wrapped `getSignatureTimestamp()` in `runCatching`.
+  - Switched Media3 playback transport to `OkHttpDataSource.Factory(app.streamHttpClient)` (`androidx.media3:media3-datasource-okhttp:1.7.1`) matching the resolver's OkHttp TLS/HTTP2 stack.
+  - Added a service-side `Player.Listener` (handles HTTP failure invalidation & client cooldown even when the UI is closed) and a `ConnectivityManager.NetworkCallback` (clears IP-bound stream caches & invalidates `visitorData` when the active network changes).
+  - Added redacted `OrphicPlayback` diagnostic logging (`stage`, `provider`, `ref=*xxxx`, `client`, `itag`, `status`, `expired`, `failure` — never URLs, `visitorData`, headers, or response bodies).
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug :app:assembleDebugAndroidTest` → **42/42 deterministic tests passed** (5 new tests covering CDN 403 fallback, 3-attempt bound, stale `visitorData` single refresh, `onStreamHttpError` cooldown & `onNetworkChanged`, and global client cooldown).
+  - `./gradlew :shared:liveProviderTest` → **PASSED** (`25s`).
+  - `adb -s emulator-5580 shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner` → **OK (1 test, 20.046s)** with `OkHttpDataSource`; verified redacted `OrphicPlayback` log lines.
+  - Note: Phase 2 (Priority 1–6 feature parity gaps in `YUMA_FEATURE_GAP.md`) is queued next after Phase 1 verification.
+
 ### Results on 2026-12-26 (Glassmorphic redesign, Light theme, snow removal & feature gap study)
 
 - JDK 17 and SDK 35. All **37 deterministic tests** passed (`./gradlew :shared:jvmTest`, including `ListeningTest.legacyJsonWithSnowFieldLoadsCleanly` confirming backward compatibility with older `listening.json` files). Built `app/build/outputs/apk/debug/app-debug.apk`.

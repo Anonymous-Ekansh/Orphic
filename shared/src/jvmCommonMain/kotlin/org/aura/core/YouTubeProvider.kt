@@ -137,13 +137,14 @@ private data class TrackData(
 class YouTubeProvider(
     client: HttpClient,
     private val now: () -> Long,
+    private val diagnostics: ((String) -> Unit)? = null,
 ) : MusicProvider, RecommendationProvider {
     override val name = "YouTube"
     override val capabilities = setOf(Capability.Discover, Capability.Search, Capability.Collections, Capability.Playback)
 
     private val service: YoutubeService
     private val innerTube = InnerTubeSession(client, now)
-    private val playback = YouTubePlaybackResolver(client, innerTube, now)
+    private val playback = YouTubePlaybackResolver(client, innerTube, now, diagnostics = diagnostics)
     private val searchLock = Mutex()
     private val streamLock = Mutex()
     private val sessions = LinkedHashMap<String, SearchSession>()
@@ -427,7 +428,13 @@ class YouTubeProvider(
         if (!VIDEO_ID.matches(id)) return null
         return streamLock.withLock {
             val cached = data[id]
-            if (!force && cached != null && cached.stream.expiresAtMs > now() + 120_000L) {
+            val current = now()
+            if (
+                !force &&
+                cached != null &&
+                cached.stream.expiresAtMs > current + 120_000L &&
+                !isStreamUrlExpired(cached.stream.url, current, marginMs = 120_000L)
+            ) {
                 failures.remove(id)
                 return@withLock cached.stream
             }
@@ -457,6 +464,33 @@ class YouTubeProvider(
         if (track.provider != name) return
         data.remove(track.id)
         failures.remove(track.id)
+    }
+
+    /**
+     * Records a Media3 HTTP failure against the cached stream for [videoId]. Discards the cached
+     * URL and, for non-expired CDN rejections, cools down that client so the next resolve tries
+     * a healthy fallback client.
+     */
+    fun onStreamHttpError(videoId: String, httpStatus: Int, urlExpired: Boolean) {
+        val removed = data.remove(videoId)?.stream
+        failures.remove(videoId)
+        if (!urlExpired && removed != null && httpStatus in RETRYABLE_CDN_STATUSES) {
+            playback.clientHealth.markFailed(videoId, removed.client, httpStatus)
+            if (innerTube.isVisitorOlderThan(5 * 60_000L)) {
+                innerTube.invalidateVisitor()
+            }
+            diagnostics?.invoke("stage=media3_mark ref=*${videoId.takeLast(4)} client=${removed.client} status=$httpStatus")
+        }
+    }
+
+    /**
+     * Clears cached IP-bound stream URLs and marks visitorData stale when the active network
+     * interface changes (e.g. Wi-Fi <-> cellular) so subsequent loads avoid IP-mismatch 403s.
+     */
+    fun onNetworkChanged() {
+        data.clear()
+        innerTube.invalidateVisitor()
+        diagnostics?.invoke("stage=network_changed cleared=streams,visitor")
     }
 
     override suspend fun related(track: Track): List<Track> {

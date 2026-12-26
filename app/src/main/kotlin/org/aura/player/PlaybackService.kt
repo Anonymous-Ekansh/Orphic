@@ -2,15 +2,19 @@ package org.aura.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -27,19 +31,22 @@ import org.aura.core.BROWSER_USER_AGENT
 import org.aura.core.SpotifyProvider
 import org.aura.core.StreamFailure
 import org.aura.core.Track
+import org.aura.core.YouTubeProvider
+import java.util.concurrent.atomic.AtomicReference
 
 class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
+    private var connectivity: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val lastNetworkId = AtomicReference<String?>(null)
 
     override fun onCreate() {
         super.onCreate()
         val app = application as AuraApp
         val youtube = app.youtube
         val spotify = app.spotify
-        // Each resolved stream carries the User-Agent of the InnerTube client that issued it.
-        val http = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(8000)
-            .setReadTimeoutMs(15000)
+        // Use the same OkHttp TLS/HTTP2 stack as the resolver probe so Media3 requests match.
+        val http = OkHttpDataSource.Factory(app.streamHttpClient)
         val direct = DefaultDataSource.Factory(this, http)
         // Resolve each remote track when Media3 opens it. YouTube links and Spotify
         // metadata both resolve on demand to a fresh audio stream URL.
@@ -92,6 +99,48 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        // Handle HTTP stream failures inside the service so caches and client cooldowns stay
+        // accurate even when the UI activity is stopped or backgrounded.
+        player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                val item = player.currentMediaItem ?: return
+                val extras = item.mediaMetadata.extras
+                val provider = extras?.getString("provider").orEmpty()
+                val trackId = extras?.getString("trackId") ?: return
+                val info = error.failedHttpInfo(System.currentTimeMillis())
+                Log.w(
+                    "OrphicPlayback",
+                    "stage=media3 provider=$provider ref=*${trackId.takeLast(4)} code=${error.errorCode} http=${info?.status ?: "-"} expired=${info?.urlExpired ?: "-"}",
+                )
+                if (info == null) return
+                when (provider) {
+                    YouTubeProvider.NAME -> youtube.onStreamHttpError(trackId, info.status, info.urlExpired)
+                    SpotifyProvider.NAME -> spotify.onStreamHttpError(
+                        Track(
+                            id = trackId,
+                            provider = SpotifyProvider.NAME,
+                            title = item.mediaMetadata.title?.toString().orEmpty(),
+                            artist = Artist(item.mediaMetadata.artist?.toString().orEmpty()),
+                            availability = Availability.Stream,
+                        ),
+                        info.status,
+                        info.urlExpired,
+                    )
+                }
+            }
+        })
+        connectivity = getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val id = network.toString()
+                val previous = lastNetworkId.getAndSet(id)
+                if (previous != null && previous != id) {
+                    youtube.onNetworkChanged()
+                }
+            }
+        }
+        networkCallback = callback
+        runCatching { connectivity?.registerDefaultNetworkCallback(callback) }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
@@ -156,6 +205,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        networkCallback?.let { callback ->
+            runCatching { connectivity?.unregisterNetworkCallback(callback) }
+        }
+        networkCallback = null
         session.player.release()
         session.release()
         super.onDestroy()

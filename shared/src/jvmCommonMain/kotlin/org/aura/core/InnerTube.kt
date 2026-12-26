@@ -84,11 +84,22 @@ internal object YtClients {
 
     val IOS = YtClient(
         name = "IOS",
-        version = "19.29.1",
+        version = "21.03.1",
         clientId = "5",
-        userAgent = "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
+        userAgent = "com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
         osName = "iOS",
-        osVersion = "17.5.1.21F90",
+        osVersion = "18.3.2.22D82",
+        deviceMake = "Apple",
+        deviceModel = "iPhone16,2",
+    )
+
+    val IOS_20 = YtClient(
+        name = "IOS",
+        version = "20.10.4",
+        clientId = "5",
+        userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        osName = "iOS",
+        osVersion = "18.3.2.22D82",
         deviceMake = "Apple",
         deviceModel = "iPhone16,2",
     )
@@ -204,6 +215,7 @@ internal object YtClients {
 
     val FALLBACK = listOf(
         IOS,
+        IOS_20,
         MOBILE,
         ANDROID_MUSIC,
         IOS_MUSIC,
@@ -226,9 +238,9 @@ internal object InnerTubeJson {
     }
 
     fun isBotCheck(status: String, reason: String): Boolean {
-        val text = reason.lowercase()
-        return text.contains("not a bot") || text.contains("confirm you’re not") || text.contains("unusual traffic") ||
-            text.contains("automated") || text.contains("not a robot") || text.contains("verify you’re human")
+        val text = reason.lowercase().replace('’', '\'')
+        return text.contains("not a bot") || text.contains("confirm you're not") || text.contains("unusual traffic") ||
+            text.contains("automated") || text.contains("not a robot") || text.contains("verify you're human")
     }
 
     /**
@@ -424,10 +436,27 @@ class InnerTubeSession(
     private val lock = Mutex()
     @Volatile private var cachedVisitor: Pair<String, Long>? = null
 
-    suspend fun visitorData(): String {
-        cachedVisitor?.takeIf { now() - it.second < VISITOR_TTL_MS }?.let { return it.first }
+    /**
+     * Clears the cached visitorData only if it still matches [failedToken] (or unconditionally
+     * when [failedToken] is null) so concurrent callers don't discard a freshly fetched token.
+     */
+    fun invalidateVisitor(failedToken: String? = null) {
+        val current = cachedVisitor ?: return
+        if (failedToken == null || current.first == failedToken) {
+            cachedVisitor = null
+        }
+    }
+
+    /** True when the currently cached visitor token has exceeded [maxAgeMs]. */
+    fun isVisitorOlderThan(maxAgeMs: Long): Boolean {
+        val current = cachedVisitor ?: return false
+        return now() - current.second >= maxAgeMs
+    }
+
+    suspend fun visitorData(forceRefresh: Boolean = false): String {
+        if (!forceRefresh) cachedVisitor?.takeIf { now() - it.second < VISITOR_TTL_MS }?.let { return it.first }
         return lock.withLock {
-            cachedVisitor?.takeIf { now() - it.second < VISITOR_TTL_MS }?.let { return@withLock it.first }
+            if (!forceRefresh) cachedVisitor?.takeIf { now() - it.second < VISITOR_TTL_MS }?.let { return@withLock it.first }
             val fetched = try {
                 fetchVisitorData()
             } catch (cancel: CancellationException) {

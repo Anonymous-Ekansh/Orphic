@@ -7,6 +7,79 @@ import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
+import java.util.concurrent.ConcurrentHashMap
+
+/** CDN statuses that indicate a client/token/edge failure rather than a player API refusal. */
+val RETRYABLE_CDN_STATUSES = setOf(403, 404, 410, 416)
+
+private const val FAILED_CLIENT_BACKOFF_MS = 10 * 60_000L
+private const val GLOBAL_CLIENT_WINDOW_MS = 60_000L
+private const val GLOBAL_CLIENT_COOLDOWN_MS = 2 * 60_000L
+private const val GLOBAL_CLIENT_THRESHOLD = 2
+private const val MAX_CLIENT_ATTEMPTS = 3
+private const val STALE_VISITOR_REFRESH_MS = 5 * 60_000L
+
+/** Extracts the `expire` timestamp in epoch milliseconds from a YouTube stream URL, if present. */
+fun extractStreamExpireMs(url: String): Long? =
+    Regex("[?&]expire=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()?.times(1000L)
+
+/** Returns true if the URL carries an `expire` timestamp that has passed or is within [marginMs]. */
+fun isStreamUrlExpired(url: String, nowMs: Long, marginMs: Long = 60_000L): Boolean {
+    val exp = extractStreamExpireMs(url) ?: return false
+    return exp <= nowMs + marginMs
+}
+
+/**
+ * Tracks temporary per-(videoId, client) and short global client cooldowns after CDN errors
+ * (e.g. 403/404/410/416) so retries and subsequent songs skip a failing client cleanly.
+ */
+class PlaybackClientHealth(private val now: () -> Long) {
+    private val failedPerVideo = ConcurrentHashMap<String, Long>()
+    private val recentByClient = ConcurrentHashMap<String, MutableMap<String, Long>>()
+    private val globalCooldownUntil = ConcurrentHashMap<String, Long>()
+
+    private fun key(videoId: String, clientKey: String) = "$videoId\u0000$clientKey"
+
+    fun markFailed(videoId: String, clientKey: String, httpStatus: Int) {
+        if (httpStatus !in RETRYABLE_CDN_STATUSES || clientKey.isBlank()) return
+        val current = now()
+        failedPerVideo[key(videoId, clientKey)] = current + FAILED_CLIENT_BACKOFF_MS
+        if (failedPerVideo.size > 128) {
+            failedPerVideo.entries.removeIf { it.value <= current }
+            while (failedPerVideo.size > 128) {
+                val oldest = failedPerVideo.entries.minByOrNull { it.value }?.key ?: break
+                failedPerVideo.remove(oldest)
+            }
+        }
+        val bucket = recentByClient.computeIfAbsent(clientKey) { ConcurrentHashMap() }
+        bucket.entries.removeIf { current - it.value > GLOBAL_CLIENT_WINDOW_MS }
+        bucket[videoId] = current
+        if (bucket.size >= GLOBAL_CLIENT_THRESHOLD) {
+            globalCooldownUntil[clientKey] = current + GLOBAL_CLIENT_COOLDOWN_MS
+            bucket.clear()
+        }
+    }
+
+    fun isBlocked(videoId: String, clientKey: String): Boolean {
+        val current = now()
+        val globalUntil = globalCooldownUntil[clientKey]
+        if (globalUntil != null) {
+            if (globalUntil > current) return true
+            globalCooldownUntil.remove(clientKey)
+        }
+        val entryKey = key(videoId, clientKey)
+        val until = failedPerVideo[entryKey] ?: return false
+        if (until > current) return true
+        failedPerVideo.remove(entryKey)
+        return false
+    }
+
+    fun clear() {
+        failedPerVideo.clear()
+        recentByClient.clear()
+        globalCooldownUntil.clear()
+    }
+}
 
 /** A validated audio stream URL with the request headers of the client that issued it. */
 data class ResolvedStream(
@@ -16,56 +89,135 @@ data class ResolvedStream(
     val itag: Int,
     val client: String,
 ) {
-    override fun toString() = "ResolvedStream(itag=$itag)"
+    override fun toString() = "ResolvedStream(itag=$itag, client=$client)"
 }
 
 /**
  * Resolves full-length audio through YouTube's InnerTube player, using a fresh visitor
- * session, a client fallback ladder and a Range probe before a URL is handed to Media3.
+ * session, a bounded client fallback ladder with per-client failure backoff, and a Range
+ * probe before a URL is handed to Media3.
  * NewPipeExtractor is used only to decipher signed/n-throttled URLs when needed.
  */
 class YouTubePlaybackResolver(
     private val http: HttpClient,
     private val session: InnerTubeSession,
     private val now: () -> Long,
+    val clientHealth: PlaybackClientHealth = PlaybackClientHealth(now),
+    private val diagnostics: ((String) -> Unit)? = null,
 ) {
+    private fun log(stage: String, videoId: String, client: String = "-", status: Int? = null, itag: Int? = null, failure: StreamFailure? = null) {
+        val sink = diagnostics ?: return
+        val ref = videoId.takeLast(4)
+        sink("stage=$stage ref=*$ref client=$client status=${status ?: "-"} itag=${itag ?: "-"} failure=${failure?.name ?: "-"}")
+    }
+
     suspend fun resolve(videoId: String): ResolvedStream {
-        val visitor = session.visitorData()
+        val initialVisitorAgeStale = session.isVisitorOlderThan(STALE_VISITOR_REFRESH_MS)
+        var visitor = session.visitorData()
+        var visitorRefreshed = false
         var signatureTimestamp: Int? = null
-        // Only an affirmative player response with unusable format data permits fallback.
-        // A refusal, challenge, missing recording or transport error ends this attempt.
-        for (client in listOf(YtClients.VISIONOS) + YtClients.FALLBACK) {
-            if (client.useSignatureTimestamp && signatureTimestamp == null) {
-                signatureTimestamp = YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId)
+        var sigTimestampChecked = false
+
+        val allClients = listOf(YtClients.VISIONOS) + YtClients.FALLBACK
+        val orderedClients = allClients.filterNot { clientHealth.isBlocked(videoId, clientKey(it)) }
+            .ifEmpty { throw ProviderFailureException(StreamFailure.Denied) }
+
+        var attempts = 0
+        var lastFailure: StreamFailure? = null
+
+        for (client in orderedClients) {
+            if (attempts >= MAX_CLIENT_ATTEMPTS) break
+            val label = clientKey(client)
+            if (client.useSignatureTimestamp && !sigTimestampChecked) {
+                sigTimestampChecked = true
+                signatureTimestamp = runCatching {
+                    YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId)
+                }.onFailure {
+                    log("sig_ts", videoId, label, failure = classifyFailure(it))
+                }.getOrNull()
             }
-            val response = session.player(videoId, client, visitor, signatureTimestamp)
-            val (status, reason) = InnerTubeJson.playabilityStatus(response)
-            InnerTubeJson.classifyPlayability(status, reason)?.let { throw ProviderFailureException(it) }
+
+            var response = session.player(videoId, client, visitor, signatureTimestamp)
+            var (status, reason) = InnerTubeJson.playabilityStatus(response)
+            var playabilityFailure = InnerTubeJson.classifyPlayability(status, reason)
+
+            // Only refresh a bot-challenged visitorData token ONCE when it was already stale
+            // (>5 min old). A fresh-session bot challenge remains terminal.
+            if (
+                playabilityFailure != null &&
+                InnerTubeJson.isBotCheck(status, reason) &&
+                initialVisitorAgeStale &&
+                !visitorRefreshed
+            ) {
+                visitorRefreshed = true
+                session.invalidateVisitor(visitor)
+                visitor = session.visitorData(forceRefresh = true)
+                log("visitor_refresh", videoId, label, failure = playabilityFailure)
+                response = session.player(videoId, client, visitor, signatureTimestamp)
+                val retryStatus = InnerTubeJson.playabilityStatus(response)
+                status = retryStatus.first
+                reason = retryStatus.second
+                playabilityFailure = InnerTubeJson.classifyPlayability(status, reason)
+            }
+
+            if (playabilityFailure != null) {
+                log("player", videoId, label, failure = playabilityFailure)
+                throw ProviderFailureException(playabilityFailure)
+            }
             val returnedId = (response["videoDetails"] as? JsonObject)?.let { InnerTubeJson.str(it, "videoId") }
-            if (returnedId != null && returnedId != videoId) throw ProviderFailureException(StreamFailure.Missing)
+            if (returnedId != null && returnedId != videoId) {
+                log("player_mismatch", videoId, label, failure = StreamFailure.Missing)
+                throw ProviderFailureException(StreamFailure.Missing)
+            }
             val formats = InnerTubeJson.audioFormats(response)
-            if (formats.isEmpty()) throw ProviderFailureException(StreamFailure.NoAudio)
+            if (formats.isEmpty()) {
+                log("formats_empty", videoId, label, failure = StreamFailure.NoAudio)
+                throw ProviderFailureException(StreamFailure.NoAudio)
+            }
+
             val headers = client.mediaHeaders()
+            var candidateUrlFound = false
             for (format in formats) {
                 val url = formatUrl(videoId, format, client) ?: continue
                 if (!url.startsWith("https://")) continue
                 val expiry = expiryAt(response, url)
                 if (expiry <= now() + 5_000L) continue
-                probe(url, headers)
-                return ResolvedStream(url, headers, expiry, format.itag, "${client.name}@${client.version}")
+                candidateUrlFound = true
+                attempts++
+                val probeResult = probe(url, headers, videoId, label, format.itag)
+                if (probeResult == null) {
+                    log("probe_ok", videoId, label, status = 206, itag = format.itag)
+                    return ResolvedStream(url, headers, expiry, format.itag, label)
+                }
+                val (httpStatus, failure) = probeResult
+                if (httpStatus != null && httpStatus in RETRYABLE_CDN_STATUSES) {
+                    clientHealth.markFailed(videoId, label, httpStatus)
+                    lastFailure = failure
+                    // Do not probe more formats on the same rejected client; try next healthy client.
+                    break
+                }
+                throw ProviderFailureException(failure)
+            }
+            if (!candidateUrlFound && lastFailure == null) {
+                lastFailure = StreamFailure.NoAudio
             }
         }
-        throw ProviderFailureException(StreamFailure.NoAudio)
+        throw ProviderFailureException(lastFailure ?: StreamFailure.NoAudio)
     }
+
+    private fun clientKey(client: YtClient) = "${client.name}@${client.version}"
 
     private fun formatUrl(videoId: String, format: InnerTubeJson.AudioFormat, client: YtClient): String? {
         val direct = format.url
         if (direct != null) {
             val patched = patchClientVersion(direct, client.version)
             if (!Regex("[?&]n=[^&]+").containsMatchIn(patched)) return patched
+            // Never return an un-deobfuscated `n` parameter URL; googlevideo rejects it with HTTP 403.
             return runCatching {
                 YoutubeJavaScriptPlayerManager.getUrlWithThrottlingParameterDeobfuscated(videoId, patched)
-            }.getOrDefault(patched)
+            }.onFailure {
+                log("cipher_n", videoId, clientKey(client), itag = format.itag, failure = classifyFailure(it))
+            }.getOrNull()
         }
         val cipher = format.cipher ?: return null
         return runCatching {
@@ -77,18 +229,27 @@ class YouTubePlaybackResolver(
             val withSignature = patchClientVersion(rawUrl, client.version)
                 .let { appendQueryParameter(it, paramName, deobfuscated) }
             YoutubeJavaScriptPlayerManager.getUrlWithThrottlingParameterDeobfuscated(videoId, withSignature)
+        }.onFailure {
+            log("cipher", videoId, clientKey(client), itag = format.itag, failure = classifyFailure(it))
         }.getOrNull()
     }
 
     private fun expiryAt(root: JsonObject, url: String): Long {
-        val fromUrl = Regex("[?&]expire=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()?.times(1000L)
+        val fromUrl = extractStreamExpireMs(url)
         val fromApi = InnerTubeJson.expiresInSeconds(root)?.let { now() + it * 1000L }
         val expiry = listOfNotNull(fromUrl, fromApi).minOrNull() ?: (now() + 30 * 60_000L)
         return expiry - 60_000L
     }
 
-    private suspend fun probe(url: String, headers: Map<String, String>) {
-        try {
+    /** Returns null when playable, or (httpStatus?, failure) when probe rejected the stream. */
+    private suspend fun probe(
+        url: String,
+        headers: Map<String, String>,
+        videoId: String,
+        clientLabel: String,
+        itag: Int,
+    ): Pair<Int?, StreamFailure>? {
+        return try {
             http.prepareGet(url) {
                 headers.forEach { (key, value) -> header(key, value) }
                 header(HttpHeaders.Range, "bytes=0-1")
@@ -99,16 +260,24 @@ class YouTubePlaybackResolver(
                 }
             }.execute { response ->
                 val code = response.status.value
-                if (code != 200 && code != 206) throw ProviderFailureException(httpFailure(code))
+                if (code != 200 && code != 206) {
+                    val failure = httpFailure(code)
+                    log("probe", videoId, clientLabel, status = code, itag = itag, failure = failure)
+                    return@execute code to failure
+                }
                 val type = response.headers[HttpHeaders.ContentType].orEmpty().lowercase()
                 if (!type.startsWith("audio/") && type.substringBefore(';') != "application/octet-stream") {
-                    throw ProviderFailureException(StreamFailure.NoAudio)
+                    log("probe_type", videoId, clientLabel, status = code, itag = itag, failure = StreamFailure.NoAudio)
+                    return@execute null to StreamFailure.NoAudio
                 }
+                null
             }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
-            throw ProviderFailureException(classifyFailure(error))
+            val failure = classifyFailure(error)
+            log("probe_err", videoId, clientLabel, itag = itag, failure = failure)
+            null to failure
         }
     }
 }

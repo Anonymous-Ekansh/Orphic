@@ -34,7 +34,7 @@ class PlaybackPolicyTest {
                 if (calls == 1) respond(visitor)
                 else respond("""{"playabilityStatus":{"status":"$status","reason":"$reason"}}""")
             }.use { http ->
-                val provider = YouTubeProvider(http) { 0 }
+                val provider = YouTubeProvider(http, { 0 })
                 assertNull(provider.resolveStream(id))
                 assertEquals(failure, provider.failure(id))
                 assertEquals(2, calls)
@@ -43,9 +43,9 @@ class PlaybackPolicyTest {
         }
     }
 
-    @Test fun refusalAtAnyHttpStageIsTerminal() = runBlocking {
+    @Test fun refusalAtAnyPlayerOrSessionHttpStageIsTerminal() = runBlocking {
         for (code in listOf(401, 403, 404, 410, 429, 451)) {
-            for (stage in 1..3) {
+            for (stage in 1..2) {
                 var calls = 0
                 client {
                     calls++
@@ -55,14 +55,163 @@ class PlaybackPolicyTest {
                         else -> respond(allowed)
                     }
                 }.use { http ->
-                    val provider = YouTubeProvider(http) { 0 }
+                    val provider = YouTubeProvider(http, { 0 })
                     assertNull(provider.resolveStream(id))
                     assertEquals(stage, calls)
-                    val expected = if (code == 401 && stage < 3) StreamFailure.SignIn else httpFailure(code)
+                    val expected = if (code == 401) StreamFailure.SignIn else httpFailure(code)
                     assertEquals(expected, provider.failure(id))
                 }
             }
         }
+        // Legal (451), auth (401) and rate-limit (429) probe responses stay terminal too.
+        for (code in listOf(401, 429, 451)) {
+            var calls = 0
+            client {
+                calls++
+                when (calls) {
+                    1 -> respond(visitor)
+                    2 -> respond(allowed)
+                    else -> respond("private response", HttpStatusCode.fromValue(code))
+                }
+            }.use { http ->
+                val provider = YouTubeProvider(http, { 0 })
+                assertNull(provider.resolveStream(id))
+                assertEquals(3, calls)
+                assertEquals(httpFailure(code), provider.failure(id))
+            }
+        }
+    }
+
+    @Test fun cdn403FallsBackAcrossBoundedClientsNeverSameClientFormat() = runBlocking {
+        var probes = 0
+        var players = 0
+        val logs = mutableListOf<String>()
+        client { request ->
+            when (request.url.encodedPath) {
+                "/sw.js_data" -> respond(visitor)
+                "/youtubei/v1/player" -> {
+                    players++
+                    respond(allowed)
+                }
+                "/a" -> {
+                    probes++
+                    if (probes == 1) respond("", HttpStatusCode.Forbidden)
+                    else respond("ok", HttpStatusCode.PartialContent, headersOf("Content-Type", "audio/webm"))
+                }
+                else -> error("Unexpected same-client format fallback to ${request.url.encodedPath}")
+            }
+        }.use { http ->
+            val provider = YouTubeProvider(http, { 0 }) { logs += it }
+            val stream = assertNotNull(provider.resolveStream(id))
+            assertEquals("IOS@21.03.1", stream.client)
+            assertEquals(2, players)
+            assertEquals(2, probes)
+            assertTrue(logs.none { it.contains("private") || it.contains("media.invalid") || it.contains("Cgt000") })
+        }
+    }
+
+    @Test fun cdn403AcrossAllBoundedClientsStopsAfterThreeAttempts() = runBlocking {
+        var probes = 0
+        var players = 0
+        client { request ->
+            when (request.url.encodedPath) {
+                "/sw.js_data" -> respond(visitor)
+                "/youtubei/v1/player" -> {
+                    players++
+                    respond(allowed)
+                }
+                "/a" -> {
+                    probes++
+                    respond("", HttpStatusCode.Forbidden)
+                }
+                else -> error("Unexpected format fallback")
+            }
+        }.use { http ->
+            val provider = YouTubeProvider(http, { 0 })
+            assertNull(provider.resolveStream(id))
+            assertEquals(StreamFailure.Denied, provider.failure(id))
+            assertEquals(3, players)
+            assertEquals(3, probes)
+        }
+    }
+
+    @Test fun staleVisitorRefreshesOnceOnBotCheck() = runBlocking {
+        var time = 0L
+        var swCalls = 0
+        var players = 0
+        client { request ->
+            when (request.url.encodedPath) {
+                "/sw.js_data" -> {
+                    swCalls++
+                    respond("""["Cgt0000000000000000000000$swCalls"]""")
+                }
+                "/youtubei/v1/player" -> {
+                    players++
+                    if (players == 2) respond("""{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}""")
+                    else respond(allowed)
+                }
+                "/a" -> respond("ok", HttpStatusCode.PartialContent, headersOf("Content-Type", "audio/webm"))
+                else -> error("Unexpected request")
+            }
+        }.use { http ->
+            val provider = YouTubeProvider(http, { time })
+            assertNotNull(provider.resolveStream(id))
+            // Advance past stale threshold (5 min) while still under 30 min TTL.
+            time = 6 * 60_000L
+            assertNotNull(provider.resolveStream(id, force = true))
+            assertEquals(2, swCalls)
+            assertEquals(3, players)
+        }
+    }
+
+    @Test fun media3HttpErrorCoolsDownClientAndNetworkChangeClearsCache() = runBlocking {
+        var time = 10_000L
+        var swCalls = 0
+        var players = 0
+        client { request ->
+            when (request.url.encodedPath) {
+                "/sw.js_data" -> {
+                    swCalls++
+                    respond("""["Cgt0000000000000000000000$swCalls"]""")
+                }
+                "/youtubei/v1/player" -> {
+                    players++
+                    respond(allowed)
+                }
+                "/a" -> respond("ok", HttpStatusCode.PartialContent, headersOf("Content-Type", "audio/webm"))
+                else -> error("Unexpected request")
+            }
+        }.use { http ->
+            val provider = YouTubeProvider(http, { time })
+            val first = assertNotNull(provider.resolveStream(id))
+            assertEquals("VISIONOS@0.1", first.client)
+            // Simulate Media3 reporting a non-expired 403 -> next resolve skips VISIONOS.
+            provider.onStreamHttpError(id, httpStatus = 403, urlExpired = false)
+            val second = assertNotNull(provider.resolveStream(id))
+            assertEquals("IOS@21.03.1", second.client)
+            assertEquals(2, players)
+            // Network switch clears cached stream and visitor token.
+            provider.onNetworkChanged()
+            assertNotNull(provider.resolveStream(id))
+            assertEquals(2, swCalls)
+        }
+    }
+
+    @Test fun globalClientCooldownActivatesAfterTwoDistinctVideos() {
+        var time = 0L
+        val health = PlaybackClientHealth { time }
+        health.markFailed("video000001", "VISIONOS@0.1", 403)
+        assertTrue(health.isBlocked("video000001", "VISIONOS@0.1"))
+        assertFalse(health.isBlocked("video000002", "VISIONOS@0.1"))
+        health.markFailed("video000002", "VISIONOS@0.1", 403)
+        assertTrue(health.isBlocked("video000003", "VISIONOS@0.1"))
+        // After 2-minute global cooldown expires, unrelated video is unblocked while failed ones stay blocked.
+        time = 2 * 60_000L + 1L
+        assertFalse(health.isBlocked("video000003", "VISIONOS@0.1"))
+        assertTrue(health.isBlocked("video000001", "VISIONOS@0.1"))
+        // After 10-minute per-video backoff expires, video000001 is unblocked.
+        time = 10 * 60_000L + 1L
+        assertFalse(health.isBlocked("video000001", "VISIONOS@0.1"))
     }
 
     @Test fun mismatchedIdAndHtmlChallengeAreNeverPlayed() = runBlocking {
@@ -75,7 +224,7 @@ class PlaybackPolicyTest {
                     else -> respond("<html>sign in</html>", headers = headersOf("Content-Type", "text/html"))
                 }
             }.use { http ->
-                val provider = YouTubeProvider(http) { 0 }
+                val provider = YouTubeProvider(http, { 0 })
                 assertNull(provider.resolveStream(id))
                 assertEquals(if (mismatch) 2 else 3, calls)
             }
@@ -91,7 +240,7 @@ class PlaybackPolicyTest {
                 "/a" -> {
                     assertEquals("bytes=0-1", request.headers[HttpHeaders.Range])
                     when (++probes) {
-                        2 -> respond("", HttpStatusCode.Forbidden)
+                        2 -> respond("", HttpStatusCode.fromValue(451))
                         3 -> respond("", HttpStatusCode.BadGateway)
                         else -> respond("ok", HttpStatusCode.PartialContent, headersOf("Content-Type", "audio/webm"))
                     }
@@ -99,7 +248,7 @@ class PlaybackPolicyTest {
                 else -> error("Unexpected format fallback")
             }
         }.use { http ->
-            val provider = YouTubeProvider(http) { 0 }
+            val provider = YouTubeProvider(http, { 0 })
             val stream = assertNotNull(provider.resolveStream(id))
             assertFalse(stream.toString().contains("private"))
             assertSame(stream, provider.resolveStream(id))
@@ -131,7 +280,7 @@ class PlaybackPolicyTest {
                 else -> error("Unexpected media request")
             }
         }.use { http ->
-            val youtube = YouTubeProvider(http) { 0 }
+            val youtube = YouTubeProvider(http, { 0 })
             val spotify = SpotifyProvider(http, youtube) { 0 }
             val track = Track("sample", spotify.name, "Calibration", Artist("Aura"), durationMs = 10000,
                 availability = Availability.Stream)
@@ -153,7 +302,7 @@ class PlaybackPolicyTest {
         client {
             if (++calls == 1) respond(visitor) else respond("", HttpStatusCode.Forbidden)
         }.use { http ->
-            val youtube = YouTubeProvider(http) { 0 }
+            val youtube = YouTubeProvider(http, { 0 })
             val page = Catalogue(listOf(youtube)).load("Calibration")
             assertTrue(page.tracks.isEmpty())
             assertTrue(page.notice.orEmpty().contains(StreamFailure.Denied.message))
