@@ -160,7 +160,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private var loading: Job? = null
     private var lyricJob: Job? = null
     private var relatedJob: Job? = null
-    private var opened: MusicCollection? = null
+    private val collectionParents = ArrayDeque<Feed>()
+    private val opened get() = feed.value.collection
 
     private val store = ListeningStore(app.filesDir.resolve("listening.json"))
     private val writes = Mutex()
@@ -358,12 +359,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun search(query: String) = find(query, null, feed.value.source, feed.value.filter)
 
     fun selectSource(source: String?) {
-        opened = null
         find(feed.value.query, null, source, if (source == local.library.name) SearchFilter.Songs else feed.value.filter)
     }
 
     fun selectFilter(filter: SearchFilter) {
-        opened = null
         find(feed.value.query, null, feed.value.source, filter)
     }
 
@@ -386,8 +385,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun openCollection(item: MusicCollection) {
         searching?.cancel()
-        opened = item
         val current = feed.value
+        if (current.collection != item) collectionParents.addLast(current)
         feed.value = current.copy(
             heading = item.title, collection = item, tracks = emptyList(), collections = emptyList(),
             next = emptyMap(), notice = null, loading = true,
@@ -399,12 +398,18 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun closeCollection() {
-        opened = null
-        find(feed.value.query, null, feed.value.source, feed.value.filter)
+        searching?.cancel()
+        val parent = collectionParents.removeLastOrNull()
+        if (parent == null || parent.loading && parent.collection == null) {
+            find(feed.value.query, null, feed.value.source, feed.value.filter)
+        } else {
+            feed.value = parent.copy(loading = false)
+            if (parent.loading) openCollection(requireNotNull(parent.collection))
+        }
     }
 
     private fun find(query: String, previous: Feed?, source: String?, filter: SearchFilter) {
-        opened = null
+        collectionParents.clear()
         searching?.cancel()
         feed.value = (previous ?: Feed(query, filter = filter, source = source)).copy(loading = true)
         searching = viewModelScope.launch {

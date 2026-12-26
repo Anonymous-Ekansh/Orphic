@@ -201,11 +201,11 @@ import org.aura.core.*
     val p = O
     val focus = LocalFocusManager.current
     val a = LocalActions.current
-    val scroll = rememberLazyListState()
+    val resultsScroll = key(feed.query, feed.source, feed.filter) { rememberLazyListState() }
+    val scroll = if (feed.collection == null) resultsScroll else key(feed.collection?.url) { rememberLazyListState() }
     val bottomPad = LocalBottomPadding.current
     val title = feed.heading
     val landing = home && title == null
-    LaunchedEffect(feed.query, feed.source, feed.filter, title) { scroll.scrollToItem(0) }
     fun play(track: Track) {
         focus.clearFocus()
         if (!home && feed.query.isNotBlank()) a.change { it.rememberedSearch(feed.query) }

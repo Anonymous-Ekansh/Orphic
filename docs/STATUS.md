@@ -145,3 +145,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Search retains previous query shortcuts and adds mood browsing. Collection results use a two- to four-column artwork grid with source labels.
 
 - The navigation indicator follows taps or a horizontal drag across the dock, respects reading direction and snaps with motion disabled.
+
+- Back from a collection restores the parent results and keeps the search list position. Nested pages return to the enclosing collection.
