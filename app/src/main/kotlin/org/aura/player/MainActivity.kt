@@ -1,10 +1,6 @@
 package org.aura.player
 
 import android.app.Application
-import android.app.SearchManager
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.provider.MediaStore
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -20,9 +16,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.aura.core.*
 import org.aura.ui.Aura
-import org.aura.ui.RecordingOptions
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -38,41 +35,19 @@ class MainActivity : ComponentActivity() {
             val feed by model.feed.collectAsStateWithLifecycle()
             val library by model.library.collectAsStateWithLifecycle()
             val message by model.message.collectAsStateWithLifecycle()
+            val lyrics by model.lyrics.collectAsStateWithLifecycle()
+            val lyricsLoading by model.lyricsLoading.collectAsStateWithLifecycle()
+            val related by model.related.collectAsStateWithLifecycle()
             var expanded by remember { mutableStateOf(false) }
-            var selected by remember { mutableStateOf<Track?>(null) }
-            selected?.let { track ->
-                RecordingOptions(track, model.musicBrainz::videoFor,
-                    dismiss = { selected = null },
-                    watch = {
-                        selected = null
-                        model.engine.pauseForHandoff()
-                        startActivity(Intent(this, VideoActivity::class.java).putExtra("videoId", it.id))
-                    },
-                    handoff = { playInMusicApp(track) })
-            }
             BackHandler(expanded) { expanded = false }
-            Aura(feed, model.sources, model::selectSource, model::search, model::moreResults, { selected = it },
+            Aura(
+                feed, model.sources, model::selectSource, model::selectFilter,
+                model::search, model::moreResults, model::openCollection, model::closeCollection,
                 library, playback, model.engine, expanded, { expanded = it },
                 { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
-                message, { model.message.value = null })
-        }
-    }
-
-    private fun playInMusicApp(track: Track): Boolean {
-        val play = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
-            putExtra(MediaStore.EXTRA_MEDIA_TITLE, track.title)
-            putExtra(MediaStore.EXTRA_MEDIA_ARTIST, track.artist.name)
-            putExtra(SearchManager.QUERY, "${track.artist.name} ${track.title}")
-        }
-        return try {
-            startActivity(play)
-            model.engine.pauseForHandoff()
-            true
-        } catch (_: ActivityNotFoundException) {
-            false
-        } catch (_: SecurityException) {
-            false
+                lyrics, lyricsLoading, related,
+                message, { model.message.value = null },
+            )
         }
     }
 
@@ -83,35 +58,128 @@ class MainActivity : ComponentActivity() {
 }
 
 class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
-    val musicBrainz by inject<MusicBrainz>()
     private val local by inject<LocalAudio>()
     private val catalogue by inject<Catalogue>()
+    private val lyricsClient by inject<LyricsClient>()
+    private val youtube by inject<YouTubeProvider>()
     val sources = catalogue.providers.map { it.name }
     val engine = AndroidEngine(app, viewModelScope, catalogue.providers)
     val feed = MutableStateFlow(Feed(loading = true))
-    private var searching: Job? = null
     val library = MutableStateFlow(Page(emptyList()))
     val message = MutableStateFlow<String?>(null)
+    val lyrics = MutableStateFlow<Lyrics?>(null)
+    val lyricsLoading = MutableStateFlow(false)
+    val related = MutableStateFlow<List<Track>>(emptyList())
+    private var searching: Job? = null
     private var loading: Job? = null
+    private var lyricJob: Job? = null
+    private var relatedJob: Job? = null
+    private var opened: MusicCollection? = null
 
-    init { search("") }
+    init {
+        search("")
+        observeNowPlaying()
+    }
 
-    fun search(query: String) = find(query, null)
+    private fun observeNowPlaying() {
+        viewModelScope.launch {
+            engine.state
+                .map { it.current?.let { track -> track.provider + ":" + track.id } }
+                .distinctUntilChanged()
+                .collect {
+                    lyricJob?.cancel()
+                    relatedJob?.cancel()
+                    lyrics.value = null
+                    related.value = emptyList()
+                    lyricsLoading.value = false
+                    val track = engine.state.value.current ?: return@collect
+                    val target = if (track.durationMs > 0) track else {
+                        track.copy(durationMs = engine.state.value.duration)
+                    }
+                    lyricsLoading.value = true
+                    lyricJob = launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) { lyricsClient.forTrack(target) }
+                            lyrics.value = result
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                        } finally {
+                            if (isActive) lyricsLoading.value = false
+                        }
+                    }
+                    if (track.provider == youtube.name) {
+                        relatedJob = launch {
+                            val result = try {
+                                withContext(Dispatchers.IO) { youtube.related(track) }
+                            } catch (cancel: CancellationException) {
+                                throw cancel
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                            related.value = result
+                        }
+                    }
+                }
+        }
+    }
 
-    fun selectSource(source: String?) = find(feed.value.query, null, source)
+    fun search(query: String) = find(query, null, feed.value.source, feed.value.filter)
+
+    fun selectSource(source: String?) {
+        opened = null
+        find(feed.value.query, null, source, feed.value.filter)
+    }
+
+    fun selectFilter(filter: SearchFilter) {
+        opened = null
+        find(feed.value.query, null, feed.value.source, filter)
+    }
 
     fun moreResults() {
         val current = feed.value
-        if (!current.loading && current.next.isNotEmpty()) find(current.query, current)
+        if (current.loading) return
+        val item = opened
+        if (item != null) {
+            if (current.next.isEmpty()) return
+            searching?.cancel()
+            feed.value = current.copy(loading = true)
+            searching = viewModelScope.launch {
+                val page = withContext(Dispatchers.IO) { catalogue.open(item, current) }
+                feed.value = page.copy(query = current.query, filter = current.filter, source = current.source)
+            }
+            return
+        }
+        if (current.next.isNotEmpty()) find(current.query, current, current.source, current.filter)
     }
 
-    private fun find(query: String, previous: Feed?, source: String? = feed.value.source) {
+    fun openCollection(item: MusicCollection) {
         searching?.cancel()
-        feed.value = (previous ?: Feed(query, source = source)).copy(loading = true)
+        opened = item
+        val current = feed.value
+        feed.value = current.copy(
+            heading = item.title, tracks = emptyList(), collections = emptyList(),
+            next = emptyMap(), notice = null, loading = true,
+        )
         searching = viewModelScope.launch {
-            if (query.isNotBlank() && previous == null) delay(450)
+            val page = withContext(Dispatchers.IO) { catalogue.open(item, null) }
+            feed.value = page.copy(query = current.query, filter = current.filter, source = current.source)
+        }
+    }
+
+    fun closeCollection() {
+        opened = null
+        find(feed.value.query, null, feed.value.source, feed.value.filter)
+    }
+
+    private fun find(query: String, previous: Feed?, source: String?, filter: SearchFilter) {
+        opened = null
+        searching?.cancel()
+        feed.value = (previous ?: Feed(query, filter = filter, source = source)).copy(loading = true)
+        searching = viewModelScope.launch {
+            if (query.isNotBlank() && previous == null) delay(350)
             feed.value = withContext(Dispatchers.IO) {
-                catalogue.load(query, previous, source) { partial ->
+                catalogue.load(query, previous, source, filter) { partial ->
                     withContext(Dispatchers.Main.immediate) { feed.value = partial }
                 }
             }
@@ -120,14 +188,18 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun refresh() {
         load(0)
-        if (feed.value.source == local.library.name) search(feed.value.query)
+        val current = feed.value
+        if (current.heading == null && (current.source == local.library.name || (current.source == null && current.query.isNotBlank()))) {
+            find(current.query, null, current.source, current.filter)
+        }
     }
+
     fun more() { library.value.next?.let(::load) }
 
     private fun load(offset: Int) {
         loading?.cancel()
         loading = viewModelScope.launch {
-            val page = withContext(Dispatchers.IO) { local.library.browse("", offset) }
+            val page = withContext(Dispatchers.IO) { local.library.browse("", offset, SearchFilter.Songs) }
             library.value = if (offset == 0) page else page.copy(tracks = library.value.tracks + page.tracks)
         }
     }
@@ -138,7 +210,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             val failed = withContext(Dispatchers.IO) { uris.count { !local.add(it) } }
             if (failed > 0) message.value = "Couldn’t import $failed audio file(s). Check format and file access."
             refresh()
-            if (feed.value.source == null && feed.value.query.isNotBlank()) search(feed.value.query)
         }
     }
 
@@ -146,9 +217,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { local.forget(track.id) }
             refresh()
-            if (feed.value.source == null && feed.value.query.isNotBlank()) search(feed.value.query)
         }
     }
 
-    override fun onCleared() = engine.close()
+    override fun onCleared() {
+        lyricJob?.cancel()
+        relatedJob?.cancel()
+        engine.close()
+    }
 }

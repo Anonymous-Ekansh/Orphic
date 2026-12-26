@@ -14,21 +14,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import org.aura.core.*
 
 @Composable
 internal fun Discover(feed: Feed, sources: List<String>, selectSource: (String?) -> Unit,
+                      selectFilter: (SearchFilter) -> Unit,
                       search: (String) -> Unit, more: () -> Unit,
-                      chooseRecording: (Track) -> Unit,
+                      openCollection: (MusicCollection) -> Unit, closeCollection: () -> Unit,
                       state: Playback, engine: AudioEngine) {
     val focus = LocalFocusManager.current
     val scroll = rememberLazyListState()
-    LaunchedEffect(feed.query, feed.source) { scroll.scrollToItem(0) }
+    LaunchedEffect(feed.query, feed.source, feed.filter) { scroll.scrollToItem(0) }
     val playlist = Playlist("Discover", feed.tracks)
     fun play(track: Track) {
         focus.clearFocus()
@@ -48,7 +52,7 @@ internal fun Discover(feed: Feed, sources: List<String>, selectSource: (String?)
             }
             OutlinedTextField(feed.query, search, Modifier.fillMaxWidth().padding(vertical = 16.dp),
                 singleLine = true, shape = RoundedCornerShape(18.dp),
-                placeholder = { Text("Search music and artists", color = Sub) },
+                placeholder = { Text("Search songs, albums and artists", color = Sub) },
                 leadingIcon = { Symbol(Glyph.Search, "Search", Sub) },
                 trailingIcon = {
                     if (feed.query.isNotEmpty()) IconButton({ search(""); focus.clearFocus() }) {
@@ -60,6 +64,17 @@ internal fun Discover(feed: Feed, sources: List<String>, selectSource: (String?)
                 colors = OutlinedTextFieldDefaults.colors(
                     unfocusedContainerColor = Panel, focusedContainerColor = Panel, unfocusedBorderColor = Color.Transparent
                 ))
+            if (feed.source != "Device") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(SearchFilter.entries) { filter ->
+                        FilterChip(selected = feed.filter == filter, onClick = {
+                            focus.clearFocus()
+                            selectFilter(filter)
+                        }, label = { Text(filter.label) }, shape = CircleShape)
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(listOf(null) + sources) { name ->
                     FilterChip(selected = feed.source == name, onClick = { selectSource(name) },
@@ -67,9 +82,8 @@ internal fun Discover(feed: Feed, sources: List<String>, selectSource: (String?)
                 }
             }
             val online = when (feed.source) {
-                null -> "Audius"
-                "Device", "Musopen" -> null
-                "Netlabels" -> "Internet Archive"
+                null -> "YouTube and Spotify"
+                "Device" -> null
                 else -> feed.source
             }
             Text(online?.let { "Search terms go to $it." } ?: "Search stays on this device.",
@@ -82,49 +96,94 @@ internal fun Discover(feed: Feed, sources: List<String>, selectSource: (String?)
                 }
             }
         }
-        if (feed.query.isBlank()) {
+        if (feed.query.isBlank() && feed.heading == null && feed.filter == SearchFilter.Songs) {
             val feature = feed.tracks.firstOrNull { it.availability == Availability.Stream }
             if (feature != null) item { Spotlight(feature) { play(feature) } }
             if (feed.source != "Device") item {
-                val classical = feed.source == "Musopen"
-                Heading(if (classical) "Explore composers" else "Try a search", 21,
-                    Modifier.padding(top = 20.dp, bottom = 6.dp))
+                Heading("Try a search", 21, Modifier.padding(top = 20.dp, bottom = 6.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val suggestions = if (classical) listOf("Bach", "Mozart", "Beethoven", "Schubert", "Brahms", "Grieg")
-                        else listOf("Lo-fi", "Hip hop", "Pop", "House", "Indie", "Ambient", "Rock", "Jazz")
+                    val suggestions = listOf(
+                        "Hindi hits", "English hits", "Bollywood", "Punjabi",
+                        "Pop", "Lo-fi", "Arijit Singh", "Ed Sheeran",
+                    )
                     items(suggestions) { name ->
                         SuggestionChip(onClick = { search(name) }, label = { Text(name) }, shape = CircleShape)
                     }
                 }
             }
         }
-        item {
-            Heading(if (feed.query.isBlank()) "Discover" else "Search results", 24,
-                Modifier.padding(top = 18.dp, bottom = 4.dp))
-            if (feed.source == null) {
-                val detail = if (feed.query.isBlank()) "Trending on Audius" else "Audius, your device and Musopen"
-                Text(detail, fontSize = 13.sp, color = Sub, lineHeight = 18.sp)
-            } else if (feed.source == "Netlabels") {
-                Text("Independent releases by artist, album or genre", fontSize = 13.sp, color = Sub)
-            } else if (feed.source == "MusicBrainz") {
-                Text("Catalog matches. Choose a result for official listening links.", fontSize = 13.sp, color = Sub)
+        val heading = feed.heading
+        if (heading != null) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ closeCollection() }) { Text("← Back") }
+                    Column(Modifier.weight(1f)) {
+                        Heading(heading, 24)
+                        val source = feed.source.orEmpty()
+                        val count = if (feed.tracks.isNotEmpty()) "${feed.tracks.size}${if (feed.next.isNotEmpty()) "+" else ""} songs" else ""
+                        Label(listOf(count, source).filter(String::isNotBlank).joinToString(" · "), Sub)
+                    }
+                    if (feed.tracks.isNotEmpty()) TextButton({
+                        engine.play(Playlist(heading, feed.tracks), feed.tracks.first())
+                    }) { Text("Play all") }
+                }
             }
-            if (feed.tracks.isEmpty() && !feed.loading && feed.notice == null) {
-                Text("No matches in these collections. Try another title or artist.", Modifier.padding(vertical = 24.dp))
+        } else item {
+            Heading(when {
+                feed.query.isBlank() && feed.filter == SearchFilter.Songs -> "Discover"
+                feed.query.isBlank() -> feed.filter.label
+                else -> "Search results"
+            }, 24, Modifier.padding(top = 18.dp, bottom = 4.dp))
+            val detail = when {
+                feed.query.isBlank() && feed.filter == SearchFilter.Songs -> "Popular music on YouTube and Spotify"
+                feed.query.isBlank() -> "Type a name to search ${feed.filter.label.lowercase()}."
+                feed.source == null -> "YouTube Music, Spotify and your device"
+                feed.source == "Device" -> "Your imported audio"
+                else -> "Songs from ${feed.source}"
+            }
+            Text(detail, fontSize = 13.sp, color = Sub, lineHeight = 18.sp)
+            if (feed.tracks.isEmpty() && feed.collections.isEmpty() && !feed.loading && feed.notice == null) {
+                Text(
+                    if (feed.query.isBlank()) "Search for a song, album or artist."
+                    else "No matches. Try another title or artist.",
+                    Modifier.padding(vertical = 24.dp),
+                )
+            }
+        }
+        items(feed.collections, key = { "c:" + it.provider + ":" + it.url }) { item ->
+            CollectionRow(item) {
+                focus.clearFocus()
+                openCollection(item)
             }
         }
         items(feed.tracks, key = { it.provider + ":" + it.id }) { track ->
             TrackRow(track, state.current?.id == track.id && state.current?.provider == track.provider,
-                { if (track.recording != null) chooseRecording(track) else play(track) }) {
-                if (track.recording != null) {
-                    TextButton({ chooseRecording(track) }) { Text("Listen") }
-                } else if (track.availability != Availability.MetadataOnly) {
+                { play(track) }) {
+                if (track.availability != Availability.MetadataOnly) {
                     IconButton({ engine.append(track) }) { Symbol(Glyph.Add, "Add to queue", Sub) }
                 }
             }
         }
         if (feed.next.isNotEmpty()) item {
             TextButton(more, enabled = !feed.loading) { Text("Load more") }
+        }
+    }
+}
+
+@Composable
+private fun CollectionRow(item: MusicCollection, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp))) {
+            Artwork(item.title, Modifier.fillMaxSize())
+            item.artwork?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(item.title, color = Ink, maxLines = 1, fontWeight = FontWeight.SemiBold,
+                overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+            val count = if (item.trackCount > 0) " · ${item.trackCount} songs" else ""
+            val subtitle = listOf(item.kind.label, item.subtitle).filter(String::isNotBlank).joinToString(" · ")
+            Text(subtitle + count, color = Sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

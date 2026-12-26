@@ -2,28 +2,78 @@ package org.aura.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.aura.core.Album
+import org.aura.core.Artist
+import org.aura.core.Availability
+import org.aura.core.BROWSER_USER_AGENT
+import org.aura.core.SpotifyProvider
+import org.aura.core.StreamFailure
+import org.aura.core.Track
 
 class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
 
     override fun onCreate() {
         super.onCreate()
+        val app = application as AuraApp
+        val youtube = app.youtube
+        val spotify = app.spotify
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent("Aura/0.2 (Android music player)")
+            .setUserAgent(BROWSER_USER_AGENT)
             .setConnectTimeoutMs(8000)
-            .setReadTimeoutMs(12000)
-        val media = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http))
+            .setReadTimeoutMs(15000)
+            .setAllowCrossProtocolRedirects(true)
+        val direct = DefaultDataSource.Factory(this, http)
+        // Resolve each remote track when Media3 opens it. YouTube links and Spotify
+        // metadata both resolve on demand to a fresh audio stream URL.
+        val resolving = ResolvingDataSource.Factory(direct) { spec ->
+            val uri = spec.uri
+            when {
+                uri.scheme == "aura" && uri.host == "youtube" -> {
+                    val id = uri.lastPathSegment.orEmpty()
+                    val url = runBlocking(Dispatchers.IO) { youtube.resolveId(id) }
+                    if (url == null) {
+                        throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
+                    }
+                    spec.buildUpon().setUri(Uri.parse(url)).setKey(url).build()
+                }
+                uri.scheme == "aura" && uri.host == "spotify" -> {
+                    val id = uri.lastPathSegment.orEmpty()
+                    val track = Track(
+                        id = id,
+                        provider = SpotifyProvider.NAME,
+                        title = uri.getQueryParameter("title").orEmpty(),
+                        artist = Artist(uri.getQueryParameter("artist").orEmpty().ifBlank { "Spotify" }),
+                        album = uri.getQueryParameter("album")?.let { Album(it) },
+                        durationMs = uri.getQueryParameter("duration")?.toLongOrNull() ?: 0L,
+                        artwork = uri.getQueryParameter("artwork"),
+                        availability = Availability.Stream,
+                    )
+                    val url = runBlocking(Dispatchers.IO) { spotify.resolve(track) }
+                    if (url == null) {
+                        throw StreamException(spotify.failure(id) ?: StreamFailure.NoMatch)
+                    }
+                    spec.buildUpon().setUri(Uri.parse(url)).setKey(url).build()
+                }
+                else -> spec
+            }
+        }
+        val media = DefaultMediaSourceFactory(resolving)
             .setLoadErrorHandlingPolicy(StreamPolicy())
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(media)
@@ -45,7 +95,12 @@ class PlaybackService : MediaSessionService() {
                     if (controller.packageName != packageName) emptyList()
                     else mediaItems.mapNotNull { item ->
                         val uri = item.requestMetadata.mediaUri ?: return@mapNotNull null
-                        if (uri.scheme != "content" && uri.scheme != "https") return@mapNotNull null
+                        val allowed = when (uri.scheme) {
+                            "content", "https" -> true
+                            "aura" -> uri.host in setOf("youtube", "spotify") && !uri.lastPathSegment.isNullOrEmpty()
+                            else -> false
+                        }
+                        if (!allowed) return@mapNotNull null
                         item.buildUpon().setUri(uri).build()
                     }
                 )

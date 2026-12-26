@@ -10,19 +10,22 @@ android {
         applicationId = "org.aura.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
-        val contact = providers.gradleProperty("auraSupportEmail").get()
-        require(contact.matches(Regex("[a-zA-Z0-9_.+-]+@[a-zA-Z0-9.-]+")))
-        buildConfigField("String", "SUPPORT_EMAIL", "\"$contact\"")
+        versionCode = 4
+        versionName = "0.4.0"
     }
-    buildFeatures {
-        compose = true
-        buildConfig = true
-    }
+    buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    packaging {
+        resources.excludes += setOf(
+            "META-INF/DEPENDENCIES",
+            "META-INF/LICENSE*",
+            "META-INF/NOTICE*",
+            "META-INF/AL2.0",
+            "META-INF/LGPL2.1",
+        )
     }
 }
 kotlin { jvmToolchain(17) }

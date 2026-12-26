@@ -6,12 +6,6 @@ data class Artist(val name: String)
 data class Album(val title: String, val artwork: String? = null)
 data class Credit(val page: String, val license: String? = null, val licenseUrl: String? = null)
 
-// A provider grants a specific recording, never a title or another provider's ID.
-class StreamRef internal constructor(val provider: String, val id: String, internal val url: String)
-
-// A catalogue entry can offer a user-initiated handoff, never a Media3 URI.
-data class Recording(val video: Boolean, val version: String? = null)
-
 data class Track(
     val id: String,
     val provider: String,
@@ -22,21 +16,47 @@ data class Track(
     val artwork: String? = album?.artwork,
     val availability: Availability = Availability.MetadataOnly,
     val credit: Credit? = null,
-    internal val stream: StreamRef? = null,
-    val recording: Recording? = null,
 )
 enum class Availability { Local, Stream, MetadataOnly }
-data class Playlist(val name: String, val tracks: List<Track>)
-data class Page(val tracks: List<Track>, val next: Int? = null, val notice: String? = null)
 
-enum class Capability { Discover, Search, Playback }
+enum class SearchFilter(val label: String) { Songs("Songs"), Albums("Albums"), Playlists("Playlists"), Artists("Artists") }
+
+enum class CollectionKind(val label: String) { Album("Album"), Playlist("Playlist"), Artist("Artist") }
+
+data class MusicCollection(
+    val id: String,
+    val provider: String,
+    val kind: CollectionKind,
+    val title: String,
+    val subtitle: String = "",
+    val artwork: String? = null,
+    val url: String,
+    val trackCount: Long = -1,
+)
+
+enum class Capability { Discover, Search, Collections, Playback }
 
 interface MusicProvider {
     val capabilities: Set<Capability>
     val name: String
-    suspend fun browse(query: String, offset: Int): Page
-    fun resolve(track: Track): String?
+    suspend fun browse(query: String, offset: Int, filter: SearchFilter = SearchFilter.Songs): Page
+    /** Resolve the exact selected track to a playable URL. Never match another recording by title. */
+    suspend fun resolve(track: Track): String?
+    suspend fun collection(item: MusicCollection, offset: Int): Page = Page()
+    /** Drop a cached stream link so the next resolve fetches a fresh one. */
+    fun invalidate(track: Track) {}
+    /** Turn a failure into a specific notice for the user. */
+    fun notice(error: Throwable): String = when (error) {
+        is ProviderFailureException -> "$name: ${error.failure.message}"
+        else -> "$name is unavailable. Check your connection and retry."
+    }
 }
+
+/** Optional provider of related tracks for the current selection. */
+interface RecommendationProvider { suspend fun related(track: Track): List<Track> }
+
+data class Playlist(val name: String, val tracks: List<Track>)
+data class Page(val tracks: List<Track> = emptyList(), val collections: List<MusicCollection> = emptyList(), val next: Int? = null, val notice: String? = null)
 
 fun List<Track>.page(query: String, offset: Int, limit: Int = 24): Page {
     val terms = query.trim().split(' ').filter(String::isNotEmpty)
@@ -44,23 +64,23 @@ fun List<Track>.page(query: String, offset: Int, limit: Int = 24): Page {
         val text = listOfNotNull(track.title, track.artist.name, track.album?.title).joinToString(" ")
         terms.all { text.contains(it, ignoreCase = true) }
     }.drop(offset).take(limit + 1).toList()
-    return Page(matches.take(limit), if (matches.size > limit) offset + limit else null)
+    return Page(matches.take(limit), next = if (matches.size > limit) offset + limit else null)
 }
 
-data class QueueEntry(val track: Track, val uri: String)
-data class PlayQueue(val items: List<QueueEntry>, val startIndex: Int)
+data class PlayQueue(val items: List<Track>, val startIndex: Int)
 
+fun Track.isPlayableWith(providers: Map<String, MusicProvider>): Boolean =
+    availability != Availability.MetadataOnly &&
+        Capability.Playback in (providers[provider]?.capabilities ?: emptySet())
+
+/** Queue building never resolves streams. Resolution happens on demand for the exact track. */
 fun Playlist.resolveQueue(providers: Map<String, MusicProvider>, start: Track): PlayQueue? {
-    val entries = tracks.mapNotNull { track -> track.resolveWith(providers) }
-    val index = entries.indexOfFirst { it.track == start }
+    val entries = tracks.filter { it.isPlayableWith(providers) }
+    val index = entries.indexOf(start)
     return if (index < 0) null else PlayQueue(entries, index)
 }
 
-fun Track.resolveWith(providers: Map<String, MusicProvider>): QueueEntry? {
-    val source = providers[provider] ?: return null
-    if (availability == Availability.MetadataOnly || Capability.Playback !in source.capabilities) return null
-    return source.resolve(this)?.let { QueueEntry(this, it) }
-}
+enum class Repeat { Off, All, One }
 
 data class Playback(
     val queue: List<Track> = emptyList(),
@@ -70,6 +90,8 @@ data class Playback(
     val elapsed: Long = 0,
     val duration: Long = 0,
     val seekable: Boolean = false,
+    val shuffle: Boolean = false,
+    val repeat: Repeat = Repeat.Off,
     val error: String? = null,
 ) {
     val current get() = queue.getOrNull(index)
@@ -83,4 +105,6 @@ interface AudioEngine {
     fun remove(index: Int)
     fun toggle()
     fun seek(positionMs: Long)
+    fun shuffle()
+    fun repeat()
 }

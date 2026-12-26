@@ -15,8 +15,6 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <activity android:name=".VideoActivity" android:exported="false"
-            android:configChanges="orientation|screenSize|smallestScreenSize"/>
         <service android:name=".PlaybackService" android:exported="false"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>

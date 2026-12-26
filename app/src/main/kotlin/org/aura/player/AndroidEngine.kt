@@ -26,6 +26,7 @@ class AndroidEngine(
     private var player: MediaController? = null
     private var ticker: Job? = null
     private var pending: (() -> Unit)? = null
+    private val freshRetries = mutableSetOf<String>()
     private val connection = MediaController.Builder(
         context, SessionToken(context, ComponentName(context, PlaybackService::class.java))
     ).buildAsync()
@@ -53,8 +54,44 @@ class AndroidEngine(
 
     override fun onEvents(player: Player, events: Player.Events) = sync()
 
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        freshRetries.clear()
+        prefetchNext()
+    }
+
+    private fun key(track: Track) = track.provider + ":" + track.id
+
+    // A refused stream URL often only means the signed link expired. Refresh the link once;
+    // never loop on recordings the provider explicitly restricts.
+    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+        sync()
+        val track = playback.value.current ?: return
+        if (error.httpStatus() == 403 && freshRetries.add(key(track))) {
+            sources[track.provider]?.invalidate(track)
+            player?.apply {
+                prepare()
+                play()
+            }
+        }
+    }
+
+    private fun prefetchNext() {
+        val p = player ?: return
+        val next = p.currentMediaItemIndex + 1
+        if (next !in 0 until p.mediaItemCount) return
+        val track = p.getMediaItemAt(next).asTrack()
+        val source = sources[track.provider] ?: return
+        if (Capability.Playback !in source.capabilities) return
+        scope.launch(Dispatchers.IO) { runCatching { source.resolve(track) } }
+    }
+
     private fun sync() {
         val p = player ?: return
+        val repeat = when (p.repeatMode) {
+            Player.REPEAT_MODE_ALL -> Repeat.All
+            Player.REPEAT_MODE_ONE -> Repeat.One
+            else -> Repeat.Off
+        }
         playback.value = Playback(
             queue = List(p.mediaItemCount) { p.getMediaItemAt(it).asTrack() },
             index = p.currentMediaItemIndex,
@@ -63,6 +100,8 @@ class AndroidEngine(
             elapsed = p.currentPosition.coerceAtLeast(0),
             duration = p.duration.coerceAtLeast(0),
             seekable = p.isCurrentMediaItemSeekable,
+            shuffle = p.shuffleModeEnabled,
+            repeat = repeat,
             error = p.playerError?.userMessage()
         )
         if (!p.isPlaying) ticker?.cancel()
@@ -74,14 +113,27 @@ class AndroidEngine(
         }
     }
 
-    private fun item(entry: QueueEntry): MediaItem {
-        val track = entry.track
-        val uri = Uri.parse(entry.uri)
+    private fun streamUri(track: Track): Uri = when (track.provider) {
+        YouTubeProvider.NAME -> Uri.parse("aura://youtube/${track.id}")
+        SpotifyProvider.NAME -> Uri.Builder().scheme("aura").authority("spotify").appendPath(track.id)
+            .appendQueryParameter("title", track.title)
+            .appendQueryParameter("artist", track.artist.name)
+            .appendQueryParameter("duration", track.durationMs.toString())
+            .apply {
+                track.album?.title?.let { appendQueryParameter("album", it) }
+                track.artwork?.let { appendQueryParameter("artwork", it) }
+            }.build()
+        else -> Uri.parse(track.id)
+    }
+
+    private fun item(track: Track): MediaItem {
+        val uri = streamUri(track)
         val extras = Bundle().apply {
             putString("trackId", track.id)
             putString("provider", track.provider)
             putString("availability", track.availability.name)
             putLong("duration", track.durationMs)
+            putString("album", track.album?.title)
             track.credit?.let {
                 putString("sourcePage", it.page)
                 putString("license", it.license)
@@ -97,14 +149,21 @@ class AndroidEngine(
     }
 
     private fun MediaItem.asTrack(): Track = with(mediaMetadata) {
-        Track(extras?.getString("trackId") ?: mediaId, extras?.getString("provider").orEmpty(), title.toString(), Artist(artist.toString()),
-            albumTitle?.let { Album(it.toString()) }, extras?.getLong("duration") ?: 0,
-            artworkUri?.toString(), Availability.entries.firstOrNull {
+        Track(
+            id = extras?.getString("trackId") ?: mediaId,
+            provider = extras?.getString("provider").orEmpty(),
+            title = title.toString(),
+            artist = Artist(artist.toString()),
+            album = (extras?.getString("album") ?: albumTitle?.toString())?.let { Album(it) },
+            durationMs = extras?.getLong("duration") ?: 0,
+            artwork = artworkUri?.toString(),
+            availability = Availability.entries.firstOrNull {
                 it.name == extras?.getString("availability")
             } ?: Availability.MetadataOnly,
             credit = extras?.getString("sourcePage")?.let {
                 Credit(it, extras?.getString("license"), extras?.getString("licenseUrl"))
-            })
+            },
+        )
     }
 
     override fun play(playlist: Playlist, start: Track) {
@@ -113,6 +172,7 @@ class AndroidEngine(
             return
         }
         val queue = playlist.resolveQueue(sources, start) ?: return
+        freshRetries.clear()
         player?.apply {
             setMediaItems(queue.items.map(::item), queue.startIndex, 0)
             prepare()
@@ -125,7 +185,8 @@ class AndroidEngine(
             pending = { append(track) }
             return
         }
-        val media = track.resolveWith(sources)?.let(::item) ?: return
+        if (!track.isPlayableWith(sources)) return
+        val media = item(track)
         player?.apply {
             if (mediaItemCount == 0) this@AndroidEngine.play(Playlist("Queue", listOf(track)), track)
             else addMediaItem(media)
@@ -145,19 +206,38 @@ class AndroidEngine(
         player?.apply { if (index in 0 until mediaItemCount) removeMediaItem(index) }
     }
 
-    fun pauseForHandoff() { player?.pause() }
-
     override fun toggle() {
-        player?.apply {
-            if (playback.value.playing) pause() else {
-                if (playbackState == Player.STATE_ENDED) seekTo(0)
-                if (playbackState == Player.STATE_IDLE) prepare()
-                play()
-            }
+        val p = player ?: return
+        if (p.playerError != null || playback.value.error != null) {
+            val track = playback.value.current
+            if (track != null && !freshRetries.add(key(track))) return
+            track?.let { sources[it.provider]?.invalidate(it) }
+            p.prepare()
+            p.play()
+            return
+        }
+        if (playback.value.playing) p.pause() else {
+            if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+            if (p.playbackState == Player.STATE_IDLE) p.prepare()
+            p.play()
         }
     }
 
     override fun seek(positionMs: Long) {
         player?.apply { if (isCurrentMediaItemSeekable && duration > 0) seekTo(positionMs.coerceIn(0, duration)) }
+    }
+
+    override fun shuffle() {
+        player?.apply { shuffleModeEnabled = !shuffleModeEnabled }
+    }
+
+    override fun repeat() {
+        player?.apply {
+            repeatMode = when (repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
+            }
+        }
     }
 }

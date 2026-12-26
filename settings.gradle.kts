@@ -10,6 +10,7 @@ dependencyResolutionManagement {
     repositories {
         google { content { includeGroupByRegex("com\\.android.*|androidx.*|com\\.google.*") } }
         mavenCentral()
+        maven { url = uri("https://jitpack.io") }
     }
 }
 rootProject.name = "Aura"

@@ -11,24 +11,36 @@ import org.koin.core.context.startKoin
 import org.koin.dsl.module
 
 class AuraApp : Application() {
+    lateinit var youtube: YouTubeProvider
+    lateinit var spotify: SpotifyProvider
+
     override fun onCreate() {
         super.onCreate()
         val app = this
+        val http = HttpClient(OkHttp) {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 10_000
+                requestTimeoutMillis = 20_000
+                socketTimeoutMillis = 20_000
+            }
+        }
+        val provider = YouTubeProvider(http, System::currentTimeMillis)
+        val spotifyProvider = SpotifyProvider(http, provider, System::currentTimeMillis)
+        youtube = provider
+        spotify = spotifyProvider
         startKoin {
             modules(module {
                 single { AuraDatabase(AndroidSqliteDriver(AuraDatabase.Schema, app, "aura.db")) }
                 single { LocalAudio(app, get()) }
-                single { HttpClient(OkHttp) { install(HttpTimeout) } }
-                single { ArchiveClient(get()) }
-                single { MusicBrainz(get(), System::currentTimeMillis, BuildConfig.SUPPORT_EMAIL) }
+                single { http }
+                single { provider }
+                single { spotifyProvider }
+                single { LyricsClient(get(), System::currentTimeMillis) }
                 single {
-                    val now = System::currentTimeMillis
-                    val audius = Audius(get(), now)
-                    val musopen = Musopen(get(), now, get<ArchiveClient>()::manifest)
                     Catalogue(
-                        defaults = listOf(audius, get<MusicBrainz>(), get<LocalAudio>().library, musopen),
-                        optional = listOf(Netlabels(get(), now)),
-                        featured = audius
+                        defaults = listOf(provider, spotifyProvider, get<LocalAudio>().library),
+                        featured = provider,
+                        discoverPartners = listOf(spotifyProvider),
                     )
                 }
             })

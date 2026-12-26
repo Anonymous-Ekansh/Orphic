@@ -15,7 +15,8 @@ class DeviceLibrary(
 
     fun forget(uri: String) = sql.forget(uri)
 
-    override suspend fun browse(query: String, offset: Int): Page {
+    override suspend fun browse(query: String, offset: Int, filter: SearchFilter): Page {
+        if (filter != SearchFilter.Songs) return Page()
         val page = sql.listFiles { uri, title, artist, album, duration, artwork ->
             Track(uri, name, title, Artist(artist), album?.let { Album(it, artwork) }, duration, artwork,
                 Availability.Local)
@@ -25,7 +26,7 @@ class DeviceLibrary(
         })
     }
 
-    override fun resolve(track: Track): String? = track.id.takeIf {
+    override suspend fun resolve(track: Track): String? = track.id.takeIf {
         track.provider == name && track.availability == Availability.Local && it.startsWith("content://")
     }
 }

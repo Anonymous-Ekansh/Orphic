@@ -1,134 +1,126 @@
 package org.aura.core
 
-import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
-import io.ktor.client.*
-import io.ktor.client.engine.mock.*
-import io.ktor.client.plugins.*
-import io.ktor.http.*
-import kotlinx.coroutines.*
-import org.aura.db.AuraDatabase
+import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
 class CatalogueTest {
-    private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
-    private val db = AuraDatabase(driver)
-    private var now = 1_000_000L
-    private val manifest = """
-        {"metadata":{"identifier":"MusopenCollectionAsFlac","licenseurl":"http://creativecommons.org/publicdomain/mark/1.0/"},
-        "files":[
-          {"source":"original","format":"Flac","title":"Composer - Aria","artist":"Artist","name":"set/a.flac","length":"21.4"},
-          {"source":"derivative","format":"VBR MP3","name":"set/a.mp3","original":"set/a.flac","size":"500"},
-          {"source":"derivative","format":"Ogg Vorbis","name":"set/a.ogg","original":"set/a.flac","size":"500"},
-          {"source":"original","format":"Flac","title":"Composer - Unavailable","name":"set/b.flac"},
-          {"source":"derivative","format":"VBR MP3","name":"set/b.mp3","original":"set/b.flac","size":"500","private":"true"}
-        ]}
-    """.trimIndent()
-
-    @BeforeTest fun create() { AuraDatabase.Schema.create(driver) }
-    @AfterTest fun close() { driver.close() }
-
-    @Test fun respectsRightsAndExactFileIdentity() = runBlocking {
-        val source = Musopen(db, { now }) { manifest }
-        val page = source.browse("", 0)
-        val track = page.tracks.first()
-        assertEquals(21400L, track.durationMs)
-        assertTrue(assertNotNull(source.resolve(track)).endsWith("/set/a.mp3"))
-        assertNull(source.resolve(track.copy(id = "../other.mp3")))
-        assertNull(source.resolve(track.copy(provider = "Another provider")))
-        assertNull(source.resolve(page.tracks.last()))
-        assertEquals(Availability.MetadataOnly, page.tracks.last().availability)
-    }
-
-    @Test fun fallsBackOnlyToAnotherEncodingOfTheSameRecording() = runBlocking {
-        val source = Musopen(db, { now }) { manifest.replace("set/a.mp3", "../a.mp3") }
-        val track = source.browse("Artist Aria", 0).tracks.single()
-        assertTrue(assertNotNull(source.resolve(track)).endsWith("/set/a.ogg"))
-    }
-
-    @Test fun restartUsesCacheAndStaleFailureCannotAuthorizePlayback() = runBlocking {
-        Musopen(db, { now }) { manifest }.browse("", 0)
-        var count = 0
-        val source = Musopen(db, { now }) {
-            count++
-            if (count == 1) throw SlowDown(60)
-            manifest
+    private class Fake(
+        override val name: String,
+        override val capabilities: Set<Capability>,
+        private val onCollection: suspend (MusicCollection, Int) -> Page = { _, _ -> Page() },
+        private val onBrowse: suspend (String, Int, SearchFilter) -> Page = { _, _, _ -> Page() },
+    ) : MusicProvider {
+        val browsed = mutableListOf<Pair<String, SearchFilter>>()
+        val resolved = mutableListOf<String>()
+        override suspend fun browse(query: String, offset: Int, filter: SearchFilter): Page {
+            browsed += query to filter
+            return onBrowse(query, offset, filter)
         }
-        val track = source.browse("Aria", 0).tracks.single()
-        assertEquals(0, count)
-        now += 24 * 3600000
-        val stale = source.browse("", 0)
-        assertNotNull(stale.notice)
-        assertNull(source.resolve(track))
-        assertTrue(stale.tracks.all { it.availability == Availability.MetadataOnly })
-        now += 59000
-        source.browse("", 0)
-        assertEquals(1, count)
-        now += 1001
-        assertNull(source.browse("", 0).notice)
-        assertEquals(2, count)
+        override suspend fun resolve(track: Track): String? {
+            resolved += track.id
+            return if (track.availability == Availability.Stream) "https://stream.test/${track.id}" else null
+        }
+        override suspend fun collection(item: MusicCollection, offset: Int): Page = onCollection(item, offset)
     }
 
-    @Test fun revokedLicenseEvictsCache() = runBlocking {
-        var body = manifest
-        val source = Musopen(db, { now }) { body }
-        val track = source.browse("", 0).tracks.first()
-        body = manifest.replace("publicdomain", "restricted")
-        now += 24 * 3600000
-        assertTrue(source.browse("", 0).tracks.isEmpty())
-        assertNull(source.resolve(track))
-        assertNull(db.catalogueQueries.lookup("MusopenCollectionAsFlac").executeAsOneOrNull())
+    @Test fun searchDoesNotResolveStreamsUntilPlayback() = runBlocking {
+        val track = Track("abc123", "YT", "Song", Artist("Artist"), availability = Availability.Stream)
+        val yt = Fake("YT", Capability.entries.toSet()) { _, _, _ -> Page(listOf(track), next = 1) }
+        val catalogue = Catalogue(listOf(yt))
+        val feed = catalogue.load("Song")
+        assertEquals(listOf(track), feed.tracks)
+        assertTrue(yt.resolved.isEmpty())
+        val other = track.copy(id = "other99", title = "Song")
+        assertEquals("https://stream.test/abc123", yt.resolve(track))
+        assertEquals("https://stream.test/other99", yt.resolve(other))
+        assertNull(yt.resolve(track.copy(availability = Availability.MetadataOnly)))
     }
 
-    @Test fun searchFallsBackToLocalWhenDiscoveryFails() = runBlocking {
-        val local = DeviceLibrary(db) { true }
-        local.save("content://owned", "Aria", "Artist", null, 2000, null)
-        val source = Musopen(db, { now }) { error("offline") }
-        val catalogue = Catalogue(listOf(local, source))
-        assertTrue(catalogue.load("").tracks.isEmpty())
-        val feed = catalogue.load("Aria")
+    @Test fun filtersRouteOnlyToCollectionProvidersAndOpenReadsTracks() = runBlocking<Unit> {
+        val album = MusicCollection("pl1", "YT", CollectionKind.Album, "Album", "Artist", null, "https://list/1", 2)
+        val yt = Fake("YT", setOf(Capability.Search, Capability.Collections)) { _, _, _ -> Page() }
+        val ytWithCollections = Fake("YT", setOf(Capability.Search, Capability.Collections)) { _, _, filter ->
+            if (filter == SearchFilter.Albums) Page(collections = listOf(album)) else Page()
+        }
+        val songs = Fake("Device", setOf(Capability.Search, Capability.Playback)) { _, _, _ ->
+            Page(listOf(Track("content://a", "Device", "A", Artist("B"), availability = Availability.Local)))
+        }
+        val catalogue = Catalogue(listOf(songs, ytWithCollections))
+        val feed = catalogue.load("Artist", filter = SearchFilter.Albums)
+        assertEquals(listOf(album), feed.collections)
+        assertTrue(feed.tracks.isEmpty())
+        assertEquals(listOf("Artist" to SearchFilter.Albums), ytWithCollections.browsed)
+        assertTrue(songs.browsed.isEmpty())
+        assertNotNull(ytWithCollections)
+        val opened = Catalogue(
+            listOf(songs, object : MusicProvider {
+                override val name = "YT"
+                override val capabilities = setOf(Capability.Collections)
+                override suspend fun browse(query: String, offset: Int, filter: SearchFilter) = Page()
+                override suspend fun resolve(track: Track): String? = null
+                override suspend fun collection(item: MusicCollection, offset: Int): Page =
+                    Page(listOf(Track("v1", "YT", "T1", Artist("A"), availability = Availability.Stream)))
+            })
+        ).open(album)
+        assertEquals("Album", opened.heading)
+        assertEquals(listOf("T1"), opened.tracks.map { it.title })
+    }
+
+    @Test fun failedProviderShowsNoticeAndOthersContinue() = runBlocking {
+        val local = Fake("Device", setOf(Capability.Search, Capability.Playback)) { _, _, _ ->
+            Page(listOf(Track("content://a", "Device", "Aria", Artist("Artist"), availability = Availability.Local)))
+        }
+        val broken = Fake("YouTube", Capability.entries.toSet()) { _, _, _ -> error("offline") }
+        val feed = Catalogue(listOf(broken, local)).load("Aria")
         assertNotNull(feed.notice)
         assertEquals(Availability.Local, feed.tracks.single().availability)
     }
 
-    @Test fun httpRateLimitDoesNotRetryImmediately() = runBlocking {
-        var requests = 0
-        val engine = MockEngine {
-            requests++
-            respond("", HttpStatusCode.TooManyRequests, headersOf("Retry-After", "90"))
+    @Test fun discoveryOnlyProviderCannotReceiveSearches() = runBlocking {
+        val source = Fake("Index", setOf(Capability.Discover)) { query, _, _ ->
+            check(query.isEmpty())
+            Page(listOf(Track("one", "Index", "Piece", Artist("A"), availability = Availability.Stream)))
         }
-        HttpClient(engine) { install(HttpTimeout) }.use {
-            val failure = assertFailsWith<SlowDown> { ArchiveClient(it).manifest() }
-            assertEquals(90L, failure.seconds)
-            assertEquals(1, requests)
-        }
+        val catalogue = Catalogue(listOf(source))
+        assertTrue(catalogue.load("Piece").tracks.isEmpty())
+        assertTrue(catalogue.load("Piece").collections.isEmpty())
     }
 
     @Test fun mixedQueueSkipsUnavailableWithoutChangingSelectedTrack() = runBlocking {
-        val local = DeviceLibrary(db) { true }
-        local.save("content://local", "Aria", "Artist", null, 1000, null)
-        val owned = local.browse("", 0).tracks.single()
-        val source = Musopen(db, { now }) { manifest }
-        val (remote, blocked) = source.browse("", 0).tracks
-        val playlist = Playlist("Mix", listOf(blocked, remote, owned))
-        val sources = listOf(local, source).associateBy { it.name }
-        val queue = assertNotNull(playlist.resolveQueue(sources, owned))
-        assertEquals(listOf(remote, owned), queue.items.map { it.track })
+        val local = Fake("Device", setOf(Capability.Search, Capability.Playback))
+        val stream = Fake("YouTube", setOf(Capability.Search, Capability.Playback))
+        val good = Track("v1", "YouTube", "Good", Artist("A"), availability = Availability.Stream)
+        val blocked = Track("v2", "YouTube", "Blocked", Artist("A"), availability = Availability.MetadataOnly)
+        val owned = Track("content://local", "Device", "Owned", Artist("A"), availability = Availability.Local)
+        val providers = listOf(local, stream).associateBy { it.name }
+        val queue = assertNotNull(Playlist("Mix", listOf(blocked, good, owned)).resolveQueue(providers, owned))
+        assertEquals(listOf(good, owned), queue.items)
         assertEquals(1, queue.startIndex)
-        assertNull(playlist.resolveQueue(sources, blocked))
+        assertNull(Playlist("Mix", listOf(blocked, good, owned)).resolveQueue(providers, blocked))
+        assertTrue(stream.resolved.isEmpty())
     }
 
-    @Test fun discoveryOnlyProviderCannotQueueTracksOrReceiveSearches() = runBlocking {
-        val source = object : MusicProvider {
-            override val name = "Index"
-            override val capabilities = setOf(Capability.Discover)
-            override suspend fun browse(query: String, offset: Int): Page {
-                check(query.isEmpty())
-                return Page(listOf(Track("one", name, "Piece", Artist("A"), availability = Availability.Stream)))
-            }
-            override fun resolve(track: Track) = error("Must not resolve without playback capability")
+    @Test fun discoveryLoadsFeaturedAndPartnersButNotOtherDefaults() = runBlocking {
+        val youtube = Fake("YouTube", setOf(Capability.Discover, Capability.Search, Capability.Playback)) { _, _, _ ->
+            Page(listOf(Track("v1", "YouTube", "YT Song", Artist("A"), availability = Availability.Stream)))
         }
-        val catalogue = Catalogue(listOf(source))
-        assertEquals(Availability.MetadataOnly, catalogue.load("").tracks.single().availability)
-        assertTrue(catalogue.load("Piece").tracks.isEmpty())
+        val spotify = Fake("Spotify", setOf(Capability.Discover, Capability.Search, Capability.Playback)) { _, _, _ ->
+            Page(listOf(Track("s1", "Spotify", "SP Song", Artist("B"), availability = Availability.Stream)))
+        }
+        val device = Fake("Device", setOf(Capability.Search, Capability.Playback))
+        val catalogue = Catalogue(listOf(youtube, spotify, device), featured = youtube, discoverPartners = listOf(spotify))
+        val feed = catalogue.load("")
+        assertEquals(setOf("YouTube", "Spotify"), feed.tracks.map { it.provider }.toSet())
+        assertTrue(device.browsed.isEmpty())
+        assertTrue(spotify.browsed.isNotEmpty())
+    }
+
+    @Test fun blankQueryWithFilterDoesNotRunDiscovery() = runBlocking {
+        val yt = Fake("YouTube", Capability.entries.toSet()) { _, _, _ ->
+            Page(listOf(Track("v1", "YouTube", "T", Artist("A"), availability = Availability.Stream)))
+        }
+        val feed = Catalogue(listOf(yt), featured = yt).load("", filter = SearchFilter.Albums)
+        assertTrue(feed.tracks.isEmpty())
+        assertTrue(yt.browsed.isEmpty())
     }
 }

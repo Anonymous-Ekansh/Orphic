@@ -21,9 +21,11 @@ fun Aura(
     feed: Feed,
     sources: List<String>,
     selectSource: (String?) -> Unit,
+    selectFilter: (SearchFilter) -> Unit,
     search: (String) -> Unit,
     moreResults: () -> Unit,
-    chooseRecording: (Track) -> Unit,
+    openCollection: (MusicCollection) -> Unit,
+    closeCollection: () -> Unit,
     library: Page,
     state: Playback,
     engine: AudioEngine,
@@ -32,6 +34,9 @@ fun Aura(
     add: () -> Unit,
     forget: (Track) -> Unit,
     more: () -> Unit,
+    lyrics: Lyrics?,
+    lyricsLoading: Boolean,
+    related: List<Track>,
     message: String?,
     dismiss: () -> Unit,
 ) {
@@ -43,11 +48,15 @@ fun Aura(
             )) {
                 Column(Modifier.safeDrawingPadding().imePadding()) {
                     if (expanded && state.current != null) {
-                        NowPlaying(state, engine, { expand(false) }, { tab = Tab.Queue; expand(false) })
+                        NowPlaying(state, engine, { expand(false) }, { tab = Tab.Queue; expand(false) },
+                            lyrics, lyricsLoading, related)
                     } else {
                         Box(Modifier.weight(1f)) {
                             when (tab) {
-                                Tab.Discover -> Discover(feed, sources, selectSource, search, moreResults, chooseRecording, state, engine)
+                                Tab.Discover -> Discover(
+                                    feed, sources, selectSource, selectFilter, search, moreResults,
+                                    openCollection, closeCollection, state, engine,
+                                )
                                 Tab.Library -> Library(library, engine, state, add, forget, more)
                                 Tab.Queue -> Queue(state, engine)
                             }

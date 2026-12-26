@@ -6,13 +6,26 @@ plugins {
 
 kotlin {
     jvmToolchain(17)
+    // NewPipeExtractor 0.27.2 ships Kotlin 2.5 metadata; its JVM bytecode runs on Kotlin 2.1.
+    compilerOptions { freeCompilerArgs.add("-Xskip-metadata-version-check") }
     androidTarget()
     jvm()
     sourceSets {
+        val commonMain by getting
+        val jvmCommonMain by creating { dependsOn(commonMain) }
+        val androidMain by getting { dependsOn(jvmCommonMain) }
+        val jvmMain by getting { dependsOn(jvmCommonMain) }
         commonMain.dependencies {
             api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
             api("io.ktor:ktor-client-core:3.1.3")
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
+        }
+        jvmCommonMain.dependencies {
+            implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2") {
+                // NPE 0.27.2 declares Kotlin 2.5 stdlib; this project compiles with Kotlin 2.1.
+                exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+            }
+            implementation("io.ktor:ktor-client-okhttp:3.1.3")
         }
         commonTest.dependencies { implementation(kotlin("test")) }
         androidMain.dependencies { api("app.cash.sqldelight:android-driver:2.1.0") }
@@ -43,12 +56,11 @@ val livePattern = "**/Live*Test.class"
 val offlineTests = tasks.named<Test>("jvmTest") { exclude(livePattern) }
 tasks.register<Test>("liveProviderTest") {
     group = "verification"
-    description = "Check public provider contracts over HTTPS"
+    description = "Check YouTube search, stream resolution and lyrics over HTTPS"
     val compiled = offlineTests.get()
     testClassesDirs = compiled.testClassesDirs
     classpath = compiled.classpath
     include(livePattern)
     outputs.upToDateWhen { false }
-    systemProperty("auraSupportEmail", providers.gradleProperty("auraSupportEmail").get())
     testLogging.showStandardStreams = true
 }

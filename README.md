@@ -6,13 +6,11 @@ An Android-first music player built with Kotlin Multiplatform, Compose and Media
 
 Install JDK 17, the Android SDK platform and build tools 35, and set ANDROID_HOME. Run `./gradlew :shared:jvmTest :app:assembleDebug` and install with `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
-**Discover** opens on trending Audius tracks. **Top** searches Audius, MusicBrainz catalogue matches, your imported audio and Musopen. Catalogue matches open a choice sheet with an exact official YouTube relationship when one exists, or an Android music search handoff. Aura embeds YouTube’s player with its controls. It does not route catalog results through hidden streams.
+**Discover** opens on YouTube tracks and Spotify-editorial playlists (Hot Hits Hindi, Top 50 - India, Today's Top Hits, Top 50 - Global). **Top** searches YouTube Music, Spotify, and your imported audio concurrently. Search filters cover Songs, Albums, Playlists and Artists. Spotify lists metadata and matches each selected track to the same recording on YouTube for playback; YouTube resolves the exact video stream on demand with NewPipeExtractor. Both providers show their own notices when one fails, and both give exact credit links on results.
 
-Select **MusicBrainz** to search commercial recording metadata without an API key. Search results are metadata until you choose an authorized listening link. Catalogue completeness depends on MusicBrainz recordings and release links. Read [catalogue status](docs/STATUS.md#online-catalogue).
+Use **Library → Add audio** to import files through the Android picker. Select a track to play the loaded list, tap the mini-player to seek, or use **Queue** to jump and remove tracks. Shuffle, repeat, synced lyrics (LRCLIB) and related tracks are available in the player.
 
-Use **Library → Add audio** to import files through the Android picker. Select a track to play the loaded list, tap the mini-player to seek, or use **Queue** to jump and remove tracks.
-
-Regular tests use fixtures and local SQLite. Run `./gradlew :shared:liveProviderTest` separately to check production search, paging and media headers. It also saves one public-domain Musopen test recording under the ignored build directory.
+Regular tests use fixtures and local SQLite. Run `./gradlew :shared:liveProviderTest` separately to check YouTube and Spotify search, paging, collections and stream headers over HTTPS.
 
 See [implementation status](docs/STATUS.md). The following index covers the original design research and proposals.
 
@@ -25,5 +23,3 @@ See [implementation status](docs/STATUS.md). The following index covers the orig
 | **[03 — Music Providers, Licensing & Operating Costs](docs/03-providers-and-licensing.md)** | Brutally honest authorized vs. restricted vs. unauthorized provider matrix, Spotify 2025–2026 lockdown & Spotube DMCA precedent, metadata/lyrics/scrobbling ecosystem, zero-cost architecture, and open-source code license compatibility table. |
 | **[04 — Competitive Research & Tech Stack Evaluation](docs/04-competitors-and-tech-stack.md)** | Benchmark of 9 open-source music players, objective comparison of **Flutter vs. KMP/CMP vs. React Native vs. Native**, desktop audio tradeoffs, and final justified stack recommendation. |
 | **[05 — Aura Architecture, Roadmap, Risks & Go/No-Go](docs/05-aura-architecture-and-roadmap.md)** | Modular KMP + native audio/Rust DSP architecture diagrams, data/security design, MVP scope & Phase 1–4 roadmap (Android → macOS → iOS → Windows), technical/legal risk register, and formal Go/No-Go assessment. |
-
----
