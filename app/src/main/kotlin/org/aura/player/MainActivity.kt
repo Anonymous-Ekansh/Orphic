@@ -389,7 +389,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         opened = item
         val current = feed.value
         feed.value = current.copy(
-            heading = item.title, tracks = emptyList(), collections = emptyList(),
+            heading = item.title, collection = item, tracks = emptyList(), collections = emptyList(),
             next = emptyMap(), notice = null, loading = true,
         )
         searching = viewModelScope.launch {

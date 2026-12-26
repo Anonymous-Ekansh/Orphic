@@ -13,6 +13,7 @@ data class Feed(
     val notice: String? = null,
     val loading: Boolean = false,
     val source: String? = null,
+    val collection: MusicCollection? = null,
 )
 
 /** Providers own their cursors. The UI receives results as each independent request finishes. */
@@ -91,7 +92,7 @@ class Catalogue(
             it.name == item.provider && Capability.Collections in it.capabilities
         }
         val prior = previous?.takeIf { it.heading == item.title && it.source == item.provider }
-        if (provider == null) return@coroutineScope Feed(heading = item.title, notice = "${item.provider} is unavailable.")
+        if (provider == null) return@coroutineScope Feed(heading = item.title, collection = item, notice = "${item.provider} is unavailable.")
         val offset = prior?.next?.get(provider.name) ?: 0
         val page = try {
             withTimeoutOrNull(25_000L) { provider.collection(item, offset) }
@@ -107,7 +108,7 @@ class Catalogue(
         Feed(
             query = previous?.query.orEmpty(),
             filter = previous?.filter ?: SearchFilter.Songs,
-            heading = item.title,
+            heading = item.title, collection = item,
             tracks = tracks,
             collections = collections,
             next = next,

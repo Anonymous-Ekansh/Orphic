@@ -136,7 +136,7 @@ internal val SegmentGap = 3.dp
 internal val SegmentLarge = 20.dp
 internal val SegmentSmall = 6.dp
 internal val Edge = RoundedCornerShape(10.dp)
-internal val EdgeCover = RoundedCornerShape(16.dp)
+internal val EdgeCover = RoundedCornerShape(12.dp)
 internal val EdgeSmall = RoundedCornerShape(5.dp)
 internal val EdgePill = RoundedCornerShape(28.dp)
 
@@ -154,16 +154,6 @@ internal fun segmentShape(pos: SegmentPos): RoundedCornerShape = when (pos) {
     SegmentPos.First -> RoundedCornerShape(topStart = SegmentLarge, topEnd = SegmentLarge, bottomStart = SegmentSmall, bottomEnd = SegmentSmall)
     SegmentPos.Middle -> RoundedCornerShape(SegmentSmall)
     SegmentPos.Last -> RoundedCornerShape(topStart = SegmentSmall, topEnd = SegmentSmall, bottomStart = SegmentLarge, bottomEnd = SegmentLarge)
-}
-
-private fun segmentAlphas(pos: SegmentPos, dark: Boolean): Pair<Float, Float> {
-    val boost = if (dark) 1f else 0.72f
-    return when (pos) {
-        SegmentPos.Single -> (0.20f * boost) to 0.05f
-        SegmentPos.First -> (0.20f * boost) to 0.07f
-        SegmentPos.Middle -> (0.09f * boost) to 0.07f
-        SegmentPos.Last -> (0.09f * boost) to 0.05f
-    }
 }
 
 /**
@@ -199,10 +189,6 @@ internal fun Modifier.pressScale(
         )
 }
 
-/**
- * Static translucent glass card with position-aware top/bottom hairline rim lighting.
- * Zero runtime blur shader cost on scrolling lists.
- */
 @Composable
 internal fun Modifier.glassCard(
     pos: SegmentPos = SegmentPos.Single,
@@ -211,23 +197,7 @@ internal fun Modifier.glassCard(
     fill: Color? = null,
 ): Modifier {
     val p = O
-    val (topA, bottomA) = segmentAlphas(pos, p.dark)
-    val bgColor = fill ?: if (active) p.raised else p.glass
-    val strokeBrush = if (active) {
-        Brush.verticalGradient(
-            0f to p.limeInk.copy(alpha = if (p.dark) 0.45f else 0.55f),
-            1f to p.limeInk.copy(alpha = 0.14f),
-        )
-    } else {
-        Brush.verticalGradient(
-            0f to p.rimTop.copy(alpha = topA),
-            1f to p.rimBottom.copy(alpha = if (p.dark) bottomA + 0.12f else bottomA + 0.04f),
-        )
-    }
-    return this
-        .clip(shape)
-        .background(bgColor, shape)
-        .border(0.85.dp, strokeBrush, shape)
+    return clip(shape).background(fill ?: if (active) p.lime.copy(alpha = 0.12f) else p.glass)
 }
 
 /**
@@ -655,10 +625,10 @@ internal enum class Glyph {
     val p = O
     Box(modifier.clip(shape).background(p.raised).border(0.8.dp, p.hairline, shape)) {
         // Seed each missing sleeve with its own clean twilight landscape (zero subpixel striping).
-        val seed = key.hashCode().ushr(1)
+        val seed = (key.hashCode() * 2654435761L).ushr(16).toInt().ushr(1)
         Canvas(Modifier.matchParentSize().graphicsLayer()) {
             val cols = 64
-            val step = size.minDimension / cols.toFloat()
+            val step = size.maxDimension / cols.toFloat()
             val left = (size.width - step * cols) / 2f
             val overlap = 1.35f
             fun block(x: Int, y: Int, w: Int, h: Int, color: Color) {

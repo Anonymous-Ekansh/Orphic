@@ -89,8 +89,8 @@ import org.aura.core.*
                 onClickLabel = if (playable) "Play ${track.title}" else "Details for ${track.title}",
                 onClick = rowClick,
             )
-            .glassCard(pos, active = active)
-            .padding(start = 10.dp, end = 2.dp, top = 9.dp, bottom = 9.dp),
+            .background(if (active) p.lime.copy(alpha = 0.09f) else Color.Transparent, segmentShape(pos))
+            .padding(start = if (active) 6.dp else 0.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -286,19 +286,39 @@ import org.aura.core.*
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
-@Composable internal fun Library(page: Page, state: Playback, add: () -> Unit, more: () -> Unit) {
+@Composable internal fun Library(page: Page, state: Playback, add: () -> Unit, more: () -> Unit, settings: () -> Unit, queue: () -> Unit) {
     val p = O
     val a = LocalActions.current
     val bottomPad = LocalBottomPadding.current
-    var section by rememberSaveable { mutableStateOf("Local") }
+    var section by rememberSaveable { mutableStateOf("Overview") }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     val list = a.saved.playlists.find { it.name == opened }
+    var group by rememberSaveable { mutableStateOf<String?>(null) }
+    var sorting by remember { mutableStateOf(false) }
+    val groups = remember(section, page.tracks, a.saved.favourites, a.saved.playlists) {
+        val saved = (page.tracks + a.saved.favourites + a.saved.playlists.flatMap { it.tracks })
+            .distinctBy { it.provider to it.id }
+        when (section) {
+            "Artists" -> saved.groupBy { it.artist.name }
+            "Albums" -> saved.filter { it.album != null }.groupBy { it.album!!.title + " · " + it.artist.name }
+            else -> emptyMap()
+        }
+    }
+    val grouped = section == "Artists" || section == "Albums"
+    if (sorting) OptionSheet("Sort by", LibrarySort.entries.map { it to it.label }, a.saved.librarySort,
+        onSelect = { mode -> a.change { it.copy(librarySort = mode) } }, onDismiss = { sorting = false })
     var confirm by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
-    BackHandler(list != null) { opened = null }
+    BackHandler(section != "Overview") {
+        when {
+            list != null -> opened = null
+            group != null -> group = null
+            else -> section = "Overview"
+        }
+    }
     if (renaming && list != null) {
         val trimmed = renameText.trim()
         val valid = trimmed.isNotEmpty() && trimmed != list.name && a.saved.playlists.none { it.name == trimmed }
@@ -394,42 +414,30 @@ import org.aura.core.*
             dismissButton = { TextButton({ creating = false; newName = "" }) { Text("Cancel", color = p.sub) } },
         )
     }
-    val rawTracks = list?.tracks ?: when (section) {
+    val rawTracks = list?.tracks ?: group?.let { groups[it].orEmpty() } ?: when (section) {
         "Favourites" -> a.saved.favourites
         "Recent" -> a.saved.recent
         else -> page.tracks
     }
     val tracks = remember(rawTracks, a.saved.librarySort) { rawTracks.sortedByMode(a.saved.librarySort) }
-    key(section, opened) {
+    key(section, opened, group) {
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = Gut, end = Gut, top = 12.dp, bottom = bottomPad),
         ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (list != null) Tool(Glyph.Back, "All playlists") { opened = null }
-                    Column(Modifier.weight(1f)) {
-                        Heading(list?.name ?: "Library", if (list != null) 24 else 27)
-                        if (list != null) Label(plural(list.tracks.size, "track"), tabular = true)
-                    }
+                    if (list != null || group != null) Tool(Glyph.Back, "Back") { opened = null; group = null }
+                    Heading(if (list != null) "Playlist" else if (group != null) section.dropLast(1) else "Library", 26, Modifier.weight(1f))
                     when {
                         list != null -> {
-                            if (list.tracks.isNotEmpty()) {
-                                Box(
-                                    Modifier
-                                        .pressScale(target = 0.96f) { a.engine.play(list, list.tracks.first()) }
-                                        .glassCard(SegmentPos.Single, shape = EdgePill, fill = p.lime)
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                ) {
-                                    Text("Play", color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                }
-                            }
                             Tool(Glyph.Edit, "Rename playlist", p.ink, 19.dp) {
                                 renameText = list.name
                                 renaming = true
                             }
                             Tool(Glyph.Trash, "Delete playlist", p.sub, 19.dp) { confirm = true }
                         }
+                        group != null -> Unit
                         section == "Local" -> Box(
                             Modifier
                                 .pressScale(target = 0.96f, onClick = add)
@@ -454,41 +462,71 @@ import org.aura.core.*
                                 Text("New", color = p.limeInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             }
                         }
-                        else -> Label(plural(tracks.size, "track"), p.sub, tabular = true)
+                        else -> Tool(Glyph.Queue, "Queue", action = queue)
                     }
+                    if (list == null && group == null) Tool(Glyph.Gear, "Settings", action = settings)
                 }
-                if (list == null) {
-                    Spacer(Modifier.height(8.dp))
-                    Choices(listOf("Local", "Favourites", "Playlists", "Recent"), section) { section = it }
+                val detail = list?.name ?: group
+                if (detail == null) {
+                    Spacer(Modifier.height(10.dp))
+                    Choices(listOf("Overview", "Playlists", "Artists", "Albums", "Local", "Favourites", "Recent"), section) { section = it }
+                } else {
+                    CollectionHero(detail, tracks.firstOrNull()?.artwork, plural(tracks.size, "track"), section == "Artists")
                 }
-                if ((list != null || section != "Playlists") && rawTracks.size > 1) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Caption("Sort", p.sub)
-                        LibrarySort.entries.forEach { mode ->
-                            val selected = a.saved.librarySort == mode
-                            Box(
-                                Modifier
-                                    .pressScale(target = 0.96f) { a.change { it.copy(librarySort = mode) } }
-                                    .glassCard(
-                                        SegmentPos.Single,
-                                        active = selected,
-                                        shape = EdgePill,
-                                        fill = if (selected) p.lime else p.glass,
-                                    )
-                                    .padding(horizontal = 11.dp, vertical = 5.dp),
-                            ) {
-                                Text(
-                                    mode.label,
-                                    color = if (selected) p.onLime else p.sub,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
+                if (section == "Overview") {
+                    val tiles = listOf(
+                        Triple("Favourites", Glyph.Heart, a.saved.favourites.size),
+                        Triple("Playlists", Glyph.Library, a.saved.playlists.size),
+                        Triple("Recent", Glyph.History, a.saved.recent.size),
+                        Triple("Local", Glyph.Folder, page.tracks.size),
+                    )
+                    tiles.chunked(2).forEach { pair ->
+                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            pair.forEach { (name, icon, count) ->
+                                Column(Modifier.weight(1f).pressScale { section = name }
+                                    .glassCard(shape = EdgeCover).padding(15.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Symbol(icon, tint = p.limeInk, size = 21.dp)
+                                        Spacer(Modifier.weight(1f))
+                                        Heading(count.toString() + if (name == "Local" && page.next != null) "+" else "", 24)
+                                    }
+                                    Spacer(Modifier.height(14.dp))
+                                    Text(name, color = p.ink, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
+                    if (a.saved.recent.isNotEmpty()) {
+                        Section("Keep listening", "View all") { section = "Recent" }
+                        Shelf(a.saved.recent.take(10), state.current) { a.engine.play(Playlist("Recent", a.saved.recent), it) }
+                    } else Section("On this device", "Add audio", add)
+                } else if ((detail != null || !grouped && section != "Playlists") && tracks.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        tracks.firstOrNull { it.availability != Availability.MetadataOnly }?.let { first ->
+                            PlayButton { a.engine.play(Playlist(detail ?: section, tracks), first) }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton({ sorting = true }) { Text("Sort by · " + a.saved.librarySort.label, color = p.sub) }
+                    }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
+            }
+            if (section == "Overview" && a.saved.recent.isNotEmpty()) return@LazyColumn
+            if (grouped && group == null) {
+                if (groups.isEmpty()) item { Empty(Glyph.Library, "No saved " + section.lowercase(), "Import music or save songs with " + section.dropLast(1).lowercase() + " information.") }
+                items(groups.keys.sortedBy { it.lowercase() }, key = { it }) { name ->
+                    val members = groups.getValue(name)
+                    Row(Modifier.fillMaxWidth().pressScale { group = name }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(members.first(), Modifier.size(58.dp), if (section == "Artists") RoundedCornerShape(50) else Edge)
+                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                            Text(name, color = p.ink, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Label(plural(members.size, "track"))
+                        }
+                        Symbol(Glyph.Right, tint = p.sub, size = 18.dp)
+                    }
+                }
+                if (page.next != null) item { TextButton(more) { Text("Load more local music", color = p.limeInk) } }
+                return@LazyColumn
             }
             if (section == "Playlists" && list == null) {
                 if (a.saved.playlists.isEmpty()) item {
@@ -521,7 +559,7 @@ import org.aura.core.*
                 if (tracks.isEmpty()) item {
                     when {
                         list != null -> Empty(Glyph.Library, "Empty playlist", "Add songs from their track menus.")
-                        section == "Local" -> Empty(Glyph.Folder, "Your music lives here", "Import audio files stored on this device.", "Add audio", add)
+                        section == "Local" || section == "Overview" -> Empty(Glyph.Folder, "Your music lives here", "Import audio files stored on this device.", "Add audio", add)
                         section == "Favourites" -> Empty(Glyph.Heart, "No favourites yet", "Tap the heart on a song to save it here.")
                         else -> Empty(Glyph.History, "No listening history", "Tracks you play will appear here.")
                     }
@@ -530,13 +568,13 @@ import org.aura.core.*
                     TrackRow(
                         t,
                         t.sameAs(state.current),
-                        { a.engine.play(Playlist(list?.name ?: section, tracks), t) },
+                        { a.engine.play(Playlist(list?.name ?: group ?: section, tracks), t) },
                         list?.name,
                         pos = segmentPos(idx, tracks.size),
                     )
                     if (idx < tracks.lastIndex) Spacer(Modifier.height(SegmentGap))
                 }
-                if (section == "Local" && page.next != null) item {
+                if ((section == "Local" || section == "Overview") && page.next != null) item {
                     Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
                         Box(
                             Modifier
@@ -740,11 +778,14 @@ import org.aura.core.*
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable internal fun Settings(darkTheme: Boolean, motion: Boolean, state: Playback, back: () -> Unit) {
     val p = O
     val a = LocalActions.current
     val s = a.saved
     val bottomPad = LocalBottomPadding.current
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(category != null) { category = null }
     var pickTheme by remember { mutableStateOf(false) }
     var pickAccent by remember { mutableStateOf(false) }
     var pickMotion by remember { mutableStateOf(false) }
@@ -861,205 +902,203 @@ import org.aura.core.*
     }
 
     Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().verticalScroll(key(category) { rememberScrollState() })
             .padding(start = Gut, end = Gut, top = 12.dp, bottom = bottomPad),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Tool(Glyph.Back, "Back", action = back)
-            Heading("Settings", 26)
+            Tool(Glyph.Back, "Back") { if (category == null) back() else category = null }
+            Heading(category ?: "Settings", 24)
         }
+        Spacer(Modifier.height(20.dp))
+        when (category) {
+            "Appearance" -> Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                    SettingsValueRow(
+                        icon = if (darkTheme) Glyph.Moon else Glyph.Sun,
+                        title = "Theme",
+                        subtitle = "Dark, Pure Black AMOLED, Light or System.",
+                        value = s.themeMode.label,
+                        pos = SegmentPos.First,
+                        onClick = { pickTheme = true },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Spark,
+                        title = "Accent color",
+                        subtitle = "Highlight color for active controls.",
+                        value = s.accent.label,
+                        pos = SegmentPos.Middle,
+                        onClick = { pickAccent = true },
+                    )
+                    SettingsValueRow(
+                        icon = if (s.playerStyle == PlayerStyle.FullBleed) Glyph.Fullscreen else Glyph.CardView,
+                        title = "Player style",
+                        subtitle = "Framed album card or full-bleed cover.",
+                        value = s.playerStyle.label,
+                        pos = SegmentPos.Middle,
+                        onClick = { pickStyle = true },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Speed,
+                        title = "Animations",
+                        subtitle = if (motion) "Follow system or reduce motion in-app." else "Reduced motion active.",
+                        value = s.motionMode.label,
+                        pos = SegmentPos.Middle,
+                        onClick = { pickMotion = true },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Bars,
+                        title = "Marquee song titles",
+                        subtitle = "Gently scroll long titles in place.",
+                        checked = s.marqueeEnabled,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(marqueeEnabled = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Spark,
+                        title = "Ambient glow & blur",
+                        subtitle = if (motion) "Soft frosted backdrop behind music." else "Static frost active (reduced motion).",
+                        checked = s.ambientGlow,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(ambientGlow = v, glassBlur = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Lyrics,
+                        title = "Inline lyrics preview",
+                        subtitle = "Show the live line above track title.",
+                        checked = s.inlineLyrics,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(inlineLyrics = v) } },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Lyrics,
+                        title = "Lyrics text size",
+                        subtitle = "Adjust reading size in the lyrics view.",
+                        value = s.lyricsSize.label,
+                        pos = SegmentPos.Last,
+                        onClick = { pickLyricsSize = true },
+                    )
+                }
 
-        Section("Appearance")
-        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-            SettingsValueRow(
-                icon = if (darkTheme) Glyph.Moon else Glyph.Sun,
-                title = "Theme",
-                subtitle = "Dark, Pure Black AMOLED, Light or System.",
-                value = s.themeMode.label,
-                pos = SegmentPos.First,
-                onClick = { pickTheme = true },
-            )
-            SettingsValueRow(
-                icon = Glyph.Spark,
-                title = "Accent color",
-                subtitle = "Highlight color for active controls.",
-                value = s.accent.label,
-                pos = SegmentPos.Middle,
-                onClick = { pickAccent = true },
-            )
-            SettingsValueRow(
-                icon = if (s.playerStyle == PlayerStyle.FullBleed) Glyph.Fullscreen else Glyph.CardView,
-                title = "Player style",
-                subtitle = "Framed album card or full-bleed cover.",
-                value = s.playerStyle.label,
-                pos = SegmentPos.Middle,
-                onClick = { pickStyle = true },
-            )
-            SettingsValueRow(
-                icon = Glyph.Speed,
-                title = "Animations",
-                subtitle = if (motion) "Follow system or reduce motion in-app." else "Reduced motion active.",
-                value = s.motionMode.label,
-                pos = SegmentPos.Middle,
-                onClick = { pickMotion = true },
-            )
-            SettingsSwitchRow(
-                icon = Glyph.Bars,
-                title = "Marquee song titles",
-                subtitle = "Gently scroll long titles in place.",
-                checked = s.marqueeEnabled,
-                pos = SegmentPos.Middle,
-                onChange = { v -> a.change { it.copy(marqueeEnabled = v) } },
-            )
-            SettingsSwitchRow(
-                icon = Glyph.Spark,
-                title = "Ambient glow & blur",
-                subtitle = if (motion) "Soft frosted backdrop behind music." else "Static frost active (reduced motion).",
-                checked = s.ambientGlow,
-                pos = SegmentPos.Middle,
-                onChange = { v -> a.change { it.copy(ambientGlow = v, glassBlur = v) } },
-            )
-            SettingsSwitchRow(
-                icon = Glyph.Lyrics,
-                title = "Inline lyrics preview",
-                subtitle = "Show the live line above track title.",
-                checked = s.inlineLyrics,
-                pos = SegmentPos.Middle,
-                onChange = { v -> a.change { it.copy(inlineLyrics = v) } },
-            )
-            SettingsValueRow(
-                icon = Glyph.Lyrics,
-                title = "Lyrics text size",
-                subtitle = "Adjust reading size in the lyrics view.",
-                value = s.lyricsSize.label,
-                pos = SegmentPos.Last,
-                onClick = { pickLyricsSize = true },
-            )
+            "Playback & audio" -> Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                    SettingsValueRow(
+                        icon = Glyph.Bars,
+                        title = "Streaming quality",
+                        subtitle = "Preferred bitrate for online streams.",
+                        value = s.audioQuality.label,
+                        pos = SegmentPos.First,
+                        onClick = { pickQuality = true },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Speed,
+                        title = "Playback speed",
+                        subtitle = "Adjust tempo without changing pitch.",
+                        value = "${s.playbackSpeed}×",
+                        pos = SegmentPos.Middle,
+                        onClick = { pickSpeed = true },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Spark,
+                        title = "Pitch",
+                        subtitle = "Shift tone independently from speed.",
+                        value = "${s.playbackPitch}×",
+                        pos = SegmentPos.Middle,
+                        onClick = { pickPitch = true },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Volume,
+                        title = "Skip silence",
+                        subtitle = "Trim quiet gaps during playback.",
+                        checked = s.skipSilence,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(skipSilence = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Volume,
+                        title = "Loudness normalization",
+                        subtitle = "Attenuate loud tracks using source loudness metadata.",
+                        checked = s.loudnessNormalization,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(loudnessNormalization = v) } },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Timer,
+                        title = "Sleep timer",
+                        subtitle = "Automatically pause when timer ends.",
+                        value = a.sleepTimer.label,
+                        pos = SegmentPos.Middle,
+                        onClick = { pickSleep = true },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Bars,
+                        title = "System equalizer",
+                        subtitle = "Open Android audio effects panel.",
+                        pos = SegmentPos.Middle,
+                        onClick = a.openSystemEq,
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.CardView,
+                        title = "Signal path",
+                        subtitle = state.signal.badge() ?: "Codec, bitrate and sample rate.",
+                        pos = SegmentPos.Last,
+                        onClick = { showSignal = true },
+                    )
+                }
+
+            "Library & privacy" -> Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                    SettingsSwitchRow(
+                        icon = Glyph.History,
+                        title = "Pause history",
+                        subtitle = "Stop saving newly played tracks locally.",
+                        checked = s.pauseHistory,
+                        pos = SegmentPos.First,
+                        onChange = { v -> a.change { it.copy(pauseHistory = v) } },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Remove,
+                        title = "Clear recent tracks",
+                        subtitle = if (s.recent.isEmpty()) "No tracks saved on this device."
+                        else "${plural(s.recent.size, "track")} of 20 kept locally.",
+                        pos = SegmentPos.Middle,
+                        enabled = s.recent.isNotEmpty(),
+                        onClick = { confirmClear = true },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Lyrics,
+                        title = "Clear lyrics cache",
+                        subtitle = "Free offline synced lyrics stored on device.",
+                        pos = SegmentPos.Middle,
+                        onClick = a.clearLyricsCache,
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Folder,
+                        title = "Export backup",
+                        subtitle = "Save playlists, favourites and settings as JSON.",
+                        pos = SegmentPos.Middle,
+                        onClick = a.exportBackup,
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Add,
+                        title = "Restore backup",
+                        subtitle = "Load a previously exported Orphic JSON file.",
+                        pos = SegmentPos.Middle,
+                        onClick = a.importBackup,
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.CardView,
+                        title = "Export diagnostic log",
+                        subtitle = "Redacted playback events (no URLs or tokens).",
+                        pos = SegmentPos.Last,
+                        onClick = a.exportDiagnostics,
+                    )
+                }
+
+            else -> Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                SettingsValueRow(Glyph.Spark, "Appearance", "Theme, player, motion and lyrics", pos = SegmentPos.First) { category = "Appearance" }
+                SettingsValueRow(Glyph.Volume, "Playback & audio", "Quality, equalizer and sleep timer", pos = SegmentPos.Middle) { category = "Playback & audio" }
+                SettingsValueRow(Glyph.Library, "Library & privacy", "History, backups and diagnostics", pos = SegmentPos.Last) { category = "Library & privacy" }
+            }
         }
-
-        Section("Playback & audio")
-        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-            SettingsValueRow(
-                icon = Glyph.Bars,
-                title = "Streaming quality",
-                subtitle = "Preferred bitrate for online streams.",
-                value = s.audioQuality.label,
-                pos = SegmentPos.First,
-                onClick = { pickQuality = true },
-            )
-            SettingsValueRow(
-                icon = Glyph.Speed,
-                title = "Playback speed",
-                subtitle = "Adjust tempo without changing pitch.",
-                value = "${s.playbackSpeed}×",
-                pos = SegmentPos.Middle,
-                onClick = { pickSpeed = true },
-            )
-            SettingsValueRow(
-                icon = Glyph.Spark,
-                title = "Pitch",
-                subtitle = "Shift tone independently from speed.",
-                value = "${s.playbackPitch}×",
-                pos = SegmentPos.Middle,
-                onClick = { pickPitch = true },
-            )
-            SettingsSwitchRow(
-                icon = Glyph.Volume,
-                title = "Skip silence",
-                subtitle = "Trim quiet gaps during playback.",
-                checked = s.skipSilence,
-                pos = SegmentPos.Middle,
-                onChange = { v -> a.change { it.copy(skipSilence = v) } },
-            )
-            SettingsSwitchRow(
-                icon = Glyph.Volume,
-                title = "Loudness normalization",
-                subtitle = "Attenuate loud tracks using source loudness metadata.",
-                checked = s.loudnessNormalization,
-                pos = SegmentPos.Middle,
-                onChange = { v -> a.change { it.copy(loudnessNormalization = v) } },
-            )
-            SettingsValueRow(
-                icon = Glyph.Timer,
-                title = "Sleep timer",
-                subtitle = "Automatically pause when timer ends.",
-                value = a.sleepTimer.label,
-                pos = SegmentPos.Middle,
-                onClick = { pickSleep = true },
-            )
-            SettingsValueRow(
-                icon = Glyph.Bars,
-                title = "System equalizer",
-                subtitle = "Open Android audio effects panel.",
-                pos = SegmentPos.Middle,
-                onClick = a.openSystemEq,
-            )
-            SettingsValueRow(
-                icon = Glyph.CardView,
-                title = "Signal path",
-                subtitle = state.signal.badge() ?: "Codec, bitrate and sample rate.",
-                pos = SegmentPos.Last,
-                onClick = { showSignal = true },
-            )
-        }
-
-        Section("Library & privacy")
-        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-            SettingsSwitchRow(
-                icon = Glyph.History,
-                title = "Pause history",
-                subtitle = "Stop saving newly played tracks locally.",
-                checked = s.pauseHistory,
-                pos = SegmentPos.First,
-                onChange = { v -> a.change { it.copy(pauseHistory = v) } },
-            )
-            SettingsValueRow(
-                icon = Glyph.Remove,
-                title = "Clear recent tracks",
-                subtitle = if (s.recent.isEmpty()) "No tracks saved on this device."
-                else "${plural(s.recent.size, "track")} of 20 kept locally.",
-                pos = SegmentPos.Middle,
-                enabled = s.recent.isNotEmpty(),
-                onClick = { confirmClear = true },
-            )
-            SettingsValueRow(
-                icon = Glyph.Lyrics,
-                title = "Clear lyrics cache",
-                subtitle = "Free offline synced lyrics stored on device.",
-                pos = SegmentPos.Middle,
-                onClick = a.clearLyricsCache,
-            )
-            SettingsValueRow(
-                icon = Glyph.Folder,
-                title = "Export backup",
-                subtitle = "Save playlists, favourites and settings as JSON.",
-                pos = SegmentPos.Middle,
-                onClick = a.exportBackup,
-            )
-            SettingsValueRow(
-                icon = Glyph.Add,
-                title = "Restore backup",
-                subtitle = "Load a previously exported Orphic JSON file.",
-                pos = SegmentPos.Middle,
-                onClick = a.importBackup,
-            )
-            SettingsValueRow(
-                icon = Glyph.CardView,
-                title = "Export diagnostic log",
-                subtitle = "Redacted playback events (no URLs or tokens).",
-                pos = SegmentPos.Last,
-                onClick = a.exportDiagnostics,
-            )
-        }
-
-        Spacer(Modifier.height(24.dp))
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .glassCard(SegmentPos.Single)
-                .padding(18.dp),
+        if (category == null) Column(
+            Modifier.fillMaxWidth().padding(top = 36.dp, start = 12.dp, end = 12.dp),
         ) {
             Brand()
             Heading("Fall under the sound.", 20, Modifier.padding(top = 10.dp, bottom = 6.dp))

@@ -2,9 +2,9 @@
 
 ## Orphic interface
 
-Built on `a9b2493`. The Android identity `org.aura.player`, existing `aura.db`, media URIs, playback engine and providers remain compatible. Personal playlists, favourites, recent listens and the snowfall preference live in a private, atomically replaced metadata file. There is no database migration.
+Home, Search and Library share a three-tab dock. Queue opens over playback or from Library. Settings has separate Appearance, Playback & audio and Library & privacy pages. Home combines a swipeable spotlight, history and provider playlists. Search offers mood queries, history, category filters and source selection. The library overview links to local files, playlists, recent listens and favourites. Artist and album groups use loaded imports and saved tracks. Online collections carry their own provider artwork and kind through loading and pagination.
 
-Home, Search, Library and Queue share a floating frosted glass mini-player and pill navigation bar over a smooth fade scrim. The Home gear opens segmented Settings. The supplied pixel mark and wordmark, local Pixelify Sans and Outfit, Orphic's Dark and new Light palettes (with System follow), Card/Full-bleed player styles, ambient glow & blur, inline lyrics preview, playback speed, skip silence, sleep timer, and pause listening history define the visual and preference system. Pixel snowfall has been completely removed. See [YUMA_FEATURE_GAP.md](YUMA_FEATURE_GAP.md) for the full YumaPlayer options & feature gap analysis.
+Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b) source, published screenshots and the official 1.3.0 FOSS arm64 release on the API 32 emulator. No Yuma assets or implementation were imported. JDK 17 JVM tests and SDK 35 debug build passed. Checked the in-place upgrade, local WAV playback, queue, library, discovery, search and settings on Android. Package, database and existing media URIs are unchanged.
 
 ## Android foundation
 
@@ -121,7 +121,7 @@ adb shell am start -n org.aura.player/.MainActivity
 
 1. Inspect Home, playlist covers, search filters and source-specific notices. Confirm credit links from a track’s menu.
 2. Import permitted audio in Library. Play, seek, open lyrics, add to queue and skip. Check notification controls in the background.
-3. Save a favourite and a playlist, then reopen the app and check persistence. Test the snow switch with battery saver and disabled animations.
+3. Save a favourite and a playlist, then reopen the app and check persistence. Check reduced motion with battery saver and disabled animations.
 4. Disconnect during a fresh search and confirm the provider notice. Reconnect and retry.
 
 For playback diagnostics, use `adb shell dumpsys media_session` and look for `org.aura.player`.

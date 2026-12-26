@@ -40,14 +40,13 @@ import org.aura.core.*
         items(labels) { label ->
             val selected = label == current
             val bg by animateColorAsState(
-                if (selected) p.lime else p.glass,
+                if (selected) p.lime.copy(alpha = 0.15f) else p.glass,
                 tween(if (LocalMotion.current) 180 else 0),
                 label = "chipBg",
             )
             Box(
                 Modifier
                     .heightIn(min = 44.dp)
-                    .pressScale(target = 0.96f) { select(label) }
                     .selectable(selected, role = Role.Tab) { select(label) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -61,7 +60,7 @@ import org.aura.core.*
                             fill = bg,
                         )
                         .padding(horizontal = if (compact) 11.dp else 15.dp, vertical = 8.dp),
-                    color = if (selected) p.onLime else p.ink,
+                    color = if (selected) p.limeInk else p.sub,
                     fontSize = if (compact) 12.sp else 13.sp,
                     lineHeight = 16.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -72,121 +71,81 @@ import org.aura.core.*
     }
 }
 
-@Composable private fun Spotlight(tracks: List<Track>, play: (Track) -> Unit) {
+@Composable internal fun PlayButton(play: () -> Unit) {
+    val p = O
+    Row(Modifier.clip(EdgePill).background(p.lime).pressScale(onClick = play)
+        .padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Symbol(Glyph.Play, tint = p.onLime, size = 17.dp)
+        Spacer(Modifier.width(7.dp))
+        Text("Play", color = p.onLime, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable internal fun CollectionHero(title: String, image: String?, info: String, artist: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Sleeve(image, title, Modifier.size(166.dp), if (artist) RoundedCornerShape(50) else EdgeCover)
+        Heading(title, 25, Modifier.padding(top = 16.dp))
+        Label(info, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@Composable private fun Spotlight(tracks: List<Track>, settings: () -> Unit, play: (Track) -> Unit) {
     val p = O
     val count = tracks.size.coerceAtMost(5)
     val pager = rememberPagerState { count }
-    HorizontalPager(pager, pageSpacing = 12.dp, modifier = Modifier.fillMaxWidth()) { index ->
-        val t = tracks[index]
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 316.dp)
-                .aspectRatio(1.44f)
-                .pressScale(target = 0.985f, onClickLabel = "Play ${t.title}") { play(t) }
-                .glassCard(SegmentPos.Single, shape = EdgeCover)
-        ) {
-            Cover(t, Modifier.matchParentSize(), shape = EdgeCover)
-            Box(
-                Modifier.matchParentSize().background(
-                    Brush.verticalGradient(
-                        0f to Color(0xff050508).copy(alpha = 0.72f),
-                        0.28f to Color(0xff050508).copy(alpha = 0.06f),
-                        0.54f to Color(0xff050508).copy(alpha = 0.68f),
-                        1f to Color(0xff050508).copy(alpha = 0.96f),
-                    )
-                )
-            )
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .clip(EdgePill)
-                        .background(Color(0xff050508).copy(alpha = 0.50f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), EdgePill)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Symbol(Glyph.Bars, tint = LimeFill, size = 14.dp)
-                        Spacer(Modifier.width(6.dp))
-                        Caption("Spotlight", Color(0xffeaf6ff))
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .clip(EdgePill)
-                        .background(Color(0xff050508).copy(alpha = 0.50f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.14f), EdgePill)
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                ) {
-                    Caption("0${index + 1} / 0$count", Color(0xffeaf6ff), tabular = true)
-                }
-            }
-            Row(
-                Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        t.title,
-                        color = Color(0xffeaf6ff),
-                        fontSize = 22.sp,
-                        lineHeight = 26.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Label(t.artist.name, Color(0xffeaf6ff).copy(alpha = 0.9f), Modifier.padding(top = 3.dp))
-                    Label(
-                        listOfNotNull(t.provider, t.credit?.license).joinToString(" · "),
-                        Color(0xffa7a3c2),
-                        Modifier.padding(top = 1.dp),
-                    )
-                }
-                Box(
-                    Modifier
-                        .size(50.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(p.lime),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Symbol(Glyph.Play, "Play featured track", p.onLime, 26.dp)
+    Box(Modifier.fillMaxWidth()) {
+        HorizontalPager(pager, modifier = Modifier.fillMaxWidth()) { index ->
+            val track = tracks[index]
+            Box(Modifier.fillMaxWidth().heightIn(max = 430.dp).aspectRatio(1.02f)) {
+                Cover(track, Modifier.matchParentSize(), RectangleShape)
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.75f),
+                    0.32f to Color.Transparent,
+                    0.65f to Color.Black.copy(alpha = 0.65f),
+                    0.91f to Color.Black.copy(alpha = 0.93f),
+                    1f to p.bg,
+                )))
+                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 28.dp)) {
+                    Text("SPOTLIGHT   /   " + track.provider, color = Color.White.copy(alpha = 0.86f),
+                        fontSize = 11.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium)
+                    Text(track.title, color = Color.White, fontSize = 26.sp, lineHeight = 29.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Label(listOfNotNull(track.artist.name, track.credit?.license).joinToString(" · "), Color.White)
+                    Spacer(Modifier.height(14.dp))
+                    PlayButton { play(track) }
                 }
             }
         }
-    }
-    if (count > 1) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 12.dp),
-            Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-        ) {
+        Row(Modifier.padding(horizontal = Gut, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Brand()
+            Spacer(Modifier.weight(1f))
+            Tool(Glyph.Gear, "Settings", Color.White, action = settings)
+        }
+        Row(Modifier.align(Alignment.BottomEnd).padding(end = 24.dp, bottom = 46.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             repeat(count) {
-                val active = it == pager.currentPage
-                Box(
-                    Modifier
-                        .size(if (active) 24.dp else 6.dp, 4.dp)
-                        .clip(EdgePill)
-                        .background(if (active) p.limeInk else p.sub.copy(alpha = 0.30f))
-                )
+                val selected = it == pager.currentPage
+                Box(Modifier.size(if (selected) 19.dp else 5.dp, 5.dp)
+                    .background(if (selected) p.lime else Color.White.copy(alpha = 0.48f), EdgePill))
             }
         }
     }
 }
 
-@Composable private fun Shelf(tracks: List<Track>, current: Track?, play: (Track) -> Unit) {
+@Composable internal fun Shelf(tracks: List<Track>, current: Track?, play: (Track) -> Unit) {
     val p = O
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(tracks, key = { it.provider + it.id }) { t ->
             val active = t.sameAs(current)
             Column(
                 Modifier
-                    .width(128.dp)
+                    .width(140.dp)
                     .pressScale(target = 0.96f) { play(t) },
             ) {
                 Box {
-                    Cover(t, Modifier.size(128.dp), shape = EdgeCover)
+                    Cover(t, Modifier.size(140.dp), shape = EdgeCover)
                     if (active) Box(
-                        Modifier.size(128.dp).background(Color(0xff050508).copy(alpha = 0.56f), EdgeCover),
+                        Modifier.size(140.dp).background(Color(0xff050508).copy(alpha = 0.56f), EdgeCover),
                         contentAlignment = Alignment.Center,
                     ) {
                         Symbol(Glyph.Bars, "Current track", LimeFill, 26.dp)
@@ -253,53 +212,45 @@ import org.aura.core.*
         openCollection(item)
     }
     val recent = a.saved.recent
+    val features = if (landing) feed.tracks.filter { it.availability == Availability.Stream } else emptyList()
+    val margin = if (landing) 0.dp else Gut
     LazyColumn(
         state = scroll,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = Gut, end = Gut, top = 12.dp, bottom = bottomPad),
+        contentPadding = PaddingValues(start = margin, end = margin, top = if (features.isEmpty()) 12.dp else 0.dp, bottom = bottomPad),
     ) {
         if (landing) item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (features.isNotEmpty()) Spotlight(features, settings, ::play)
+            else Row(Modifier.padding(horizontal = Gut), verticalAlignment = Alignment.CenterVertically) {
                 Brand()
                 Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .size(42.dp)
-                        .pressScale(target = 0.94f, onClickLabel = "Settings", onClick = settings)
-                        .glassCard(SegmentPos.Single, shape = RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Symbol(Glyph.Gear, "Settings", p.ink, 21.dp)
-                }
+                Tool(Glyph.Gear, "Settings", action = settings)
             }
-            Spacer(Modifier.height(16.dp))
         } else if (title != null) item {
+            val collection = feed.collection
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Tool(Glyph.Back, "Back", action = closeCollection)
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Heading(title, 22)
-                    val suffix = if (feed.next.isEmpty()) "" else "+"
-                    val count = if (feed.tracks.size == 1 && feed.next.isEmpty()) "1 track" else "${feed.tracks.size}$suffix tracks"
-                    Label(count, tabular = true)
-                }
-                feed.tracks.firstOrNull { it.availability != Availability.MetadataOnly }?.let { first ->
-                    Box(
-                        Modifier
-                            .pressScale(target = 0.96f) { play(first) }
-                            .glassCard(SegmentPos.Single, shape = EdgePill, fill = p.lime)
-                            .padding(horizontal = 15.dp, vertical = 8.dp),
-                    ) {
-                        Text("Play all", color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    }
+                Caption(listOfNotNull(collection?.provider, collection?.kind?.label).joinToString(" · "))
+            }
+            val count = feed.tracks.size.toString() + if (feed.next.isEmpty()) "" else "+"
+            CollectionHero(title, collection?.artwork ?: feed.tracks.firstOrNull()?.artwork,
+                listOfNotNull(collection?.subtitle?.takeIf { it.isNotBlank() && it != title },
+                    if (feed.tracks.isEmpty()) null else "$count tracks").joinToString(" · "),
+                collection?.kind == CollectionKind.Artist)
+            feed.tracks.firstOrNull { it.availability != Availability.MetadataOnly }?.let { first ->
+                Box(Modifier.fillMaxWidth().padding(bottom = 14.dp), contentAlignment = Alignment.Center) {
+                    PlayButton { play(first) }
                 }
             }
-            Spacer(Modifier.height(14.dp))
         } else {
             item {
-                Heading("Search", 27, Modifier.padding(top = 6.dp, bottom = 12.dp))
+                Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Heading("Search", 27, Modifier.weight(1f))
+                    Tool(Glyph.Gear, "Settings", action = settings)
+                }
                 OutlinedTextField(
                     feed.query, search, Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                    singleLine = true, shape = RoundedCornerShape(16.dp),
+                    singleLine = true, shape = EdgePill,
                     placeholder = { Text("Songs, artists, albums", color = p.sub, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Symbol(Glyph.Search, "Search", p.sub, 20.dp) },
                     trailingIcon = {
@@ -317,7 +268,7 @@ import org.aura.core.*
                         focusedContainerColor = p.panel,
                         unfocusedContainerColor = p.glass,
                         focusedBorderColor = p.limeInk.copy(alpha = 0.75f),
-                        unfocusedBorderColor = p.hairlineStrong,
+                        unfocusedBorderColor = Color.Transparent,
                         focusedTextColor = p.ink,
                         unfocusedTextColor = p.ink,
                         cursorColor = p.limeInk,
@@ -411,21 +362,25 @@ import org.aura.core.*
                             }
                         }
                     }
-                    Box(Modifier.padding(bottom = 8.dp)) { Caption("Explore") }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("Hindi hits", "English hits", "Bollywood", "Punjabi", "Pop", "Lo-fi", "Arijit Singh", "Ed Sheeran")) { query ->
-                        Box(
-                            Modifier
-                                .pressScale(target = 0.96f) {
+                Section("Browse by mood")
+                val moods = listOf("Feel good", "Focus", "Chill", "Workout", "Romance", "Party")
+                moods.chunked(2).forEachIndexed { row, pair ->
+                    Row(Modifier.padding(bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEachIndexed { col, mood ->
+                            val icon = listOf(Glyph.Sun, Glyph.Bars, Glyph.Moon, Glyph.Speed, Glyph.Heart, Glyph.Spark)[row * 2 + col]
+                            Box(Modifier.weight(1f).height(74.dp).clip(EdgeCover).background(p.raised)
+                                .pressScale {
                                     focus.clearFocus()
-                                    a.change { it.rememberedSearch(query) }
-                                    search(query)
+                                    selectFilter(SearchFilter.Songs)
+                                    search("$mood music")
+                                }) {
+                                Box(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).graphicsLayer { rotationZ = -14f }) {
+                                    Symbol(icon, tint = p.limeInk.copy(alpha = 0.30f), size = 52.dp)
                                 }
-                                .glassCard(SegmentPos.Single, shape = EdgePill)
-                                .padding(horizontal = 14.dp, vertical = 9.dp)
-                        ) {
-                            Text(query, color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                                Text(mood, Modifier.align(Alignment.CenterStart).padding(start = 14.dp),
+                                    color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            }
                         }
                     }
                 }
@@ -446,13 +401,14 @@ import org.aura.core.*
             }
         }
         if (landing) {
-            val features = feed.tracks.filter { it.availability == Availability.Stream }
-            if (features.isNotEmpty()) item { Spotlight(features, ::play) }
             if (recent.isNotEmpty()) item {
-                Section("Recently played")
+                Column(Modifier.padding(horizontal = Gut)) {
+                Section("Keep listening")
                 Shelf(recent, current) { a.engine.play(Playlist("Recent", recent), it) }
+                }
             }
             if (feed.collections.isNotEmpty()) item {
+                Column(Modifier.padding(horizontal = Gut)) {
                 Section("Playlist picks")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(feed.collections, key = { it.url }) { c ->
@@ -472,6 +428,7 @@ import org.aura.core.*
                             Label(c.provider, p.sub.copy(alpha = 0.85f), Modifier.padding(top = 1.dp))
                         }
                     }
+                }
                 }
             }
         } else {
@@ -504,9 +461,11 @@ import org.aura.core.*
                 Spacer(Modifier.height(8.dp))
             }
         }
-        if (landing && feed.tracks.isNotEmpty()) item { Section("In rotation") }
+        if (landing && feed.tracks.isNotEmpty()) item { Box(Modifier.padding(horizontal = Gut)) { Section("In rotation") } }
         itemsIndexed(feed.tracks, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
-            TrackRow(t, t.sameAs(current), { play(t) }, pos = segmentPos(idx, feed.tracks.size))
+            Box(Modifier.padding(horizontal = if (landing) Gut else 0.dp)) {
+                TrackRow(t, t.sameAs(current), { play(t) }, pos = segmentPos(idx, feed.tracks.size))
+            }
             if (idx < feed.tracks.lastIndex) Spacer(Modifier.height(SegmentGap))
         }
         if (feed.next.isNotEmpty()) item {

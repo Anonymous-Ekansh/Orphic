@@ -1,6 +1,6 @@
 package org.aura.ui
 
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.*
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -24,7 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import org.aura.core.*
 
-private enum class Tab(val icon: Glyph) { Home(Glyph.Home), Search(Glyph.Search), Library(Glyph.Library), Queue(Glyph.Queue) }
+private enum class Tab(val icon: Glyph) { Home(Glyph.Home), Search(Glyph.Search), Library(Glyph.Library) }
 
 internal class Actions(
     val saved: Listening,
@@ -45,7 +45,7 @@ internal val LocalActions = staticCompositionLocalOf<Actions> { error("No player
 internal val LocalBottomPadding = staticCompositionLocalOf { 96.dp }
 
 @Composable
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 fun Orphic(
     listening: Listening,
     change: ((Listening) -> Listening) -> Unit,
@@ -83,6 +83,7 @@ fun Orphic(
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var queue by rememberSaveable { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var options by remember { mutableStateOf<Track?>(null) }
     var origin by remember { mutableStateOf<String?>(null) }
@@ -152,13 +153,16 @@ fun Orphic(
                     AnimatedContent(
                         targetState = full,
                         transitionSpec = {
-                            if (motionAllowed) fadeIn(tween(220)) togetherWith fadeOut(tween(150))
+                            if (effectiveMotion) {
+                                if (targetState) (fadeIn(tween(210)) + slideInVertically(tween(300)) { it / 3 }) togetherWith fadeOut(tween(180))
+                                else fadeIn(tween(200)) togetherWith (fadeOut(tween(190)) + slideOutVertically(tween(250)) { it / 3 })
+                            }
                             else fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                         },
                         label = "playerShell",
                     ) { isFull ->
                         if (isFull) {
-                            NowPlaying(state, engine, { expanded = false }, { navigate(Tab.Queue) }, lyrics, lyricsLoading, related)
+                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related)
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 // Main scrollable content flows smoothly behind the floating glass dock.
@@ -170,8 +174,7 @@ fun Orphic(
                                             search, moreResults, openCollection, closeCollection,
                                             state.current, { settings = true }, retry,
                                         )
-                                        Tab.Library -> Library(library, state, add, more)
-                                        Tab.Queue -> Queue(state, engine)
+                                        Tab.Library -> Library(library, state, add, more, { settings = true }, { queue = true })
                                     }
                                 }
                                 if (!ime) {
@@ -201,7 +204,7 @@ fun Orphic(
                                             )
                                             MiniPlayer(state, engine) { expanded = true }
                                             Spacer(Modifier.height(8.dp))
-                                            FloatingNavBar(
+                                            if (!settings) FloatingNavBar(
                                                 selected = if (settings) null else tab,
                                                 onSelect = ::navigate,
                                             )
@@ -210,6 +213,16 @@ fun Orphic(
                                 }
                             }
                         }
+                    }
+                }
+                if (queue) ModalBottomSheet(
+                    onDismissRequest = { queue = false },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                    containerColor = p.sheetBg,
+                    contentColor = p.ink,
+                ) {
+                    CompositionLocalProvider(LocalBottomPadding provides 32.dp) {
+                        Box(Modifier.fillMaxWidth().fillMaxHeight(0.78f)) { Queue(state, engine) }
                     }
                 }
                 options?.let { TrackOptions(it, origin, state, forget) { options = null } }
@@ -227,18 +240,18 @@ private fun FloatingNavBar(selected: Tab?, onSelect: (Tab) -> Unit) {
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
             .floatingGlass(EdgePill, elevation = if (p.dark) 16.dp else 10.dp)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Tab.entries.forEach { item ->
             val isSelected = selected == item
             val tint by animateColorAsState(
-                targetValue = if (isSelected) p.onLime else p.sub,
+                targetValue = if (isSelected) p.limeInk else p.sub,
                 animationSpec = if (motion) tween(180) else tween(0),
                 label = "navTint",
             )
             val pillBg by animateColorAsState(
-                targetValue = if (isSelected) p.lime else Color.Transparent,
+                targetValue = if (isSelected) p.lime.copy(alpha = 0.13f) else Color.Transparent,
                 animationSpec = if (motion) tween(200) else tween(0),
                 label = "navPill",
             )
@@ -248,7 +261,7 @@ private fun FloatingNavBar(selected: Tab?, onSelect: (Tab) -> Unit) {
                     .clip(RoundedCornerShape(22.dp))
                     .background(pillBg)
                     .selectable(isSelected, role = Role.Tab) { onSelect(item) }
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Symbol(item.icon, tint = tint, size = 20.dp)
