@@ -16,9 +16,12 @@ data class Track(
 )
 enum class Availability { Local, Stream, MetadataOnly }
 data class Playlist(val name: String, val tracks: List<Track>)
-data class Page(val tracks: List<Track>, val next: Int? = null)
+data class Page(val tracks: List<Track>, val next: Int? = null, val notice: String? = null)
+
+enum class Capability { Discover, Search, Playback }
 
 interface MusicProvider {
+    val capabilities: Set<Capability>
     val name: String
     suspend fun browse(query: String, offset: Int): Page
     fun resolve(track: Track): String?
@@ -31,6 +34,21 @@ fun List<Track>.page(query: String, offset: Int, limit: Int = 24): Page {
         terms.all { text.contains(it, ignoreCase = true) }
     }.drop(offset).take(limit + 1).toList()
     return Page(matches.take(limit), if (matches.size > limit) offset + limit else null)
+}
+
+data class QueueEntry(val track: Track, val uri: String)
+data class PlayQueue(val items: List<QueueEntry>, val startIndex: Int)
+
+fun Playlist.resolveQueue(providers: Map<String, MusicProvider>, start: Track): PlayQueue? {
+    val entries = tracks.mapNotNull { track -> track.resolveWith(providers) }
+    val index = entries.indexOfFirst { it.track == start }
+    return if (index < 0) null else PlayQueue(entries, index)
+}
+
+fun Track.resolveWith(providers: Map<String, MusicProvider>): QueueEntry? {
+    val source = providers[provider] ?: return null
+    if (availability == Availability.MetadataOnly || Capability.Playback !in source.capabilities) return null
+    return source.resolve(this)?.let { QueueEntry(this, it) }
 }
 
 data class Playback(

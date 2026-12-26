@@ -25,6 +25,7 @@ class AndroidEngine(
     override val state = playback.asStateFlow()
     private var player: MediaController? = null
     private var ticker: Job? = null
+    private var pending: (() -> Unit)? = null
     private val connection = MediaController.Builder(
         context, SessionToken(context, ComponentName(context, PlaybackService::class.java))
     ).buildAsync()
@@ -35,6 +36,8 @@ class AndroidEngine(
                 try {
                     player = connection.get().also { it.addListener(this) }
                     sync()
+                    pending?.invoke()
+                    pending = null
                 } catch (_: Exception) {
                     playback.value = Playback(error = "Could not connect to playback. Reopen Aura.")
                 }
@@ -71,9 +74,9 @@ class AndroidEngine(
         }
     }
 
-    private fun item(track: Track): MediaItem? {
-        if (track.availability == Availability.MetadataOnly) return null
-        val uri = sources[track.provider]?.resolve(track)?.let(Uri::parse) ?: return null
+    private fun item(entry: QueueEntry): MediaItem {
+        val track = entry.track
+        val uri = Uri.parse(entry.uri)
         val extras = Bundle().apply {
             putString("provider", track.provider)
             putString("availability", track.availability.name)
@@ -96,20 +99,26 @@ class AndroidEngine(
     }
 
     override fun play(playlist: Playlist, start: Track) {
-        val items = playlist.tracks.mapNotNull(::item)
-        val index = items.indexOfFirst { it.mediaId == start.id && it.mediaMetadata.extras?.getString("provider") == start.provider }
-        if (index < 0) return
+        if (player == null) {
+            pending = { play(playlist, start) }
+            return
+        }
+        val queue = playlist.resolveQueue(sources, start) ?: return
         player?.apply {
-            setMediaItems(items, index, 0)
+            setMediaItems(queue.items.map(::item), queue.startIndex, 0)
             prepare()
             play()
         }
     }
 
     override fun append(track: Track) {
-        val media = item(track) ?: return
+        if (player == null) {
+            pending = { append(track) }
+            return
+        }
+        val media = track.resolveWith(sources)?.let(::item) ?: return
         player?.apply {
-            if (mediaItemCount == 0) play(Playlist("Queue", listOf(track)), track)
+            if (mediaItemCount == 0) this@AndroidEngine.play(Playlist("Queue", listOf(track)), track)
             else addMediaItem(media)
         }
     }

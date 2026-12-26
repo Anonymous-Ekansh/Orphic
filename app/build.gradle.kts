@@ -29,4 +29,5 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.7.1")
     implementation("androidx.media3:media3-session:1.7.1")
     implementation("io.insert-koin:koin-core:4.0.4")
+    implementation("io.ktor:ktor-client-okhttp:3.1.3")
 }

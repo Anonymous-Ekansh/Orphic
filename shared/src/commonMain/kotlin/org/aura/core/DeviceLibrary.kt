@@ -6,6 +6,7 @@ class DeviceLibrary(
     database: AuraDatabase,
     private val readable: (String) -> Boolean,
 ) : MusicProvider {
+    override val capabilities = setOf(Capability.Search, Capability.Playback)
     override val name = "Device"
     private val sql = database.libraryQueries
 
@@ -14,11 +15,15 @@ class DeviceLibrary(
 
     fun forget(uri: String) = sql.forget(uri)
 
-    override suspend fun browse(query: String, offset: Int): Page =
-        sql.listFiles { uri, title, artist, album, duration, artwork ->
+    override suspend fun browse(query: String, offset: Int): Page {
+        val page = sql.listFiles { uri, title, artist, album, duration, artwork ->
             Track(uri, name, title, Artist(artist), album?.let { Album(it, artwork) }, duration, artwork,
-                if (readable(uri)) Availability.Local else Availability.MetadataOnly)
+                Availability.Local)
         }.executeAsList().page(query, offset)
+        return page.copy(tracks = page.tracks.map {
+            if (readable(it.id)) it else it.copy(availability = Availability.MetadataOnly)
+        })
+    }
 
     override fun resolve(track: Track): String? = track.id.takeIf {
         track.provider == name && track.availability == Availability.Local && it.startsWith("content://")

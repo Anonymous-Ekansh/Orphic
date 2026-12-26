@@ -14,10 +14,13 @@ import org.aura.core.*
 import org.aura.resources.*
 import org.jetbrains.compose.resources.Font
 
-private enum class Tab(val icon: Glyph) { Library(Glyph.Library), Queue(Glyph.Queue) }
+private enum class Tab(val icon: Glyph) { Discover(Glyph.Discover), Library(Glyph.Library), Queue(Glyph.Queue) }
 
 @Composable
 fun Aura(
+    feed: Feed,
+    search: (String) -> Unit,
+    moreResults: () -> Unit,
     library: Page,
     state: Playback,
     engine: AudioEngine,
@@ -29,7 +32,7 @@ fun Aura(
     message: String?,
     dismiss: () -> Unit,
 ) {
-    var tab by rememberSaveable { mutableStateOf(Tab.Library) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Discover) }
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.bodyLarge.copy(
@@ -41,6 +44,7 @@ fun Aura(
                     } else {
                         Box(Modifier.weight(1f)) {
                             when (tab) {
+                                Tab.Discover -> Discover(feed, search, moreResults, state, engine)
                                 Tab.Library -> Library(library, engine, state, add, forget, more)
                                 Tab.Queue -> Queue(state, engine)
                             }
@@ -127,7 +131,8 @@ internal fun TrackRow(track: Track, active: Boolean, play: () -> Unit, action: @
         Cover(track, Modifier.size(54.dp))
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             TrackTitle(track, active, Modifier.fillMaxWidth())
-            if (!playable) Label("Metadata only", MaterialTheme.colorScheme.error)
+            if (!playable) Label("${track.provider} · Metadata only", MaterialTheme.colorScheme.error)
+            else Label(track.provider, Violet)
         }
         action()
     }

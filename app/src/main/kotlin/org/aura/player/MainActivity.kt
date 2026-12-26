@@ -30,11 +30,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
             val playback by model.engine.state.collectAsStateWithLifecycle()
+            val feed by model.feed.collectAsStateWithLifecycle()
             val library by model.library.collectAsStateWithLifecycle()
             val message by model.message.collectAsStateWithLifecycle()
             var expanded by remember { mutableStateOf(false) }
             BackHandler(expanded) { expanded = false }
-            Aura(library, playback, model.engine, expanded, { expanded = it },
+            Aura(feed, model::search, model::moreResults, library, playback, model.engine, expanded, { expanded = it },
                 { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
                 message, { model.message.value = null })
         }
@@ -48,12 +49,42 @@ class MainActivity : ComponentActivity() {
 
 class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val local by inject<LocalAudio>()
-    val engine = AndroidEngine(app, viewModelScope, listOf(local.library))
+    private val providers = listOf(local.library) + getKoin().getAll<MusicProvider>()
+    private val catalogue = Catalogue(providers)
+    val engine = AndroidEngine(app, viewModelScope, providers)
+    val feed = MutableStateFlow(Feed(loading = true))
+    private var searching: Job? = null
     val library = MutableStateFlow(Page(emptyList()))
     val message = MutableStateFlow<String?>(null)
     private var loading: Job? = null
 
-    fun refresh() = load(0)
+    init { search("") }
+
+    fun search(query: String) = find(query, null)
+
+    fun moreResults() {
+        val current = feed.value
+        if (!current.loading && current.next.isNotEmpty()) find(current.query, current)
+    }
+
+    private fun find(query: String, previous: Feed?) {
+        searching?.cancel()
+        feed.value = (previous ?: Feed(query)).copy(loading = true)
+        searching = viewModelScope.launch {
+            if (query.isNotBlank() && previous == null) delay(300)
+            feed.value = withContext(Dispatchers.IO) {
+                val job = coroutineContext.job
+                catalogue.load(query, previous) { partial ->
+                    if (job.isActive) feed.value = partial
+                }
+            }
+        }
+    }
+
+    fun refresh() {
+        load(0)
+        if (feed.value.query.isNotBlank()) search(feed.value.query)
+    }
     fun more() { library.value.next?.let(::load) }
 
     private fun load(offset: Int) {

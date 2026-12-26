@@ -19,7 +19,7 @@ class PlaybackService : MediaSessionService() {
         val player = ExoPlayer.Builder(this)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -45,7 +45,9 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        if (!session.player.playWhenReady || session.player.playbackState == Player.STATE_ENDED) stopSelf()
+        val player = session.player
+        if (!player.playWhenReady || player.playbackState == Player.STATE_ENDED ||
+            player.playbackState == Player.STATE_IDLE) stopSelf()
     }
 
     override fun onDestroy() {

@@ -1,0 +1,14 @@
+CREATE TABLE catalogue (
+    source TEXT PRIMARY KEY NOT NULL,
+    fetched INTEGER NOT NULL,
+    manifest TEXT NOT NULL
+);
+
+lookup:
+SELECT * FROM catalogue WHERE source = ?;
+
+store:
+INSERT OR REPLACE INTO catalogue VALUES (?, ?, ?);
+
+evict:
+DELETE FROM catalogue WHERE source = ?;

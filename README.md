@@ -6,7 +6,11 @@ An Android-first music player built with Kotlin Multiplatform, Compose and Media
 
 Install JDK 17, the Android SDK platform and build tools 35, and set ANDROID_HOME. Run `./gradlew :shared:jvmTest :app:assembleDebug` and install with `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 
+**Discover** searches the [Musopen public-domain recordings](https://archive.org/details/MusopenCollectionAsFlac) on Internet Archive and local imports. Try `Bach` or `Mozart`. Search runs on the device. Tap a playable track to start the loaded list or use **+** to add a track to the queue. Metadata-only rows do not play.
+
 Use **Library → Add audio** to import files through the Android picker. Select a track to play the loaded list, tap the mini-player to seek, or use **Queue** to jump and remove tracks.
+
+The optional live check uses the public archive and saves one recording under the ignored build directory. Run `AURA_LIVE=1 ./gradlew :shared:jvmTest` to include it.
 
 See [implementation status](docs/STATUS.md). The following index covers the original design research and proposals.
 
