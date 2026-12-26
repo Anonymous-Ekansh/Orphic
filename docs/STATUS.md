@@ -178,3 +178,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Synced lyrics ease emphasis without changing line layout. Manual scrolling releases auto-follow, and the reader offers Follow lyrics, line seeking, sharing and a scrubber.
 
 - The queue retains transport and time on phones, shows the current title when scrolled away and uses measured row heights for drag reordering.
+
+- New stores request setup. Legacy profiles and backups skip it. Only approved music styles form queries. Local ranking respects paused history, provider identity and stream eligibility.

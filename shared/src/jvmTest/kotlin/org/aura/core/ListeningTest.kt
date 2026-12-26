@@ -4,6 +4,33 @@ import java.nio.file.Files
 import kotlin.test.*
 
 class ListeningTest {
+    @Test fun setupIsOnlyForNewProfilesAndOnlyKnownStylesCanBeSent() {
+        val folder = Files.createTempDirectory("setup").toFile()
+        try {
+            val store = ListeningStore(folder.resolve("profile.json"))
+            val fresh = store.read()
+            assertFalse(fresh.setupComplete)
+            assertTrue(store.decode("{}").setupComplete)
+            assertNull(fresh.copy(discoveryStyle = "Jazz").discoveryQuery())
+            store.write(fresh.copy(setupComplete = true, discoveryStyle = "Jazz"))
+            assertEquals("Jazz music", store.read().discoveryQuery())
+            assertNull(store.read().copy(discoveryStyle = "personal information").discoveryQuery())
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun picksRespectPermissionsHistoryAndProviderIdentity() {
+        val song = Track("1", "A", "One", Artist("Band"), availability = Availability.Stream)
+        val other = song.copy(provider = "B", artist = Artist("Group"))
+        val candidates = listOf(song, other, song, song.copy(id = "2", availability = Availability.MetadataOnly))
+        val profile = Listening().heard(other.copy(id = "old"))
+        assertEquals(listOf(other, song), profile.picksFrom(candidates))
+        assertEquals(listOf(song, other), profile.copy(pauseHistory = true).picksFrom(candidates))
+        assertEquals(song, profile.toggle(song).picksFrom(candidates).first())
+        assertEquals(other, profile.heard(song).picksFrom(candidates).first())
+    }
+
     @Test fun savedMusicUsesProviderAndIdAndSurvivesReopening() {
         val folder = Files.createTempDirectory("orphic").toFile()
         val file = folder.resolve("user.json")

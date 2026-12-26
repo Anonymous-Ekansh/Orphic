@@ -93,6 +93,9 @@ data class Listening(
     val playbackPitch: Float = 1.0f,
     val audioQuality: AudioQuality = AudioQuality.High,
     val pauseHistory: Boolean = false,
+    // Missing on legacy profiles. Only a new store explicitly opts into first-run setup.
+    val setupComplete: Boolean = true,
+    val discoveryStyle: String? = null,
 ) {
     fun favourite(track: Track) = favourites.any(track::sameAs)
     fun toggle(track: Track) = copy(
@@ -140,4 +143,30 @@ data class Listening(
             if (list == null || list == it.name) it.copy(tracks = it.tracks.filterNot(track::sameAs)) else it
         }
     )
+}
+
+val DiscoveryStyles = listOf("Pop", "Hip-hop", "Indie", "Bollywood", "Electronic", "Rock",
+    "R&B", "K-pop", "Jazz", "Lo-fi", "Classical", "Punjabi")
+
+/** Never forward arbitrary text from a backup or listening history to providers. */
+fun Listening.discoveryQuery(): String? = discoveryStyle?.takeIf { setupComplete && it in DiscoveryStyles }
+    ?.let { "$it music" }
+
+/** Rank real provider results locally, preserving the provider item and playback entitlement. */
+fun Listening.picksFrom(candidates: List<Track>): List<Track> {
+    val liked = favourites.map { it.artist.name.trim().lowercase() }.toSet()
+    val history = if (pauseHistory) emptyList() else recent
+    val heard = history.map { it.artist.name.trim().lowercase() }.toSet()
+    return candidates.filter { it.availability == Availability.Stream }
+        .distinctBy { it.provider to it.id }
+        .sortedByDescending { track ->
+            val artist = track.artist.name.trim().lowercase()
+            when {
+                history.any(track::sameAs) -> -1
+                artist.isBlank() -> 0
+                artist in liked -> 2
+                artist in heard -> 1
+                else -> 0
+            }
+        }.take(12)
 }
