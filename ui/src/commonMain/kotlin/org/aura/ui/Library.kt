@@ -22,6 +22,8 @@ import org.aura.core.*
 
 @Composable internal fun TrackTitle(track: Track, active: Boolean, modifier: Modifier) {
     val p = O
+    val useMarquee = LocalMarquee.current && LocalMotion.current
+    val titleModifier = if (useMarquee) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
     Column(modifier) {
         Text(
             track.title,
@@ -31,6 +33,7 @@ import org.aura.core.*
             overflow = TextOverflow.Ellipsis,
             fontSize = 15.sp,
             lineHeight = 19.sp,
+            modifier = titleModifier,
         )
         Label(track.artist.name, p.sub, modifier = Modifier.padding(top = 2.dp))
     }
@@ -743,6 +746,8 @@ import org.aura.core.*
     val s = a.saved
     val bottomPad = LocalBottomPadding.current
     var pickTheme by remember { mutableStateOf(false) }
+    var pickAccent by remember { mutableStateOf(false) }
+    var pickMotion by remember { mutableStateOf(false) }
     var pickStyle by remember { mutableStateOf(false) }
     var pickSpeed by remember { mutableStateOf(false) }
     var pickSleep by remember { mutableStateOf(false) }
@@ -755,6 +760,24 @@ import org.aura.core.*
             selected = s.themeMode,
             onSelect = { mode -> a.change { it.copy(themeMode = mode) } },
             onDismiss = { pickTheme = false },
+        )
+    }
+    if (pickAccent) {
+        OptionSheet(
+            title = "Accent color",
+            items = AccentPreset.entries.map { it to it.label },
+            selected = s.accent,
+            onSelect = { preset -> a.change { it.copy(accent = preset) } },
+            onDismiss = { pickAccent = false },
+        )
+    }
+    if (pickMotion) {
+        OptionSheet(
+            title = "Animations",
+            items = MotionMode.entries.map { it to it.label },
+            selected = s.motionMode,
+            onSelect = { mode -> a.change { it.copy(motionMode = mode) } },
+            onDismiss = { pickMotion = false },
         )
     }
     if (pickStyle) {
@@ -819,10 +842,18 @@ import org.aura.core.*
             SettingsValueRow(
                 icon = if (darkTheme) Glyph.Moon else Glyph.Sun,
                 title = "Theme",
-                subtitle = "Switch between Dark, Light or System.",
+                subtitle = "Dark, Pure Black AMOLED, Light or System.",
                 value = s.themeMode.label,
                 pos = SegmentPos.First,
                 onClick = { pickTheme = true },
+            )
+            SettingsValueRow(
+                icon = Glyph.Spark,
+                title = "Accent color",
+                subtitle = "Highlight color for active controls.",
+                value = s.accent.label,
+                pos = SegmentPos.Middle,
+                onClick = { pickAccent = true },
             )
             SettingsValueRow(
                 icon = if (s.playerStyle == PlayerStyle.FullBleed) Glyph.Fullscreen else Glyph.CardView,
@@ -831,6 +862,22 @@ import org.aura.core.*
                 value = s.playerStyle.label,
                 pos = SegmentPos.Middle,
                 onClick = { pickStyle = true },
+            )
+            SettingsValueRow(
+                icon = Glyph.Speed,
+                title = "Animations",
+                subtitle = if (motion) "Follow system or reduce motion in-app." else "Reduced motion active.",
+                value = s.motionMode.label,
+                pos = SegmentPos.Middle,
+                onClick = { pickMotion = true },
+            )
+            SettingsSwitchRow(
+                icon = Glyph.Bars,
+                title = "Marquee song titles",
+                subtitle = "Gently scroll long titles in place.",
+                checked = s.marqueeEnabled,
+                pos = SegmentPos.Middle,
+                onChange = { v -> a.change { it.copy(marqueeEnabled = v) } },
             )
             SettingsSwitchRow(
                 icon = Glyph.Spark,

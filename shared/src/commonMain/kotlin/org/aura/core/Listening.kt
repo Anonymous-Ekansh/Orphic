@@ -3,7 +3,18 @@ package org.aura.core
 fun Track.sameAs(other: Track?) = provider == other?.provider && id == other.id
 
 @kotlinx.serialization.Serializable
-enum class ThemeMode(val label: String) { System("System"), Dark("Dark"), Light("Light") }
+enum class ThemeMode(val label: String) { System("System"), Dark("Dark"), Amoled("AMOLED"), Light("Light") }
+
+@kotlinx.serialization.Serializable
+enum class MotionMode(val label: String) { System("System"), Reduced("Reduced"), Off("Off") }
+
+@kotlinx.serialization.Serializable
+enum class AccentPreset(val label: String) {
+    Lime("Orphic Lime"),
+    Cyan("Ice Cyan"),
+    Coral("Warm Coral"),
+    Violet("Studio Violet"),
+}
 
 @kotlinx.serialization.Serializable
 enum class PlayerStyle(val label: String) { Card("Card"), FullBleed("Full bleed") }
@@ -42,6 +53,9 @@ data class Listening(
     val searchHistory: List<String> = emptyList(),
     val librarySort: LibrarySort = LibrarySort.Default,
     val themeMode: ThemeMode = ThemeMode.Dark,
+    val accent: AccentPreset = AccentPreset.Lime,
+    val motionMode: MotionMode = MotionMode.System,
+    val marqueeEnabled: Boolean = true,
     val playerStyle: PlayerStyle = PlayerStyle.Card,
     val ambientGlow: Boolean = true,
     val glassBlur: Boolean = true,

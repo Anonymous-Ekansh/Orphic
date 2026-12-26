@@ -98,8 +98,34 @@ private val LightPalette = OrphicPalette(
     shadowColor = Color(0xff0c0d12).copy(alpha = 0.12f),
 )
 
+private val AmoledPalette = DarkPalette.copy(
+    bg = Color(0xff000000),
+    panel = Color(0xff08080b),
+    raised = Color(0xff14141a),
+    glass = Color(0xff09090d).copy(alpha = 0.94f),
+    chromeGlass = Color(0xff0c0c12),
+    sheetBg = Color(0xff0b0b10),
+    hairline = Color(0xffeaf6ff).copy(alpha = 0.07f),
+    hairlineStrong = Color(0xffeaf6ff).copy(alpha = 0.12f),
+)
+
+private fun OrphicPalette.withAccent(preset: AccentPreset): OrphicPalette {
+    val (fill, lightInk) = when (preset) {
+        AccentPreset.Lime -> Color(0xffb6ff3b) to Color(0xff4c7c00)
+        AccentPreset.Cyan -> Color(0xff46e8ff) to Color(0xff006e82)
+        AccentPreset.Coral -> Color(0xffff786b) to Color(0xffb3261e)
+        AccentPreset.Violet -> Color(0xffb794ff) to Color(0xff5b21b6)
+    }
+    return copy(
+        lime = fill,
+        limeInk = if (dark) fill else lightInk,
+        onLime = Color(0xff050508),
+    )
+}
+
 internal val LocalPalette = staticCompositionLocalOf { DarkPalette }
 internal val LocalMotion = staticCompositionLocalOf { true }
+internal val LocalMarquee = staticCompositionLocalOf { true }
 
 internal val O: OrphicPalette
     @Composable @ReadOnlyComposable get() = LocalPalette.current
@@ -229,8 +255,20 @@ internal fun plural(count: Long, singular: String, pluralForm: String = "${singu
 internal fun plural(count: Int, singular: String, pluralForm: String = "${singular}s"): String =
     plural(count.toLong(), singular, pluralForm)
 
-@Composable internal fun Theme(dark: Boolean, motion: Boolean, content: @Composable () -> Unit) {
-    val palette = if (dark) DarkPalette else LightPalette
+@Composable internal fun Theme(
+    dark: Boolean,
+    motion: Boolean,
+    amoled: Boolean = false,
+    accent: AccentPreset = AccentPreset.Lime,
+    marquee: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val base = when {
+        dark && amoled -> AmoledPalette
+        dark -> DarkPalette
+        else -> LightPalette
+    }
+    val palette = base.withAccent(accent)
     val scheme = if (dark) {
         darkColorScheme(
             primary = palette.lime, onPrimary = palette.onLime, background = palette.bg,

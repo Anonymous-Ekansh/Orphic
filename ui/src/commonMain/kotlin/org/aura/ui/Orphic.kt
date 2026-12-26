@@ -95,6 +95,7 @@ fun Orphic(
     val full = expanded && state.current != null
     val hasMini = state.current != null
     val bottomClearance = if (ime) 18.dp else if (hasMini) 156.dp else 88.dp
+    val effectiveMotion = motionAllowed && listening.motionMode == MotionMode.System
     BackHandler(full || settings || feed.heading != null || tab != Tab.Home) {
         when {
             full -> expanded = false
@@ -103,15 +104,22 @@ fun Orphic(
             else -> navigate(Tab.Home)
         }
     }
-    Theme(dark = darkTheme, motion = motionAllowed) {
+    Theme(
+        dark = darkTheme,
+        motion = effectiveMotion,
+        amoled = listening.themeMode == ThemeMode.Amoled,
+        accent = listening.accent,
+        marquee = listening.marqueeEnabled,
+    ) {
         val p = O
         CompositionLocalProvider(
             LocalActions provides actions,
             LocalBottomPadding provides bottomClearance,
+            LocalMarquee provides listening.marqueeEnabled,
         ) {
             Box(Modifier.fillMaxSize().background(p.bg)) {
                 // Restrained static ambient top glow (zero particle animation / zero snow)
-                if (listening.ambientGlow) {
+                if (listening.ambientGlow && listening.themeMode != ThemeMode.Amoled) {
                     Box(
                         Modifier
                             .fillMaxWidth()

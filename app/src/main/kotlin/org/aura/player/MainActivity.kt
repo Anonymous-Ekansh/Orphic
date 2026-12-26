@@ -56,7 +56,7 @@ class MainActivity : ComponentActivity() {
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
             val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val darkTheme = when (listening.themeMode) {
-                ThemeMode.Dark -> true
+                ThemeMode.Dark, ThemeMode.Amoled -> true
                 ThemeMode.Light -> false
                 ThemeMode.System -> systemDark
             }
