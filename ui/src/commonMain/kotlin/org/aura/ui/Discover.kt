@@ -218,6 +218,7 @@ import org.aura.core.*
     }
     val recent = a.saved.recent
     val features = if (landing) feed.tracks.filter { it.availability == Availability.Stream } else emptyList()
+    val columns = (LocalWindowInfo.current.containerSize.width / LocalDensity.current.density / 162).toInt().coerceIn(2, 4)
     val margin = if (landing) 0.dp else Gut
     LazyColumn(
         state = scroll,
@@ -240,7 +241,7 @@ import org.aura.core.*
             val count = feed.tracks.size.toString() + if (feed.next.isEmpty()) "" else "+"
             CollectionHero(title, collection?.artwork ?: feed.tracks.firstOrNull()?.artwork,
                 listOfNotNull(collection?.subtitle?.takeIf { it.isNotBlank() && it != title },
-                    if (feed.tracks.isEmpty()) null else "$count tracks").joinToString(" · "),
+                    if (feed.tracks.isEmpty()) null else if (feed.next.isEmpty()) plural(feed.tracks.size, "track") else "$count tracks").joinToString(" · "),
                 collection?.kind == CollectionKind.Artist)
             feed.tracks.firstOrNull { it.availability != Availability.MetadataOnly }?.let { first ->
                 Box(Modifier.fillMaxWidth().padding(bottom = 14.dp), contentAlignment = Alignment.Center) {
@@ -368,20 +369,31 @@ import org.aura.core.*
                         }
                     }
                 }
-                Section("Browse by mood")
+                Section("Explore")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("Hindi hits", "English hits", "Bollywood", "Punjabi", "Pop", "Lo-fi", "Arijit Singh", "Ed Sheeran")) { query ->
+                        Text(query, Modifier.clip(EdgePill).background(p.glass).clickable {
+                            focus.clearFocus()
+                            a.change { it.rememberedSearch(query) }
+                            search(query)
+                        }.padding(horizontal = 15.dp, vertical = 10.dp), color = p.ink, fontSize = 14.sp)
+                    }
+                }
+                if (feed.filter != SearchFilter.Songs) return@item
+                Spacer(Modifier.height(12.dp))
                 val moods = listOf("Feel good", "Focus", "Chill", "Workout", "Romance", "Party")
                 moods.chunked(2).forEachIndexed { row, pair ->
                     Row(Modifier.padding(bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         pair.forEachIndexed { col, mood ->
                             val icon = listOf(Glyph.Sun, Glyph.Bars, Glyph.Moon, Glyph.Speed, Glyph.Heart, Glyph.Spark)[row * 2 + col]
-                            Box(Modifier.weight(1f).height(74.dp).clip(EdgeCover).background(p.raised)
+                            val accent = accentColor(row * 2 + col)
+                            Box(Modifier.weight(1f).height(74.dp).clip(EdgeCover).background(lerp(p.raised, accent, if (p.dark) 0.13f else 0.32f))
                                 .pressScale {
                                     focus.clearFocus()
-                                    selectFilter(SearchFilter.Songs)
                                     search("$mood music")
                                 }) {
                                 Box(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).graphicsLayer { rotationZ = -14f }) {
-                                    Symbol(icon, tint = p.limeInk.copy(alpha = 0.30f), size = 52.dp)
+                                    Symbol(icon, tint = if (p.dark) accent.copy(alpha = 0.55f) else p.ink.copy(alpha = 0.28f), size = 48.dp)
                                 }
                                 Text(mood, Modifier.align(Alignment.CenterStart).padding(start = 14.dp),
                                     color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
@@ -402,7 +414,8 @@ import org.aura.core.*
             ) {
                 Symbol(Glyph.Bars, tint = p.limeInk, size = 28.dp)
                 Heading(if (landing) "Tuning in…" else "Loading…", 20, Modifier.padding(top = 10.dp))
-                Label("Fetching authorised catalogue", p.sub, Modifier.padding(top = 4.dp))
+                Label(if (feed.source == "Device") "Checking local files" else "Checking music sources",
+                    p.sub, Modifier.padding(top = 4.dp))
             }
         }
         if (landing) {
@@ -440,9 +453,30 @@ import org.aura.core.*
             if (title == null && (feed.tracks.isNotEmpty() || feed.collections.isNotEmpty())) item {
                 Section(if (feed.query.isBlank()) "Discover" else feed.filter.label)
             }
-            itemsIndexed(feed.collections, key = { _, c -> "c:" + c.provider + c.url }) { idx, c ->
-                CollectionRow(c, segmentPos(idx, feed.collections.size)) { open(c) }
-                if (idx < feed.collections.lastIndex) Spacer(Modifier.height(SegmentGap))
+            if (feed.collections.isNotEmpty() && (feed.query.isNotBlank() || title != null)) {
+                items(feed.collections.chunked(columns)) { chunk ->
+                    Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        chunk.forEach { collection ->
+                            val artist = collection.kind == CollectionKind.Artist
+                            Column(Modifier.weight(1f).pressScale { open(collection) }) {
+                                Sleeve(collection.artwork, collection.title, Modifier.fillMaxWidth().aspectRatio(1f),
+                                    if (artist) RoundedCornerShape(50) else EdgeCover)
+                                Text(collection.title, Modifier.padding(top = 8.dp), color = p.ink,
+                                    fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Label(listOfNotNull(collection.provider, collection.subtitle.takeIf {
+                                    it.isNotBlank() && it != collection.provider
+                                }).joinToString(" · "))
+                            }
+                        }
+                        repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            } else {
+                itemsIndexed(feed.collections, key = { _, c -> "c:" + c.provider + c.url }) { idx, c ->
+                    CollectionRow(c, segmentPos(idx, feed.collections.size)) { open(c) }
+                    if (idx < feed.collections.lastIndex) Spacer(Modifier.height(SegmentGap))
+                }
             }
         }
         if (!feed.loading && feed.notice == null && feed.tracks.isEmpty() && feed.collections.isEmpty()) item {

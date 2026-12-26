@@ -141,3 +141,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Collection paging uses the selected provider collection independently of search scope. Added deterministic coverage for same-title albums and All-source pagination. JVM tests and debug build passed.
 
 - Tracks without covers have deterministic pixel landscapes using the bundled accent palette.
+
+- Search retains previous query shortcuts and adds mood browsing. Collection results use a two- to four-column artwork grid with source labels.
