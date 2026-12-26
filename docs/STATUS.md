@@ -174,3 +174,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Verified the fixed lime theme in dark and light Appearance, reduced motion, rapid tab changes, playlist shortcuts, local audio scrubbing and pause on API 32. Restored Dark and System motion. All 49 JVM tests, the debug build and the Android PlaybackTest passed.
 
 - Mini and full players accept deliberate pulls and short flicks. Cover changes crossfade, framed covers ease back on pause and motion preferences disable these effects.
+
+- Synced lyrics ease emphasis without changing line layout. Manual scrolling releases auto-follow, and the reader offers Follow lyrics, line seeking, sharing and a scrubber.
