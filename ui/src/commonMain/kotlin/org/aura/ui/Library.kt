@@ -851,7 +851,7 @@ import kotlinx.coroutines.launch
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
-@Composable internal fun Settings(darkTheme: Boolean, motion: Boolean, state: Playback, back: () -> Unit) {
+@Composable internal fun Settings(darkTheme: Boolean, motion: Boolean, state: Playback, preferences: () -> Unit, back: () -> Unit) {
     val p = O
     val a = LocalActions.current
     val s = a.saved
@@ -1148,6 +1148,8 @@ import kotlinx.coroutines.launch
 
             else -> Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
                 SettingsValueRow(Glyph.Spark, "Appearance", "Theme, player, motion and lyrics", pos = SegmentPos.First) { category = "Appearance" }
+                SettingsValueRow(Glyph.Heart, "Music preferences", "Home picks and listening history",
+                    value = s.discoveryStyle, pos = SegmentPos.Middle, onClick = preferences)
                 SettingsValueRow(Glyph.Volume, "Playback & audio", "Quality, equalizer and sleep timer", pos = SegmentPos.Middle) { category = "Playback & audio" }
                 SettingsValueRow(Glyph.Library, "Library & privacy", "History, backups and diagnostics", pos = SegmentPos.Last) { category = "Library & privacy" }
             }

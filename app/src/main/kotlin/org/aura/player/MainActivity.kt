@@ -64,8 +64,11 @@ class MainActivity : ComponentActivity() {
             val lyrics by model.lyrics.collectAsStateWithLifecycle()
             val lyricsLoading by model.lyricsLoading.collectAsStateWithLifecycle()
             val related by model.related.collectAsStateWithLifecycle()
+            val profileReady by model.profileReady.collectAsStateWithLifecycle()
+            val picks by model.picks.collectAsStateWithLifecycle()
             val listening by model.listening.collectAsStateWithLifecycle()
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
+            if (!profileReady) return@setContent
             val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val darkTheme = when (listening.themeMode) {
                 ThemeMode.Dark, ThemeMode.Amoled -> true
@@ -85,6 +88,7 @@ class MainActivity : ComponentActivity() {
                 { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
+                picks = picks, retryPicks = model::refreshPicks,
                 openSystemEq = {
                     val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
                         putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
@@ -166,6 +170,20 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val store = ListeningStore(app.filesDir.resolve("listening.json"))
     private val writes = Mutex()
     val listening = MutableStateFlow(Listening())
+    val profileReady = MutableStateFlow(false)
+    val picks = MutableStateFlow(Feed())
+    private var picksJob: Job? = null
+
+    fun refreshPicks() {
+        picksJob?.cancel()
+        val query = listening.value.discoveryQuery()
+        picks.value = Feed(query.orEmpty(), loading = query != null)
+        if (query == null) return
+        picksJob = viewModelScope.launch {
+            picks.value = withContext(Dispatchers.IO) { catalogue.load(query) }
+        }
+    }
+
     val sleepTimer = MutableStateFlow(SleepTimer.Off)
     private var sleepJob: Job? = null
     private val ready = viewModelScope.async(Dispatchers.IO) { store.read() }
@@ -210,6 +228,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     if (updated != previous) {
                         withContext(Dispatchers.IO) { store.write(updated) }
                         listening.value = updated
+                        if (updated.discoveryQuery() != previous.discoveryQuery()) refreshPicks()
                         if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
                         if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
                         if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
@@ -292,6 +311,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 try {
                     val loaded = ready.await()
                     listening.value = loaded
+                    refreshPicks()
                     engine.setSpeed(loaded.playbackSpeed)
                     engine.setPitch(loaded.playbackPitch)
                     youtube.audioQuality = loaded.audioQuality
@@ -303,6 +323,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     message.value = "Couldn’t open saved music. Your original files are safe."
                 }
             }
+            profileReady.value = true
             engine.state.map { state ->
                 state.current?.takeIf { state.playing && !state.buffering && state.elapsed > 0 }
             }.distinctUntilChanged().collect { track ->

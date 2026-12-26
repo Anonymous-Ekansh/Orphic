@@ -77,6 +77,8 @@ fun Orphic(
     related: List<Track>,
     message: String?,
     dismiss: () -> Unit,
+    picks: Feed = Feed(),
+    retryPicks: () -> Unit = {},
     openSystemEq: () -> Unit = {},
     exportBackup: () -> Unit = {},
     importBackup: () -> Unit = {},
@@ -87,6 +89,7 @@ fun Orphic(
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
+    var preferences by rememberSaveable { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var options by remember { mutableStateOf<Track?>(null) }
     var origin by remember { mutableStateOf<String?>(null) }
@@ -141,6 +144,10 @@ fun Orphic(
             LocalBottomPadding provides bottomClearance,
             LocalMarquee provides listening.marqueeEnabled,
         ) {
+            if (!listening.setupComplete || preferences) {
+                Welcome(preferences, message, dismiss) { preferences = false }
+                return@CompositionLocalProvider
+            }
             Box(Modifier.fillMaxSize().background(p.bg)) {
                 // Restrained static ambient top glow (zero particle animation / zero snow)
                 if (listening.ambientGlow && listening.themeMode != ThemeMode.Amoled) {
@@ -187,13 +194,13 @@ fun Orphic(
                                     },
                                     label = "destination",
                                 ) { page ->
-                                    if (page == null) Settings(darkTheme, effectiveMotion, state) { settings = false }
+                                    if (page == null) Settings(darkTheme, effectiveMotion, state, { preferences = true }) { settings = false }
                                     else screens.SaveableStateProvider(page.name) {
                                         when (page) {
                                             Tab.Home, Tab.Search -> Discover(
                                                 page == Tab.Home, feed, sources, selectSource, selectFilter,
                                                 search, moreResults, openCollection, closeCollection,
-                                                state.current, { settings = true }, retry,
+                                                state.current, { settings = true }, retry, picks, retryPicks,
                                             )
                                             Tab.Library -> Library(library, state, add, more, { settings = true }, { queue = true })
                                         }

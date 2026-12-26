@@ -208,6 +208,7 @@ import org.aura.core.*
     selectFilter: (SearchFilter) -> Unit, search: (String) -> Unit, more: () -> Unit,
     openCollection: (MusicCollection) -> Unit, closeCollection: () -> Unit,
     current: Track?, settings: () -> Unit, refresh: () -> Unit,
+    picks: Feed, retryPicks: () -> Unit,
 ) {
     val p = O
     val focus = LocalFocusManager.current
@@ -228,6 +229,7 @@ import org.aura.core.*
         openCollection(item)
     }
     val recent = a.saved.recent
+    val personal = remember(picks.tracks, a.saved) { a.saved.picksFrom(picks.tracks) }
     // Prefer covers with room for a readable title. Preserve provider order within each tier.
     val features = remember(landing, feed.tracks) {
         if (!landing) emptyList() else feed.tracks.asSequence()
@@ -446,6 +448,19 @@ import org.aura.core.*
             }
         }
         if (landing) {
+            if (a.saved.discoveryQuery() != null && picks.query == a.saved.discoveryQuery()) item {
+                Column(Modifier.padding(horizontal = Gut)) {
+                    Section("Picked for you")
+                    Label("Based on " + a.saved.discoveryStyle, modifier = Modifier.padding(bottom = 10.dp))
+                    when {
+                        personal.isNotEmpty() -> Shelf(personal, current) {
+                            a.engine.play(Playlist("Picked for you", personal), it)
+                        }
+                        picks.loading -> Label("Finding tracks…")
+                        else -> Notice(picks.notice ?: "No playable picks right now.", "Retry", retryPicks)
+                    }
+                }
+            }
             if (recent.isNotEmpty()) item {
                 Column(Modifier.padding(horizontal = Gut)) {
                     Section("Keep listening")

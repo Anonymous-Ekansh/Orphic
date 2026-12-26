@@ -180,3 +180,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - The queue retains transport and time on phones, shows the current title when scrolled away and uses measured row heights for drag reordering.
 
 - New stores request setup. Legacy profiles and backups skip it. Only approved music styles form queries. Local ranking respects paused history, provider identity and stream eligibility.
+
+- New listeners can skip setup, choose a starting style and control listening history. Settings > Music preferences reopens the choices. The Home shelf uses actual catalogue results with provider attribution, local ranking and empty-state retry.
