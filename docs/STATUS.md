@@ -172,3 +172,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - The overview includes direct playlist shortcuts and recent track actions. Counts reference saved items and loaded local files.
 
 - Verified the fixed lime theme in dark and light Appearance, reduced motion, rapid tab changes, playlist shortcuts, local audio scrubbing and pause on API 32. Restored Dark and System motion. All 49 JVM tests, the debug build and the Android PlaybackTest passed.
+
+- Mini and full players accept deliberate pulls and short flicks. Cover changes crossfade, framed covers ease back on pause and motion preferences disable these effects.

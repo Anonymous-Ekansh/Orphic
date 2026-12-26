@@ -1,6 +1,11 @@
 package org.aura.ui
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -47,46 +52,75 @@ private fun playbackProgress(position: Long, duration: Long, running: Boolean): 
     return display.asState()
 }
 
+/** A short flick or a deliberate pull commits exactly one action on release. */
+@Composable
+private fun Modifier.playerSwipes(
+    state: Playback, engine: AudioEngine, up: () -> Unit, down: (() -> Unit)? = null,
+): Modifier {
+    val motion = LocalMotion.current
+    val onUp by rememberUpdatedState(up)
+    val onDown by rememberUpdatedState(down)
+    val density = LocalDensity.current.density
+    var offset by remember(state.index) { mutableStateOf(Offset.Zero) }
+    val settle = if (offset == Offset.Zero && motion) spring<Float>(0.84f, 460f) else snap()
+    val x by animateFloatAsState(offset.x, settle, label = "coverX")
+    val y by animateFloatAsState(offset.y, settle, label = "coverY")
+    return graphicsLayer {
+        if (motion) {
+            val limit = 90f * density
+            translationX = x.coerceIn(-limit, limit) * 0.48f
+            translationY = y.coerceIn(-limit, limit) * 0.38f
+            scaleX = 1f - 0.036f * (abs(translationY) / (limit * 0.38f))
+            scaleY = scaleX
+        }
+    }.pointerInput(state.index, state.queue.size, density) {
+        val tracker = VelocityTracker()
+        detectDragGestures(
+            onDragStart = { tracker.resetTracking(); offset = Offset.Zero },
+            onDragCancel = { offset = Offset.Zero },
+            onDragEnd = {
+                val velocity = tracker.calculateVelocity()
+                val horizontal = abs(offset.x) > abs(offset.y)
+                val distance = if (horizontal) offset.x else offset.y
+                val speed = if (horizontal) velocity.x else velocity.y
+                val flick = abs(distance) > 14 * density && abs(speed) > 650 * density && distance * speed > 0
+                offset = Offset.Zero
+                if (abs(distance) > 56 * density || flick) {
+                    when {
+                        !horizontal && distance < 0 -> onUp()
+                        !horizontal -> onDown?.invoke()
+                        distance < 0 && state.index < state.queue.lastIndex -> engine.jump(state.index + 1)
+                        distance > 0 && state.index > 0 -> engine.jump(state.index - 1)
+                    }
+                }
+            },
+        ) { change, delta ->
+            tracker.addPosition(change.uptimeMillis, change.position)
+            change.consume()
+            offset += delta
+        }
+    }
+}
+
+@Composable
+private fun PlayerArt(track: Track, modifier: Modifier, shape: Shape = RectangleShape) {
+    val motion = LocalMotion.current
+    Crossfade(track, modifier.clip(shape), animationSpec = tween(if (motion) 310 else 0),
+        label = "playerArtwork") { item ->
+        Cover(item, Modifier.fillMaxSize(), RectangleShape)
+    }
+}
+
 @Composable internal fun MiniPlayer(state: Playback, engine: AudioEngine, expand: () -> Unit) {
     val p = O
     val track = state.current ?: return
     val motion = LocalMotion.current
-    val hasPrev = state.index > 0
     val hasNext = state.index < state.queue.lastIndex
-    val density = LocalDensity.current
-    val swipeThreshold = with(density) { 56.dp.toPx() }
-    var dragX by remember { mutableFloatStateOf(0f) }
-    var dragY by remember { mutableFloatStateOf(0f) }
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
-            .graphicsLayer {
-                if (motion) {
-                    translationX = dragX.coerceIn(-swipeThreshold * 1.4f, swipeThreshold * 1.4f) * 0.45f
-                    translationY = dragY.coerceIn(-swipeThreshold * 1.2f, 0f) * 0.28f
-                }
-            }
-            .pointerInput(state.index, state.queue.size) {
-                detectDragGestures(
-                    onDragStart = { dragX = 0f; dragY = 0f },
-                    onDragCancel = { dragX = 0f; dragY = 0f },
-                    onDragEnd = {
-                        when {
-                            dragY < -swipeThreshold && abs(dragY) > abs(dragX) -> expand()
-                            dragX < -swipeThreshold && hasNext -> engine.jump(state.index + 1)
-                            dragX > swipeThreshold && hasPrev -> engine.jump(state.index - 1)
-                        }
-                        dragX = 0f
-                        dragY = 0f
-                    },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        dragX += amount.x
-                        dragY += amount.y
-                    },
-                )
-            }
+            .playerSwipes(state, engine, expand)
             .pressScale(target = 0.98f, onClickLabel = "Expand player", onClick = expand)
             .floatingGlass(RoundedCornerShape(20.dp), elevation = if (p.dark) 12.dp else 6.dp),
     ) {
@@ -94,8 +128,12 @@ private fun playbackProgress(position: Long, duration: Long, running: Boolean): 
             Modifier.padding(start = 8.dp, end = if (hasNext) 2.dp else 8.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Cover(track, Modifier.size(44.dp), shape = RoundedCornerShape(12.dp))
-            TrackTitle(track, false, Modifier.weight(1f).padding(horizontal = 11.dp))
+            PlayerArt(track, Modifier.size(46.dp), RoundedCornerShape(12.dp))
+            Crossfade(track, Modifier.weight(1f).padding(horizontal = 11.dp),
+                animationSpec = tween(if (motion) 190 else 0), label = "miniTitle") {
+                TrackTitle(it, false, Modifier.fillMaxWidth())
+            }
+            if (state.index > 0) Tool(Glyph.Previous, "Previous", p.ink, 20.dp) { engine.jump(state.index - 1) }
             Box(
                 Modifier
                     .size(42.dp)
@@ -286,9 +324,9 @@ private fun OrphicSeekBar(
 
     Box(Modifier.fillMaxSize().background(p.bg)) {
         // Optional subtle blurred artwork ambient layer (Yuma-inspired, GPU-friendly static backdrop).
-        if (!fullBleed && s.ambientGlow && s.glassBlur && s.themeMode != ThemeMode.Amoled) {
+        if (s.ambientGlow && s.glassBlur && s.themeMode != ThemeMode.Amoled) {
             Box(Modifier.matchParentSize()) {
-                Cover(
+                PlayerArt(
                     track,
                     Modifier
                         .fillMaxSize()
@@ -310,8 +348,8 @@ private fun OrphicSeekBar(
 
         // Full-bleed artwork mode behind top player section.
         if (fullBleed) {
-            Box(Modifier.fillMaxWidth().fillMaxHeight(0.62f)) {
-                Cover(track, Modifier.fillMaxSize(), shape = RectangleShape)
+            Box(Modifier.fillMaxWidth().fillMaxHeight(0.68f)) {
+                PlayerArt(track, Modifier.fillMaxSize())
                 Box(
                     Modifier.matchParentSize().background(
                         Brush.verticalGradient(
@@ -380,35 +418,25 @@ private fun OrphicSeekBar(
                 }
                 Spacer(Modifier.height(10.dp))
 
-                val threshold = with(LocalDensity.current) { 56.dp.toPx() }
                 val motion = LocalMotion.current
-                var drag by remember(track) { mutableStateOf(Offset.Zero) }
+                val coverScale by animateFloatAsState(
+                    if (state.playing || !motion) 1f else 0.94f,
+                    if (motion) spring(0.85f, 320f) else snap(), label = "coverBreath")
+                val shape = RoundedCornerShape(21.dp)
                 Box(Modifier.widthIn(max = 460.dp).fillMaxWidth()
-                    .pointerInput(state.index, state.queue.size, threshold) {
-                        detectDragGestures(
-                            onDragCancel = { drag = Offset.Zero },
-                            onDragEnd = {
-                                if (abs(drag.x) > abs(drag.y)) {
-                                    if (drag.x < -threshold && state.index < state.queue.lastIndex) engine.jump(state.index + 1)
-                                    if (drag.x > threshold && state.index > 0) engine.jump(state.index - 1)
-                                } else {
-                                    if (drag.y > threshold) collapse()
-                                    if (drag.y < -threshold) queue()
-                                }
-                                drag = Offset.Zero
-                            },
-                        ) { change, amount ->
-                            change.consume()
-                            drag += amount
+                    .playerSwipes(state, engine, queue, collapse), contentAlignment = Alignment.Center) {
+                    if (fullBleed) {
+                        // Keep a visible affordance for swiping the edge-to-edge artwork.
+                        Box(Modifier.fillMaxWidth().height((coverSize * 0.94f).coerceAtLeast(150.dp)),
+                            contentAlignment = Alignment.BottomCenter) {
+                            Box(Modifier.padding(bottom = 4.dp).size(34.dp, 3.dp).background(p.ink.copy(alpha = 0.36f), EdgePill))
                         }
-                    }, contentAlignment = Alignment.Center) {
-                    if (fullBleed) Spacer(Modifier.height((coverSize * 0.85f).coerceAtLeast(160.dp)))
-                    else Cover(track, Modifier.size(coverSize).graphicsLayer {
-                        if (motion) {
-                            translationX = drag.x.coerceIn(-threshold, threshold) * 0.45f
-                            translationY = drag.y.coerceIn(-threshold, threshold) * 0.25f
-                        }
-                    }, shape = RoundedCornerShape(19.dp))
+                    } else {
+                        PlayerArt(track, Modifier.size(coverSize).graphicsLayer {
+                            scaleX = coverScale
+                            scaleY = coverScale
+                        }.shadow(14.dp, shape), shape)
+                    }
                 }
 
                 Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
