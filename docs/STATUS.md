@@ -166,3 +166,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Settings use standalone icons, distinct lyrics controls and full-row switches with a single accessibility target and motion-aware thumb.
 
 - Player and mini-player interpolate playback ticks without changing the engine. Scrubbing uses direct positions, and reduced motion skips interpolation.
+
+- Spotlight favours concise titles with artwork among the first twenty playable streams. Full catalogue ordering and playback rights stay unchanged.

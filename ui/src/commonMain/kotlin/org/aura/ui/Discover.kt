@@ -109,15 +109,20 @@ import org.aura.core.*
                 }, RectangleShape)
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = 0.84f),
-                    0.34f to Color.Transparent,
-                    0.65f to Color.Black.copy(alpha = 0.65f),
+                    0.30f to Color.Transparent,
+                    0.53f to Color.Black.copy(alpha = 0.54f),
+                    0.67f to Color.Black.copy(alpha = 0.83f),
                     0.91f to Color.Black.copy(alpha = 0.93f),
                     1f to if (p.dark) p.bg else Color.Black.copy(alpha = 0.93f),
                 )))
                 Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 28.dp)) {
-                    Text("SPOTLIGHT   /   " + track.provider, color = Color.White.copy(alpha = 0.86f),
-                        fontSize = 11.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium)
-                    Text(track.title, color = Color.White, fontSize = 26.sp, lineHeight = 29.sp,
+                    Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Symbol(Glyph.Bars, tint = LimeFill, size = 14.dp)
+                        Spacer(Modifier.width(7.dp))
+                        Text("Spotlight  ·  " + track.provider, color = Color.White,
+                            fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Text(track.title, color = Color.White, fontSize = if (track.title.length > 42) 22.sp else 26.sp, lineHeight = 29.sp,
                         fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Label(listOfNotNull(track.artist.name, track.credit?.license).joinToString(" · "), Color.White)
                     Spacer(Modifier.height(14.dp))
@@ -223,7 +228,23 @@ import org.aura.core.*
         openCollection(item)
     }
     val recent = a.saved.recent
-    val features = if (landing) feed.tracks.filter { it.availability == Availability.Stream } else emptyList()
+    // Prefer covers with room for a readable title. Preserve provider order within each tier.
+    val features = remember(landing, feed.tracks) {
+        if (!landing) emptyList() else feed.tracks.asSequence()
+            .filter { it.availability == Availability.Stream }
+            .take(20)
+            .sortedByDescending { track ->
+                val concise = track.title.length <= 42
+                val artwork = !track.artwork.isNullOrBlank()
+                when {
+                    concise && artwork && track.durationMs in 45_000L..600_000L -> 3
+                    concise && artwork -> 2
+                    artwork -> 1
+                    else -> 0
+                }
+            }
+            .take(5).toList()
+    }
     val columns = (LocalWindowInfo.current.containerSize.width / LocalDensity.current.density / 162).toInt().coerceIn(2, 4)
     val margin = if (landing) 0.dp else Gut
     LazyColumn(
