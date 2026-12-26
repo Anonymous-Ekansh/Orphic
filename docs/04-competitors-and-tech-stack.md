@@ -4,7 +4,7 @@
 
 ## 1. Open-Source Music Player Competitive Benchmark
 
-| Project | Stars | License | Framework / Stack | Target Platforms | Primary Sources | Key Strengths | Weaknesses / Lessons for Aura |
+| Project | Stars | License | Framework / Stack | Target Platforms | Primary Sources | Key Strengths | Weaknesses / Lessons for Orphic |
 | :--- | ---: | :--- | :--- | :--- | :--- | :--- | :--- |
 | **[YumaPlayer](https://github.com/MuwMx/YumaPlayer)** | ~1.7K | GPL-3.0 *(+AGPL file)* | Kotlin + Jetpack Compose + Media3 + C++ | Android (+ TV flavor) | YT Music, Spotify (unofficial), Monochrome/QBDLX, Local | Dual-deck automix, USB DAC UAC1/2, 3-tier lyrics, visual polish | 76.6% monolith in `:app`, high bus factor, proprietary fonts, breaking piracy backends, heavy RAM (`largeHeap`) |
 | **[Metrolist](https://github.com/MetrolistGroup/Metrolist)** | ~17K | GPL-3.0 | **Kotlin Multiplatform (KMP)** + Compose | Android, iOS, Win, macOS, Linux | YouTube Music (+ Local) | Large community, Rust sync server (`metroserver`), Cast/DLNA/SONOS, ListenBrainz/Last.fm, Discord RPC | Primarily YT-centric; relies on unofficial `innertubex` / `quackjs` deciphering |
@@ -27,7 +27,7 @@ Nobody currently nails the **intersection** of:
 4. **World-class editorial design** (original *Luminous Acoustic* identity, zero overlap bugs, full RTL, 3-tier synced lyrics with downloadable offline romanization packs).
 
 ### Proven Patterns & Open-Source Libraries Worth Adopting (License-Checked)
-| Pattern / Library | License | Purpose in Aura |
+| Pattern / Library | License | Purpose in Orphic |
 | :--- | :--- | :--- |
 | **Auxio's strict local metadata & ReplayGain parsing discipline** | Conceptual / GPL-3.0 | Reliable handling of multi-artist tags, album-artist grouping, ReplayGain track/album tags |
 | **Feishin / OpenSubsonic client protocol specs** | Open Spec | Full OpenSubsonic extensions (structured lyrics, transcode profiles, album art sizes, `scrobble`) |
@@ -42,9 +42,9 @@ Nobody currently nails the **intersection** of:
 
 ## 2. Objective Framework Comparison: Android → macOS → iOS → Windows
 
-The core engineering question: **Is Flutter the best framework for Aura?**
+The core engineering question: **Is Flutter the best framework for Orphic?**
 
-Let's evaluate all four realistic candidates objectively against **Aura's actual roadmap** (Android first → macOS → iOS → Windows) and **non-negotiable audio quality requirements** (gapless, equal-power crossfade, Smart Automix, real-time Parametric EQ, ReplayGain, USB DAC bit-perfect output, background OS media sessions, low RAM).
+Let's evaluate all four realistic candidates objectively against **Orphic's actual roadmap** (Android first → macOS → iOS → Windows) and **non-negotiable audio quality requirements** (gapless, equal-power crossfade, Smart Automix, real-time Parametric EQ, ReplayGain, USB DAC bit-perfect output, background OS media sessions, low RAM).
 
 | Criterion | **Kotlin Multiplatform (KMP) + Compose Multiplatform (CMP)** | **Flutter (Dart)** | **React Native (RN + New Arch)** | **Fully Native (Kotlin + Swift + C#/C++)** |
 | :--- | :--- | :--- | :--- | :--- |
@@ -65,11 +65,11 @@ Let's evaluate all four realistic candidates objectively against **Aura's actual
 
 ### Recommendation: **Kotlin Multiplatform (KMP) + Compose Multiplatform (CMP) + Shared Rust Audio DSP Core**
 
-> **Is Flutter *wrong*?** No — **Flutter would actually be slightly faster** if Aura's primary goal were shipping a *basic* streaming UI across Windows/macOS/iOS/Android simultaneously using `media_kit` (`libmpv`) with minimal custom DSP.
+> **Is Flutter *wrong*?** No — **Flutter would actually be slightly faster** if Orphic's primary goal were shipping a *basic* streaming UI across Windows/macOS/iOS/Android simultaneously using `media_kit` (`libmpv`) with minimal custom DSP.
 >
-> **Why KMP + CMP beats Flutter specifically for Aura:**
+> **Why KMP + CMP beats Flutter specifically for Orphic:**
 > 1. **Android is Phase 1** — you get first-class, zero-compromise Jetpack Compose, `Media3`, `MediaSessionService`, Android Auto, Glance widgets, and `Oboe`/`AAudio` from Day 1, while designing `commonMain` cleanly for macOS/iOS/Windows.
-> 2. **Audio & DSP are Aura's moat** — Flutter's advantage evaporates the moment you build dual-deck beat-matched crossfade, real-time 10-band parametric EQ, AutoEq, signal-path transparency, and USB DAC pass-through. Both frameworks require native audio code; KMP + Rust C-interop eliminates the Dart platform-channel bottleneck and unifies DSP math cleanly across every platform.
+> 2. **Audio & DSP are Orphic's moat** — Flutter's advantage evaporates the moment you build dual-deck beat-matched crossfade, real-time 10-band parametric EQ, AutoEq, signal-path transparency, and USB DAC pass-through. Both frameworks require native audio code; KMP + Rust C-interop eliminates the Dart platform-channel bottleneck and unifies DSP math cleanly across every platform.
 > 3. **Ecosystem gravity** — the strongest open-source mobile audio communities (`Metrolist`, `SimpMusic`, `Auxio`, `ArchiveTune`) are overwhelmingly Kotlin + Compose. Contributors who care about mobile audio already speak Kotlin.
 > 4. **Clean desktop packaging** — CMP Desktop ships native `.dmg`/`.app` (macOS) and `.msi`/`.exe` (Windows) with Skia rendering and zero Electron overhead.
 
@@ -93,4 +93,4 @@ Let's evaluate all four realistic candidates objectively against **Aura's actual
 | **Build & CI/CD** | Gradle Version Catalog + GitHub Actions (Android, macOS, Windows matrix) + Weblate i18n | — | Free FOSS automation & reproducible builds |
 
 ### Known Tradeoff / Contingency Plan
-If building the custom **Windows/macOS Rust (`cpal` + `symphonia`)** audio backend slows Phase 2 desktop delivery, **keep the `AudioEngine` interface clean** so Aura Desktop can temporarily ship on **`libmpv` (LGPL dynamic link)** while swapping in the Rust DSP/WASAPI engine incrementally without touching a single line of UI, database, or repository code.
+If building the custom **Windows/macOS Rust (`cpal` + `symphonia`)** audio backend slows Phase 2 desktop delivery, **keep the `AudioEngine` interface clean** so Orphic Desktop can temporarily ship on **`libmpv` (LGPL dynamic link)** while swapping in the Rust DSP/WASAPI engine incrementally without touching a single line of UI, database, or repository code.

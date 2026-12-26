@@ -1,10 +1,10 @@
-# 05 — Aura Proposed Architecture, Roadmap, Risks & Go/No-Go
+# 05 — Orphic Proposed Architecture, Roadmap, Risks & Go/No-Go
 
 ---
 
 ## 1. Proposed Modular Architecture (Clean KMP + Native Audio)
 
-Learning directly from YumaPlayer's lesson (**76.6% of code trapped in `:app`**), Aura enforces **real module boundaries from Commit 1** using Gradle multi-module convention plugins in `build-logic/` — and keeps **every domain/data/feature module free of platform UI imports**.
+Learning directly from YumaPlayer's lesson (**76.6% of code trapped in `:app`**), Orphic enforces **real module boundaries from Commit 1** using Gradle multi-module convention plugins in `build-logic/` — and keeps **every domain/data/feature module free of platform UI imports**.
 
 ```mermaid
 flowchart TB
@@ -99,7 +99,7 @@ flowchart TB
   • Windows: WASAPI Shared / Exclusive (Phase 4)
 ```
 
-- **Signal Path Inspector:** Every stage reports live metadata (`sampleRate`, `bitDepth`, `codec`, `gainAppliedDb`, `resampling`, `outputMode`) to `feature:player` so Aura can display an honest, transparent audiophile signal chain badge.
+- **Signal Path Inspector:** Every stage reports live metadata (`sampleRate`, `bitDepth`, `codec`, `gainAppliedDb`, `resampling`, `outputMode`) to `feature:player` so Orphic can display an honest, transparent audiophile signal chain badge.
 - **Persistent Audio Session:** Keep consistent output session ID across dual-deck transitions so external Android EQs remain attached cleanly.
 - **Mutual Exclusion Policy Matrix:** Explicit `PlaybackPolicy` table handles incompatibilities deterministically (e.g., *Bit-Perfect Exclusive* disables EQ, ReplayGain, crossfade, and silence-skip; *Crossfade* disables hardware offload).
 
@@ -147,7 +147,7 @@ flowchart TB
 
 | ID | Risk | Severity | Likelihood | Mitigation Strategy |
 | :--- | :--- | :---: | :---: | :--- |
-| **R1** | **Mainstream catalog expectation gap** (users comparing Aura to free YT/Spotify wrappers like YumaPlayer) | **HIGH** | High | Position clearly as a **beautiful, ad-free, audiophile player for YOUR music & open catalogs** (Local + Navidrome + Jellyfin + Archive + Audius + Radio). Offer seamless **CSV/M3U playlist import** from Spotify/Apple exports. Do *not* chase piracy cat-and-mouse. |
+| **R1** | **Mainstream catalog expectation gap** (users comparing Orphic to free YT/Spotify wrappers like YumaPlayer) | **HIGH** | High | Position clearly as a **beautiful, ad-free, audiophile player for YOUR music & open catalogs** (Local + Navidrome + Jellyfin + Archive + Audius + Radio). Offer seamless **CSV/M3U playlist import** from Spotify/Apple exports. Do *not* chase piracy cat-and-mouse. |
 | **R2** | **Desktop audio complexity in KMP** (no turnkey `media_kit` equivalent on JVM) | **HIGH** | Medium | Isolate behind `AudioEngine` interface. Use **Rust `aura-audio-core` (`cpal` + `symphonia`)** for unified audio + DSP, with **`libmpv` (LGPL dynamic link)** as pragmatic fallback if Windows/macOS scheduling slips. |
 | **R3** | **iOS distribution & background audio restrictions** | Medium | High | Strict Apple background audio entitlements; avoid arbitrary JS execution / unverified addon loaders (App Store rejection!). Budget \$99/yr Apple Developer Program only when entering Phase 3/4, or ship unsigned/AltStore builds initially. |
 | **R4** | **DMCA / copyright / trademark exposure** | **HIGH** | Low *(with our plan)* | **Zero** unauthorized Spotify/Apple/YouTube/Qobuz/Monochrome scrapers; **zero** proprietary fonts or trademarks; display CC license attribution for Jamendo/Internet Archive; strict clean-license CI check (`aboutLibraries` / license scan). |

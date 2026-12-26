@@ -1,10 +1,20 @@
 package org.aura.player
 
+import android.animation.ValueAnimator
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,8 +28,10 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.aura.core.*
-import org.aura.ui.Aura
+import org.aura.ui.Orphic
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -27,8 +39,9 @@ class MainActivity : ComponentActivity() {
     private val model by viewModels<MusicModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Orphic)
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
             val playback by model.engine.state.collectAsStateWithLifecycle()
@@ -38,17 +51,42 @@ class MainActivity : ComponentActivity() {
             val lyrics by model.lyrics.collectAsStateWithLifecycle()
             val lyricsLoading by model.lyricsLoading.collectAsStateWithLifecycle()
             val related by model.related.collectAsStateWithLifecycle()
-            var expanded by remember { mutableStateOf(false) }
-            BackHandler(expanded) { expanded = false }
-            Aura(
+            val listening by model.listening.collectAsStateWithLifecycle()
+            Orphic(
+                listening, model::change, motionAllowed, model::home, model::retry,
                 feed, model.sources, model::selectSource, model::selectFilter,
                 model::search, model::moreResults, model::openCollection, model::closeCollection,
-                library, playback, model.engine, expanded, { expanded = it },
+                library, playback, model.engine,
                 { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
             )
         }
+    }
+
+    private var motionAllowed by mutableStateOf(false)
+    private fun checkMotion() {
+        motionAllowed = ValueAnimator.areAnimatorsEnabled() && !getSystemService(PowerManager::class.java).isPowerSaveMode
+    }
+    private val power = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = checkMotion()
+    }
+    private val motion = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) = checkMotion()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        registerReceiver(power, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, motion)
+        checkMotion()
+    }
+
+    override fun onStop() {
+        unregisterReceiver(power)
+        contentResolver.unregisterContentObserver(motion)
+        motionAllowed = false
+        super.onStop()
     }
 
     override fun onResume() {
@@ -76,7 +114,55 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private var relatedJob: Job? = null
     private var opened: MusicCollection? = null
 
+    private val store = ListeningStore(app.filesDir.resolve("listening.json"))
+    private val writes = Mutex()
+    val listening = MutableStateFlow(Listening())
+    private val ready = viewModelScope.async(Dispatchers.IO) { store.read() }
+
+    fun change(edit: (Listening) -> Listening) {
+        viewModelScope.launch {
+            writes.withLock {
+                try {
+                    ready.await()
+                    val updated = edit(listening.value)
+                    if (updated != listening.value) {
+                        withContext(Dispatchers.IO) { store.write(updated) }
+                        listening.value = updated
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    message.value = "Couldn’t save your library changes."
+                }
+            }
+        }
+    }
+
+    fun home() = find("", null, null, SearchFilter.Songs)
+
+    fun retry() {
+        val collection = opened
+        if (collection != null) openCollection(collection)
+        else find("", null, null, SearchFilter.Songs)
+    }
+
     init {
+        viewModelScope.launch {
+            writes.withLock {
+                try {
+                    listening.value = ready.await()
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    message.value = "Couldn’t open saved music. Your original files are safe."
+                }
+            }
+            engine.state.map { state ->
+                state.current?.takeIf { state.playing && !state.buffering && state.elapsed > 0 }
+            }.distinctUntilChanged().collect { track ->
+                if (track != null) change { it.heard(track) }
+            }
+        }
         search("")
         observeNowPlaying()
     }
@@ -128,7 +214,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun selectSource(source: String?) {
         opened = null
-        find(feed.value.query, null, source, feed.value.filter)
+        find(feed.value.query, null, source, if (source == local.library.name) SearchFilter.Songs else feed.value.filter)
     }
 
     fun selectFilter(filter: SearchFilter) {
@@ -216,6 +302,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun forget(track: Track) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { local.forget(track.id) }
+            change { it.remove(track) }
             refresh()
         }
     }

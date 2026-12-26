@@ -36,7 +36,7 @@ YumaPlayer is **not** a greenfield architecture; it is a rapid synthesis of mult
 - **Orchard → BitChord** (`SFG5453/Orchard`) — C++ offline audio analyzer (`app/src/main/cpp/analyzer/audio_analysis.cpp`, **AGPL-3.0-or-later**).
 - **Meld**, **Metrolist**, **SimpMusic**, **PixelPlayer** — Spotify hybrid ideas, early lyrics parsing, gesture/queue mechanics.
 
-> **Engineering Lesson for Aura:** Rapid feature assembly via AI/agent-assisted refactoring (evidenced by `YUMA_RULES.md`, `LEGACY_WARNING.md` "Agent Freeze Policy", and wave-based ADR docs) delivers dazzling velocity, but creates severe boundary leaks, stale leftovers, and fragile coupling.
+> **Engineering Lesson for Orphic:** Rapid feature assembly via AI/agent-assisted refactoring (evidenced by `YUMA_RULES.md`, `LEGACY_WARNING.md` "Agent Freeze Policy", and wave-based ADR docs) delivers dazzling velocity, but creates severe boundary leaks, stale leftovers, and fragile coupling.
 
 ---
 
@@ -189,7 +189,7 @@ Active issues (Dec 2026) directly validate the architectural risks above:
 - **`#283` (Android 11 crash):** Bad notification bitmap (`CoilBitmapLoader` fixed in `9a6da753`).
 - **`#229` (EMUI lock-screen loop):** System UI crash loop on Huawei EMUI 14.2.0.
 - **`#290` (State persistence):** App language resetting on device restart.
-- **`#197` (Roadmap pressure):** Users explicitly asking for **PC/TV software** — confirming Aura's cross-platform thesis!
+- **`#197` (Roadmap pressure):** Users explicitly asking for **PC/TV software** — confirming Orphic's cross-platform thesis!
 
 ---
 
@@ -210,7 +210,7 @@ YumaPlayer's repository is a **mixed-license aggregate** — extreme caution is 
 
 ---
 
-## 7. Key Takeaways for Aura
+## 7. Key Takeaways for Orphic
 
 **What to learn & admire:**
 - Coordinator-holder separation around `MediaSessionService` (`ADR-014`).

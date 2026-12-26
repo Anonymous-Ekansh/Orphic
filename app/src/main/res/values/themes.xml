@@ -1,0 +1,12 @@
+<resources>
+    <color name="night">#050508</color>
+    <style name="Orphic" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:colorAccent">#B6FF3B</item>
+        <item name="android:statusBarColor">@color/night</item>
+        <item name="android:navigationBarColor">@color/night</item>
+    </style>
+    <style name="Orphic.Launch">
+        <item name="android:windowBackground">@drawable/launch</item>
+    </style>
+</resources>

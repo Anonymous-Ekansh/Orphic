@@ -2,7 +2,7 @@
 
 > **Core Principle:** *An accessible HTTP endpoint, a reverse-engineered web client, or a public proxy does **not** grant legal permission to stream copyrighted music.*
 >
-> **Aura Goal:** Completely free, ad-free, privacy-focused, and **as close to \$0/month operating cost as possible**, without exposing the project or its maintainers to DMCA takedowns, cease-and-desist letters, or app-store bans.
+> **Orphic Goal:** Completely free, ad-free, privacy-focused, and **as close to \$0/month operating cost as possible**, without exposing the project or its maintainers to DMCA takedowns, cease-and-desist letters, or app-store bans.
 
 ---
 
@@ -22,7 +22,7 @@ In 2025, Spotify USA Inc. and Spotify AB issued a formal cease-and-desist letter
 - **Monochrome (`MonochromeSource.kt`) & QBDLX (`QbdlxSigner.kt`):** Streams copyrighted lossless FLAC from unofficial relay servers or reverse-engineered MD5-signed Qobuz API calls. **Direct copyright/ToS liability**, plus chronic outages (issue `#245`: Monochrome added `SESSION_REQUIRED`, Qobuz rejected `request_sig`).
 - **YouTube InnerTube + BotGuard WebView:** Unofficial internal API bypassing official quotas (`10,000 units/day`) and ad-supported playback policies; constant cat-and-mouse breakage (issue `#291`, NewPipeExtractor churn, signature deciphering).
 
-> **Bottom Line:** If Aura bundles Spotify scraping, YouTube InnerTube playback, or Monochrome/QBDLX lossless piracy relays as core built-in features, **it will be ineligible for Google Play / Apple App Store / Microsoft Store / Mac App Store**, risks GitHub DMCA removal, and inherits an endless maintenance treadmill for zero revenue.
+> **Bottom Line:** If Orphic bundles Spotify scraping, YouTube InnerTube playback, or Monochrome/QBDLX lossless piracy relays as core built-in features, **it will be ineligible for Google Play / Apple App Store / Microsoft Store / Mac App Store**, risks GitHub DMCA removal, and inherits an endless maintenance treadmill for zero revenue.
 
 ---
 
@@ -57,7 +57,7 @@ In 2025, Spotify USA Inc. and Spotify AB issued a formal cease-and-desist letter
 
 ### Tier C — Unauthorized / Scraping / High Legal Risk (DO NOT BUNDLE IN CORE)
 
-| Source | Method | Why Excluded from Aura Core |
+| Source | Method | Why Excluded from Orphic Core |
 | :--- | :--- | :--- |
 | **YouTube InnerTube / NewPipe** | Reverse-engineered internal API + BotGuard PoToken | Violates YouTube ToS; high breakage (issue `#291`); blocks Play/App Store distribution |
 | **Spotify GraphQL / `sp_dc`** | Bundle hash scraping (`SpotifyHashDiscovery.kt`) | Violates ToS; DMCA/cease-and-desist exposure |
@@ -66,9 +66,9 @@ In 2025, Spotify USA Inc. and Spotify AB issued a formal cease-and-desist letter
 | **QBDLX / reverse-engineered Qobuz** | MD5 secret extraction & signing | Violates Qobuz API Terms §device/secret rules |
 
 ### Practical Strategy for Mainstream Streaming Demand
-Users *will* ask for mainstream catalogs. Aura can address this **cleanly and legally** without violating its principles:
+Users *will* ask for mainstream catalogs. Orphic can address this **cleanly and legally** without violating its principles:
 1. **Playlist Import (CSV / M3U / XSPF / JSON / ListenBrainz):** Let users migrate playlists from Spotify/Apple/YouTube exports and match tracks against their **local library, Navidrome/Jellyfin server, Audius, or Internet Archive**.
-2. **Optional Decoupled Extension Interface (Think carefully before shipping!):** Define a clean Kotlin/schema `AudioSourceProvider` contract (for **legitimate** community servers like Plex, Emby, Funkwhale, OwnCloud, Bandcamp user-purchased local sync, etc.). **Do NOT** ship pirated repositories or auto-download untrusted JS from the internet like YumaPlayer's unverified `QuickJsAddonRuntime`. Keep Aura's own repo and official builds 100% legally spotless.
+2. **Optional Decoupled Extension Interface (Think carefully before shipping!):** Define a clean Kotlin/schema `AudioSourceProvider` contract (for **legitimate** community servers like Plex, Emby, Funkwhale, OwnCloud, Bandcamp user-purchased local sync, etc.). **Do NOT** ship pirated repositories or auto-download untrusted JS from the internet like YumaPlayer's unverified `QuickJsAddonRuntime`. Keep Orphic's own repo and official builds 100% legally spotless.
 
 ---
 
@@ -91,7 +91,7 @@ Users *will* ask for mainstream catalogs. Aura can address this **cleanly and le
 
 ## 4. Operating Cost Model
 
-Aura achieves **~\$0/month recurring infrastructure cost**:
+Orphic achieves **~\$0/month recurring infrastructure cost**:
 
 | Component | Monthly Cost | Notes |
 | :--- | ---: | :--- |
@@ -106,11 +106,11 @@ Aura achieves **~\$0/month recurring infrastructure cost**:
 
 ## 5. Open-Source Code License Compatibility Matrix
 
-If Aura wants **maximum adoption and cleanest legal posture**, choose its license **before writing line 1**:
+If Orphic wants **maximum adoption and cleanest legal posture**, choose its license **before writing line 1**:
 
-| Target Aura License | Can Reuse Code From… | Cannot Reuse Code From… | Recommendation |
+| Target Orphic License | Can Reuse Code From… | Cannot Reuse Code From… | Recommendation |
 | :--- | :--- | :--- | :--- |
 | **GPL-3.0-or-later** | GPL-3.0 (Auxio, Metrolist, SimpMusic, ArchiveTune, Finamp, Feishin, Navidrome), MIT, BSD, Apache-2.0, LGPL | AGPL-3.0 *(requires AGPLv3 §13 notice & keeps those files AGPL — avoid mixing!)*, Proprietary fonts/assets | **Best practical choice** for FOSS consumer music player; protects against closed-source ad-riddled clones. |
 | **Apache-2.0 / MIT** | MIT, BSD-2/3, Apache-2.0, ISC, SIL OFL (fonts) | **ALL GPL-2.0/3.0 & AGPL-3.0 projects** (zero code copying allowed — clean-room design only!) | Good only if you explicitly want permissive commercial reuse and commit to 100% clean-room implementation. |
 
-> **Critical Rule:** Regardless of license, **never** copy proprietary fonts (`SF Pro`, `Google Sans`, `Ndot`), copyrighted logos, or unauthorized API secrets into Aura. Use only **SIL OFL 1.1** fonts (*Plus Jakarta Sans*, *Inter*, *IBM Plex Mono*, *Noto Sans*) and original vector iconography (e.g., *Lucide* — ISC license, or custom SVG).
+> **Critical Rule:** Regardless of license, **never** copy proprietary fonts (`SF Pro`, `Google Sans`, `Ndot`), copyrighted logos, or unauthorized API secrets into Orphic. Use only **SIL OFL 1.1** fonts (*Plus Jakarta Sans*, *Inter*, *IBM Plex Mono*, *Noto Sans*) and original vector iconography (e.g., *Lucide* — ISC license, or custom SVG).

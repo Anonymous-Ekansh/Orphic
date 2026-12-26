@@ -149,7 +149,7 @@ class LyricsClient(private val client: HttpClient, private val now: () -> Long) 
     private suspend fun query(vararg params: Pair<String, String>): List<LyricCandidate> {
         val response = client.get("https://lrclib.net/api/search") {
             params.forEach { (key, value) -> parameter(key, value) }
-            header(HttpHeaders.UserAgent, "Aura/0.4 (personal Android music player)")
+            header(HttpHeaders.UserAgent, "Orphic/0.4 (personal Android music player)")
             timeout { connectTimeoutMillis = 6_000; requestTimeoutMillis = 10_000 }
         }
         if (response.status.value != 200) return emptyList()

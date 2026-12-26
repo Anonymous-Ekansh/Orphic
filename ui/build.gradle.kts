@@ -10,6 +10,7 @@ kotlin {
     sourceSets.commonMain.dependencies {
         api(project(":shared"))
         implementation(compose.material3)
+        implementation("org.jetbrains.compose.ui:ui-backhandler:1.8.2")
         implementation(compose.components.resources)
         implementation("io.coil-kt.coil3:coil-compose:3.2.0")
     }

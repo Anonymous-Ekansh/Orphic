@@ -1,4 +1,6 @@
-# 02 — UI/UX Analysis & Aura's Original Visual Direction
+# 02 — UI/UX Analysis & Orphic's Original Visual Direction
+
+> Historical design proposal. See the current [Orphic interface](STATUS.md) for the implemented design.
 
 > **Sources Analyzed:**
 > 1. Actual Android app screenshots in `YumaPlayer/assets/screenshots/` (`main_screen.png`, `fullplayer.png`, `fullplayer2.png`, `lyrics_screen.png`, `artist_screen.png`, `queue.png`, `spotify.png`, `spotify_dailymix.png`)
@@ -54,7 +56,7 @@ YumaPlayer defines a cohesive token layer (`:designsystem`) built on top of **Ma
 
 ## 2. Design Principles to Carry Forward (Conceptually Only)
 
-Aura adopts the *underlying engineering & perceptual principles*, never YumaPlayer's visual skin:
+Orphic adopts the *underlying engineering & perceptual principles*, never YumaPlayer's visual skin:
 1. **Perceptual color harmony (HCT / OkLCH):** Derive ambient tones mathematically with guaranteed WCAG AA contrast floors (≥4.5:1 for text, ≥3:1 for controls) — never raw RGB tinting.
 2. **Restraint with blur:** Reserve live shader/backdrop blur for persistent floating chrome and the Now Playing canvas; keep dense scrolling lists crisp and opaque/semi-matte.
 3. **Scroll-safe padding invariants:** Every scrollable screen automatically receives bottom insets derived from `navBarHeight + miniPlayerHeight + safeArea`, making overlap bugs structurally impossible.
@@ -63,14 +65,14 @@ Aura adopts the *underlying engineering & perceptual principles*, never YumaPlay
 
 ---
 
-## 3. Aura's Original Visual Identity — *"Luminous Acoustic"*
+## 3. Orphic's Original Visual Identity — *"Luminous Acoustic"*
 
-To stand apart unmistakably from **YumaPlayer** (obsidian + dot-matrix + pixel snow + anime mascot), **Metrolist/OuterTune** (standard Material You pastel), **Spotify** (flat `#121212` green), and **Apple Music** (bright white/red frosted chrome), Aura establishes its own aesthetic:
+To stand apart unmistakably from **YumaPlayer** (obsidian + dot-matrix + pixel snow + anime mascot), **Metrolist/OuterTune** (standard Material You pastel), **Spotify** (flat `#121212` green), and **Apple Music** (bright white/red frosted chrome), Orphic establishes its own aesthetic:
 
 ### Brand Personality
 **Calm, tactile, precision-crafted audio instrument** — inspired by modern Scandinavian hi-fi hardware (Teenage Engineering's *restraint* without the retro gimmick, Braun/Dieter Rams clarity, Bang & Olufsen warm metallic surfaces) combined with luminous optical glass and album-responsive acoustics.
 
-| Element | YumaPlayer (Do NOT Copy) | **Aura Identity** |
+| Element | YumaPlayer (Do NOT Copy) | **Orphic Identity** |
 | :--- | :--- | :--- |
 | **Base Canvas** | Pure black / obsidian `#09090b` + pixel snow particles | **Adaptive Warm Charcoal / Mineral Slate** (`#0F1014` dark, `#F6F6F3` warm paper light, optional OLED `#000000` toggle) — zero distracting falling snow/lava by default. |
 | **Primary Signature** | Dot-matrix display font + crimson rose + anime mascot | **Clean geometric-humanist sans + subtle warm-white optical edge rim + live audio-harmonic aurora wash** softly tinted from the track's OkLCH palette. |

@@ -1,4 +1,10 @@
-# Aura status
+# Orphic status
+
+## Orphic interface
+
+Built on `a9b2493`. The Android identity `org.aura.player`, existing `aura.db`, media URIs, playback engine and providers remain compatible. Personal playlists, favourites, recent listens and the snowfall preference live in a private, atomically replaced metadata file. There is no database migration.
+
+Home, Search, Library and Queue share a compact player. The Home gear opens Settings. The supplied pixel mark and wordmark, local Pixelify Sans and Outfit, six night colours and optional snowfall define the visual system. Snow pauses in the background, in battery saver and with animations disabled.
 
 ## Android foundation
 
@@ -27,27 +33,13 @@
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
-### Results on 2026-12-26
+### Results on 2026-12-26 (Orphic redesign completion)
 
-- JDK 17 and SDK 35. All 35 deterministic tests passed. Built both APKs. The installed debug APK matched the build by checksum.
-- Fresh metadata checks passed for InnerTube search and YouTube search, pagination, albums and discovery. Spotify matching, delegation and refusal handling used fixtures. Live Spotify access and external music playback were not tested.
-- API 32 emulator. The first run crashed in NewPipe's related lookup because the URL decoder overload requires API 33. Unsupported URL helper calls now fail the optional lookup, so recommendations may be absent on older devices. Both subsequent runs passed.
-- The Android test exercised discovery and search through MusicModel, HTTPS playback through Media3, a six-second seek, background progress, automatic transition to the second item and pause. HTTP 403 produced one request. Persistent 502 produced two requests and stopped. In the extended run a manual retry encountered one 504 and recovered automatically on the same track. These checks simulated HTTP failures. Device radios stayed on.
-
-## Previous InnerTube verification (2026-12-26)
-
-- JDK 17 and SDK 35. `./gradlew :shared:jvmTest :app:assembleDebug` passed 29 deterministic tests and built the debug APK. New tests cover search parsing, continuation tokens, format ordering, URL helpers and failure classification.
-- The connected phone's installed APK matched the debug APK by checksum. Android audio history showed playback starting and pausing. Aura's paused session had 51.6 seconds buffered and no reported error. This check used existing playback history. Fresh provider resolution and the opt-in live tests were not exercised during this review.
-
-## Previous verification before InnerTube (2026-12-26)
-
-- `./gradlew :shared:jvmTest :app:assembleDebug` passed 23 deterministic tests and built `app/build/outputs/apk/debug/app-debug.apk`.
-- `./gradlew :shared:liveProviderTest` passed:
-  - YouTube search "Kesariya Arijit Singh" and "Shape of You Ed Sheeran", page 2, album search/open (15 tracks), discovery, 11–12 related tracks, synced lyrics (39 lines).
-  - Stream probe returned HTTP 206 `audio/webm`; the previously failing recording `xvT1jH8B9AM` (KALYANI) resolved and returned HTTP 206 with NewPipeExtractor 0.27.2.
-  - Spotify discovery returned Hot Hits Hindi, Top 50 - India, Today's Top Hits, Top 50 - Global plus recommended tracks; Hot Hits Hindi open returned 25 tracks with paging; album, artist (top tracks + related artists) and playlist searches worked.
-  - Spotify track "Kesariya (From \"Brahmastra\")" matched a YouTube recording and its stream probe returned HTTP 206 `audio/webm`.
-- Device playback was verified on the connected phone earlier in this milestone (Bairan, queue/background playback, KALYANI queue/add, lyrics, related). The phone was not attached during the final NewPipeExtractor 0.27.2/Spotify build, so that APK's on-device playback and Spotify UI have not been re-checked on hardware.
+- JDK 17 and SDK 35. All **36 deterministic tests** passed (`./gradlew :shared:jvmTest --rerun-tasks`, including `ListeningTest`). Built `app/build/outputs/apk/debug/app-debug.apk` (17 MB, SHA-256 `4acff3ecc25f4e62782d0f97542be3198cc6423a1166074b54c7d0a5b40f013c`).
+- Visually inspected Home, scrolled Home, Search (including focused input), Library (`Local`, `Favourites`, `Playlists`, `Recent`), Track options sheet, New playlist dialog, Queue, Now Playing (including Repeat-1 badge and Lyrics), and Settings on `emulator-5580` (API 32) at both compact **`320dp × 640dp`** (`640×1280 @ 320dpi`) and standard **`1080×2220 @ 440dpi`** displays.
+- Verified upgrade preserved existing `aura.db` (28 KB) and `listening.json` (679 B), active Media3 playback via `dumpsys media_session` (`state=3`, `error=null`), live reduced-motion pause (`animator_duration_scale=0`), and zero clip/overlap issues on compact `320dp` Now Playing.
+- Refinements completed in this pass: custom `OrphicSeekBar` (fixes Material 3 slider thumb offset/stop-dot glitch), compact-safe `NowPlaying` cover sizing & `fontScale` accounting, singular/plural labels (`1 track`, `1 song`), tap-to-seek synced lyrics with empty/loading states, top-right Repeat-1 badge pill, Library `Recent` tab + direct `+ New` playlist dialog + `Play` button on opened playlists, refined Search source underline & suggestion chips, hairline borders & active indicator on Bottom Nav and MiniPlayer, symmetrical `TrackRow` padding & `tnum` tabular numerals, clickable `Metadata only` rows opening provenance, fixed subpixel vertical striping in generated pixel-landscape sleeves, refined 8-tooth gear & rounded pause glyphs, and cohesive Settings cards with motion/power notice.
+- Note: Soft keyboard overlay on the emulator was suppressed by the AVD hardware-keyboard configuration; `imePadding()` / bottom-chrome hiding remains active for soft keyboards on physical devices. Live external audio streaming and physical-device playback (`7b9a9637` intentionally untouched) remain manual checks below.
 
 ## Physical Android check
 
@@ -59,9 +51,9 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n org.aura.player/.MainActivity
 ```
 
-1. In Discover, confirm the top shelf mixes YouTube tracks and Spotify playlists (Hot Hits Hindi, Top 50 - India, Today's Top Hits, Top 50 - Global) with cover art. Open a Spotify playlist, confirm "Play all" matches tracks and starts YouTube playback with "Spotify · via YouTube" credit. Search filters Albums/Playlists/Artists and source chip Spotify.
-2. Search a mainstream Hindi and English song, play, seek, add to queue and skip. Lock the screen and verify background playback and notification controls.
-3. Turn networking off during a search and confirm YouTube and Spotify show separate notices rather than blocking each other. Try a restricted or unavailable track and verify no repeated automatic retry.
-4. In Library, choose Add audio and import files you own; check local playback and persistence after reopening Aura.
+1. Inspect Home, playlist covers, search filters and source-specific notices. Confirm credit links from a track’s menu.
+2. Import permitted audio in Library. Play, seek, open lyrics, add to queue and skip. Check notification controls in the background.
+3. Save a favourite and a playlist, then reopen the app and check persistence. Test the snow switch with battery saver and disabled animations.
+4. Disconnect during a fresh search and confirm the provider notice. Reconnect and retry.
 
-For diagnostics while playing, run `adb shell dumpsys media_session` and look for `org.aura.player`.
+For playback diagnostics, use `adb shell dumpsys media_session` and look for `org.aura.player`.

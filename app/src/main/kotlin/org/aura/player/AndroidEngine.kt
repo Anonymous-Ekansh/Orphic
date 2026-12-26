@@ -39,7 +39,7 @@ class AndroidEngine(
                     pending?.invoke()
                     pending = null
                 } catch (_: Exception) {
-                    playback.value = Playback(error = "Could not connect to playback. Reopen Aura.")
+                    playback.value = Playback(error = "Could not connect to playback. Reopen Orphic.")
                 }
             }
         }, ContextCompat.getMainExecutor(context))

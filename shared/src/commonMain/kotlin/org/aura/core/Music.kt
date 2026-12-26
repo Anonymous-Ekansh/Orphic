@@ -2,10 +2,14 @@ package org.aura.core
 
 import kotlinx.coroutines.flow.StateFlow
 
+@kotlinx.serialization.Serializable
 data class Artist(val name: String)
+@kotlinx.serialization.Serializable
 data class Album(val title: String, val artwork: String? = null)
+@kotlinx.serialization.Serializable
 data class Credit(val page: String, val license: String? = null, val licenseUrl: String? = null)
 
+@kotlinx.serialization.Serializable
 data class Track(
     val id: String,
     val provider: String,
@@ -55,6 +59,7 @@ interface MusicProvider {
 /** Optional provider of related tracks for the current selection. */
 interface RecommendationProvider { suspend fun related(track: Track): List<Track> }
 
+@kotlinx.serialization.Serializable
 data class Playlist(val name: String, val tracks: List<Track>)
 data class Page(val tracks: List<Track> = emptyList(), val collections: List<MusicCollection> = emptyList(), val next: Int? = null, val notice: String? = null)
 
