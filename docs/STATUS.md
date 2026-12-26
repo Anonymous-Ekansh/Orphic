@@ -33,6 +33,28 @@ Home, Search, Library and Queue share a floating frosted glass mini-player and p
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-26 (Phase 2 Batch 2B — Appearance, Audio, Lyrics & Library Maturity)
+
+Shipped as 5 focused, independently verified local commits on `main` (never pushed):
+
+1. **`1c84001` — AMOLED theme, accent presets, animation level override and marquee titles**
+   - Added `ThemeMode.Amoled` (pure `#000000` black), `AccentPreset` (`Orphic Lime`, `Ice Cyan`, `Warm Coral`, `Studio Violet` with WCAG AA light-theme ink), `MotionMode` (`System` / `Reduced` / `Off`), and `basicMarquee` scrolling for long track titles (motion-aware).
+2. **`b04b477` — Streaming quality, independent pitch, System EQ launcher and Signal Path sheet**
+   - Added `AudioQuality` (`High` / `Balanced` / `Data saver`) wired to `InnerTubeJson.audioFormats()`, independent `playbackPitch` (`0.75×`–`1.5×`), System EQ intent launcher (`ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL` with active `audioSessionId`), and reactive `SignalSheet` displaying real decoder codec, MIME, bitrate, sample rate, channels, lossless/lossy class, stream client, loudness offset dB, and session ID (plus clickable badge chip in `NowPlaying`).
+3. **`17daeb4` — Attenuation-only loudness normalization**
+   - Extracted `playerConfig.audioConfig.loudnessDb` and wired `CMD_LOUDNESS_NORM` to safely attenuate loud tracks (`0.2f..1.0f`, never amplifying/clipping).
+4. **`72d93f0` — Offline lyrics disk cache and lyrics text size selector**
+   - Added bounded atomic `LyricsDiskCache` (`lyrics_cache.json`, max 80 entries) with offline fallback in `LyricsClient`, plus `LyricsSize` (`Compact` / `Standard` / `Large`) preference.
+5. **`a05db91` — Backup/restore JSON, redacted diagnostics export, clear lyrics cache and lyric sharing**
+   - Added `ListeningStore.encode()` / `decode()`, Android SAF JSON backup export/restore (non-destructive on invalid files), in-memory redacted diagnostic log ring buffer (max 120 entries) with `.txt` export, Clear lyrics cache action, and long-press lyric line sharing (`ACTION_SEND`).
+
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug` → **48/48 deterministic tests passed** (0 failed, 0 skipped).
+  - Android `PlaybackTest` on `emulator-5580` → **OK (1 test, 17.757s)**.
+  - APK: `app/build/outputs/apk/debug/app-debug.apk` (SHA-256 `e71827180d601d2011874bf34e02c7f12d33f2c2c2aa67ecf98a0b3c08cacfa7`).
+  - Note: `7b9a9637` is currently disconnected from ADB; reconnect to install this latest APK (`e7182718...`).
+  - Remaining roadmap items (not started yet): dual-deck crossfade, built-in parametric EQ, offline stream downloads, local folder browsing, multi-provider lyrics / word-by-word sync, Home screen Glance widgets, Android Auto `MediaLibraryService`, ListenBrainz/Last.fm, authorized open catalogs (Audius/OpenSubsonic/Jellyfin/Radio Browser), and in-app update check.
+
 ### Results on 2026-12-26 (HTTP 400 `failedPrecondition` root-cause fix + Phase 2 Batch 2A)
 
 - **Root cause of intermittent `"This recording can’t be played on this device."` (`StreamFailure.Unsupported`):**
