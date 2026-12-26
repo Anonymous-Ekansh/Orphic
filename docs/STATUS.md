@@ -131,3 +131,5 @@ For playback diagnostics, use `adb shell dumpsys media_session` and look for `or
 Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 
 - The queue sheet wraps short lists and opens long queues at the current item.
+
+- Lyrics expand into a full-height reader with compact transport, line seeking, sharing and motion-aware scrolling.

@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -193,6 +194,7 @@ private fun OrphicSeekBar(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable internal fun NowPlaying(
     state: Playback, engine: AudioEngine, collapse: () -> Unit, queue: () -> Unit,
     lyrics: Lyrics?, lyricsLoading: Boolean, related: List<Track>,
@@ -279,8 +281,33 @@ private fun OrphicSeekBar(
             }
         }
 
+        if (showLyrics) {
+            BackHandler { showLyrics = false }
+            Column(Modifier.fillMaxSize().padding(horizontal = Gut)) {
+                Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Tool(Glyph.Down, "Return to cover") { showLyrics = false }
+                    Cover(track, Modifier.size(42.dp))
+                    TrackTitle(track, false, Modifier.weight(1f).padding(horizontal = 12.dp))
+                    Tool(Glyph.More, "Track options") { actions.options(track, null) }
+                }
+                LyricsPanel(lyrics, lyricsLoading, state.elapsed, s.lyricsSize,
+                    Modifier.weight(1f).fillMaxWidth(), { time ->
+                        if (state.seekable && state.duration > 0) engine.seek(time)
+                    }) { line ->
+                    actions.shareText("“$line”\n— ${track.title} · ${track.artist.name} (Orphic)")
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Tool(Glyph.CardView, "Cover") { showLyrics = false }
+                    Tool(if (state.playing) Glyph.Pause else Glyph.Play, if (state.playing) "Pause" else "Play",
+                        p.limeInk, 28.dp, action = engine::toggle)
+                    Tool(Glyph.Queue, "Queue", action = queue)
+                }
+            }
+            return@Box
+        }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val inlineExtra = if (s.inlineLyrics && !showLyrics && activeLyricLine != null) 26f else 0f
+            val inlineExtra = if (s.inlineLyrics && activeLyricLine != null) 26f else 0f
             val reserved = (376f + inlineExtra + (if (track.album != null) 18f else 0f) +
                 (if (state.error != null) 54f else 0f) + (fontScale - 1f).coerceAtLeast(0f) * 85f).dp
             val coverSize = (maxHeight - reserved).coerceIn(132.dp, 384.dp)
@@ -318,20 +345,6 @@ private fun OrphicSeekBar(
 
                 Box(Modifier.widthIn(max = 460.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     when {
-                        showLyrics -> Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(coverSize.coerceAtLeast(220.dp))
-                                .glassCard(SegmentPos.Single, shape = RoundedCornerShape(22.dp))
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            LyricsPanel(lyrics, lyricsLoading, state.elapsed, s.lyricsSize, Modifier.fillMaxSize(), { seekMs ->
-                                if (state.seekable && state.duration > 0) engine.seek(seekMs)
-                            }) { line ->
-                                actions.shareText("“$line”\n— ${track.title} · ${track.artist.name} (Orphic)")
-                            }
-                        }
                         fullBleed -> Spacer(Modifier.height((coverSize * 0.85f).coerceAtLeast(160.dp)))
                         else -> Box(
                             Modifier.size(coverSize),
@@ -343,7 +356,7 @@ private fun OrphicSeekBar(
                 }
 
                 Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
-                    if (s.inlineLyrics && !showLyrics && activeLyricLine != null) {
+                    if (s.inlineLyrics && activeLyricLine != null) {
                         Text(
                             activeLyricLine,
                             color = p.limeInk,
@@ -358,7 +371,7 @@ private fun OrphicSeekBar(
                                 .padding(vertical = 2.dp),
                         )
                     }
-                    Row(Modifier.padding(top = if (s.inlineLyrics && !showLyrics && activeLyricLine != null) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(top = if (s.inlineLyrics && activeLyricLine != null) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 6.dp)) {
                             Text(
                                 track.title,
@@ -674,39 +687,45 @@ private fun LyricsPanel(
                 val current = remember(lyrics, elapsed) {
                     lyrics.lines.indexOfLast { it.timeMs?.let { time -> time <= elapsed } == true }.coerceAtLeast(0)
                 }
-                LaunchedEffect(lyrics, current) {
-                    if (lyrics.lines.isNotEmpty()) list.animateScrollToItem((current - 1).coerceAtLeast(0))
+                val motion = LocalMotion.current
+                LaunchedEffect(lyrics, current, motion) {
+                    if (motion) list.animateScrollToItem(current) else list.scrollToItem(current)
                 }
-                LazyColumn(state = list, modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    itemsIndexed(lyrics.lines) { index, line ->
-                        val active = index == current
-                        val dist = abs(index - current)
-                        val time = line.timeMs
-                        Text(
-                            line.text,
-                            color = if (active) p.limeInk else p.sub.copy(alpha = (0.85f - dist * 0.16f).coerceAtLeast(0.32f)),
-                            fontSize = if (active) size.activeSp.sp else size.inactiveSp.sp,
-                            lineHeight = (if (active) size.activeSp + 6 else size.inactiveSp + 6).sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(
-                                    onClick = { if (time != null) onSeekLine(time) },
-                                    onLongClick = { onShareLine(line.text) },
-                                )
-                                .padding(vertical = 5.dp, horizontal = 6.dp),
-                        )
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val inset = maxHeight * 0.37f
+                    LazyColumn(state = list, modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = inset, bottom = maxHeight * 0.53f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        itemsIndexed(lyrics.lines) { index, line ->
+                            val active = index == current
+                            val dist = abs(index - current)
+                            val time = line.timeMs
+                            Text(
+                                line.text,
+                                color = if (active) p.limeInk else p.sub.copy(alpha = (0.85f - dist * 0.16f).coerceAtLeast(0.32f)),
+                                fontSize = if (active) (size.activeSp + 9).sp else (size.inactiveSp + 6).sp,
+                                lineHeight = (if (active) size.activeSp + 14 else size.inactiveSp + 12).sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .combinedClickable(
+                                        onClick = { if (time != null) onSeekLine(time) },
+                                        onLongClick = { onShareLine(line.text) },
+                                    )
+                                    .padding(vertical = 5.dp, horizontal = 6.dp),
+                            )
+                        }
                     }
                 }
             }
-            lyrics != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            lyrics != null && lyrics.lines.isNotEmpty() -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 lyrics.lines.forEach {
                     Text(
                         it.text,
                         color = p.ink.copy(alpha = 0.86f),
-                        fontSize = size.inactiveSp.sp,
-                        lineHeight = (size.inactiveSp + 7).sp,
+                        fontSize = (size.inactiveSp + 5).sp,
+                        lineHeight = (size.inactiveSp + 12).sp,
                         modifier = Modifier.padding(vertical = 4.dp),
                     )
                 }
