@@ -170,3 +170,5 @@ Each milestone below passed `:shared:jvmTest :app:assembleDebug`.
 - Spotlight favours concise titles with artwork among the first twenty playable streams. Full catalogue ordering and playback rights stay unchanged.
 
 - The overview includes direct playlist shortcuts and recent track actions. Counts reference saved items and loaded local files.
+
+- Verified the fixed lime theme in dark and light Appearance, reduced motion, rapid tab changes, playlist shortcuts, local audio scrubbing and pause on API 32. Restored Dark and System motion. All 49 JVM tests, the debug build and the Android PlaybackTest passed.
