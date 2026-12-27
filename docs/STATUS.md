@@ -240,3 +240,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Queue slots now shift under a lifted cover row. Dragging near the edges scrolls the list, cancelling discards the preview and accessibility moves remain available. Debug assembly only.
 
 - Favourite taps emit brief pixel glints, queue rows mark playing and next positions, and progress advances between engine samples at the selected speed. Final debug assembly succeeded. No tests, device installation or emulator runs.
+
+- Fresh launches wait for window focus and profile readiness before a staggered wordmark, expanding pixel field and note animation. Tap the Home logo to replay. Rotation, battery saver and reduced motion skip it. Debug assembly only, no tests.

@@ -92,14 +92,15 @@ import org.aura.core.*
     }
 }
 
-@Composable private fun Spotlight(tracks: List<Track>, settings: () -> Unit, play: (Track) -> Unit) {
+@Composable private fun Spotlight(tracks: List<Track>, settings: () -> Unit, play: (Track) -> Unit, replay: () -> Unit) {
     val p = O
     val motion = LocalMotion.current
     val actions = LocalActions.current
     Column {
         Row(Modifier.fillMaxWidth().padding(start = Gut, end = 12.dp, top = 10.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Brand()
+            Box(if (motion) Modifier.heightIn(min = 48.dp).pressScale(onClickLabel = "Replay opening", onClick = replay)
+                else Modifier, contentAlignment = Alignment.Center) { Brand() }
             Spacer(Modifier.weight(1f))
             Tool(Glyph.Gear, "Settings", action = settings)
         }
@@ -203,7 +204,7 @@ import org.aura.core.*
     selectFilter: (SearchFilter) -> Unit, search: (String) -> Unit, more: () -> Unit,
     openCollection: (MusicCollection) -> Unit, closeCollection: () -> Unit,
     current: Track?, settings: () -> Unit, refresh: () -> Unit,
-    picks: Feed, retryPicks: () -> Unit, reselect: Int,
+    picks: Feed, retryPicks: () -> Unit, reselect: Int, replay: () -> Unit,
 ) {
     val p = O
     val focus = LocalFocusManager.current
@@ -268,7 +269,7 @@ import org.aura.core.*
         contentPadding = PaddingValues(start = margin, end = margin, top = if (!landing) 12.dp else 0.dp, bottom = bottomPad),
     ) {
         if (landing) item {
-            Spotlight(features, settings, ::play)
+            Spotlight(features, settings, ::play, replay)
         } else if (title != null) item {
             val collection = feed.collection
             Row(verticalAlignment = Alignment.CenterVertically) {

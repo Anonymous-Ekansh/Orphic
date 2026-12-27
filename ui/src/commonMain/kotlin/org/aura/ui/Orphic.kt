@@ -91,6 +91,7 @@ fun Orphic(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
     var preferences by rememberSaveable { mutableStateOf(false) }
+    var replay by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var options by remember { mutableStateOf<Track?>(null) }
     var origin by remember { mutableStateOf<String?>(null) }
@@ -192,7 +193,7 @@ fun Orphic(
                                             Tab.Home, Tab.Search -> Discover(
                                                 page == Tab.Home, feed, sources, selectSource, selectFilter,
                                                 search, moreResults, openCollection, closeCollection,
-                                                state.current, { settings = true }, retry, picks, retryPicks, reselect,
+                                                state.current, { settings = true }, retry, picks, retryPicks, reselect, { replay = true },
                                             )
                                             Tab.Library -> Library(library, state.current, add, more, { settings = true }, { queue = true }, reselect)
                                         }
@@ -233,6 +234,11 @@ fun Orphic(
                             }
                         }
                     }
+                }
+                if (replay) {
+                    BackHandler { replay = false }
+                    OrphicOpening(ready = true, animate = effectiveMotion, freshLaunch = true,
+                        windowReady = true) { replay = false }
                 }
                 if (queue) ModalBottomSheet(
                     onDismissRequest = { queue = false },

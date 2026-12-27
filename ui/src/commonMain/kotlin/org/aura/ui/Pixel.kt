@@ -14,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -35,46 +37,76 @@ private fun Float.stage(start: Float, end: Float): Float {
 
 // The Android launch window and the first Compose frame use the same padded note.
 @Composable
-fun OrphicOpening(ready: Boolean, animate: Boolean, coldStart: Boolean) {
-    var dismissed by rememberSaveable { mutableStateOf(!coldStart) }
+fun OrphicOpening(
+    ready: Boolean,
+    animate: Boolean,
+    freshLaunch: Boolean,
+    windowReady: Boolean,
+    onFinish: () -> Unit = {},
+) {
+    var dismissed by rememberSaveable { mutableStateOf(!freshLaunch) }
     if (ready && (dismissed || !animate)) {
-        SideEffect { dismissed = true }
+        if (!dismissed) LaunchedEffect(Unit) { dismissed = true; onFinish() }
         return
     }
     val time = remember { Animatable(0f) }
-    LaunchedEffect(ready, animate) {
-        if (ready && animate) {
-            time.animateTo(1f, tween(1050, easing = LinearEasing))
+    val finish by rememberUpdatedState(onFinish)
+    LaunchedEffect(ready, windowReady, animate) {
+        if (ready && windowReady && animate) {
+            // Wait for the mounted screen to draw before advancing the intro.
+            withFrameNanos { }
+            time.animateTo(1f, tween(1480, easing = LinearEasing))
             dismissed = true
+            finish()
         }
     }
-    Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - time.value.stage(.77f, 1f) }
+    Box(Modifier.fillMaxSize().zIndex(10f)
+        .graphicsLayer { alpha = 1f - time.value.stage(.82f, 1f) }
         .background(OnLime).clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null, enabled = ready, onClickLabel = "Skip opening",
-        ) { dismissed = true }, contentAlignment = Alignment.Center) {
+        ) { dismissed = true; finish() }, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val t = time.value
             if (t > 0f) drawPulse(t)
         }
         Image(imageResource(Res.drawable.note), "Orphic", Modifier.size(192.dp).graphicsLayer {
-            val settle = time.value.stage(.05f, .54f)
-            translationY = -29.dp.toPx() * settle
-            scaleX = 1f - .26f * settle + .045f * sin(settle * PI).toFloat()
+            val settle = time.value.stage(.04f, .52f)
+            translationY = -39.dp.toPx() * settle
+            scaleX = 1f - .23f * settle + .24f * sin(settle * PI).toFloat()
             scaleY = scaleX
+            rotationZ = -9f * sin(2 * PI * settle).toFloat() * (1f - settle)
         })
-        Text("orphic", fontFamily = FontFamily(Font(Res.font.pixelifysans)), color = Color.White,
-            fontSize = 40.sp, lineHeight = 44.sp, modifier = Modifier.graphicsLayer {
-                alpha = time.value.stage(.24f, .53f)
-                translationY = (51f - 13f * alpha).dp.toPx()
-            })
+        val font = FontFamily(Font(Res.font.pixelifysans))
+        Row(Modifier.offset(y = 42.dp).clearAndSetSemantics { }) {
+            "orphic".forEachIndexed { i, letter ->
+                Text(letter.toString(), fontFamily = font, color = Color.White,
+                    fontSize = 44.sp, lineHeight = 48.sp, modifier = Modifier.graphicsLayer {
+                        val enter = time.value.stage(.22f + i * .041f, .44f + i * .041f)
+                        alpha = enter
+                        translationY = (26f * (1f - enter) - 5f * sin(PI * enter).toFloat()).dp.toPx()
+                        scaleY = .55f + enter * .45f
+                    })
+            }
+        }
     }
 }
 
 private fun DrawScope.drawPulse(t: Float) {
     val reach = min(size.width * .47f, 254.dp.toPx())
     val pixel = min(4.dp.toPx(), reach / 42f)
-    val origin = center - Offset(0f, 29.dp.toPx() * t.stage(.05f, .54f))
+    val origin = center - Offset(0f, 39.dp.toPx() * t.stage(.04f, .52f))
+    // Stagger the expanding field so the note is always legible in the centre.
+    for (i in 0 until 64) {
+        val angle = i * 2.39996f
+        val progress = t.stage(.08f + (i % 9) * .03f, .78f + (i % 6) * .03f)
+        if (progress <= 0f || progress >= 1f) continue
+        val radius = 42.dp.toPx() + size.maxDimension * (.19f + (i % 11) * .038f) * progress
+        val pos = origin + Offset(cos(angle), sin(angle)) * radius
+        val unit = pixel * (.5f + (i % 3) * .34f)
+        val tint = if (i % 4 == 0) Color.White else LimeFill
+        drawRect(tint.copy(alpha = .8f * sin(progress * PI).toFloat()), pos, Size(unit, unit))
+    }
     // Two travelling crests fold towards the note, then break into small glints.
     for (side in -1..1 step 2) {
         for (i in 0..17) {

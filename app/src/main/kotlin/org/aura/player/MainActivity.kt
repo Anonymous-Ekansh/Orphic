@@ -41,8 +41,11 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
 class MainActivity : ComponentActivity() {
-    private companion object {
-        var firstLaunch = true
+    private var windowReady by mutableStateOf(false)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) windowReady = true
     }
 
     private val model by viewModels<MusicModel>()
@@ -51,8 +54,8 @@ class MainActivity : ComponentActivity() {
         setTheme(R.style.Orphic)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
-        val coldStart = firstLaunch && savedInstanceState == null
-        firstLaunch = false
+        checkMotion()
+        val freshLaunch = savedInstanceState == null
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
             val backupExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
@@ -118,7 +121,8 @@ class MainActivity : ComponentActivity() {
                     runCatching { startActivity(Intent.createChooser(intent, "Share lyric")) }
                 },
             )
-            OrphicOpening(profileReady, motionAllowed && listening.motionMode == MotionMode.System, coldStart)
+            OrphicOpening(ready = profileReady, animate = motionAllowed && listening.motionMode == MotionMode.System,
+                freshLaunch = freshLaunch, windowReady = windowReady)
         }
     }
 
