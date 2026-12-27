@@ -53,10 +53,10 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 
 ## Verification
 
-- Deterministic unit tests: `./gradlew :shared:jvmTest :app:assembleDebug` (**101/101** passing, `0` failed, `0` skipped).
+- Deterministic unit tests: `./gradlew :shared:jvmTest :app:assembleDebug` (**103/103** passing, `0` failed, `0` skipped).
 - Opt-in live metadata checks: `./gradlew :shared:liveProviderTest`.
 - Playback instrumentation: `./gradlew :app:assembleDebugAndroidTest` + `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner` (loopback HTTPS synthetic PCM & silent gradient test).
-- Deferred items: Android Auto `MediaLibraryService`, dual-deck crossfade, offline file downloads for remote streams.
+- Deferred items: Android Auto `MediaLibraryService`, dual-deck crossfade.
 
 ## Local storage files
 
