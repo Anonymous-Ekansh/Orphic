@@ -197,7 +197,7 @@ fun Orphic(
                                                     page == Tab.Home, browser.feed, sources, selectSource, selectFilter,
                                                     search, browser.more, browser.open, browser.back,
                                                     state.current, { settings = true }, browser.retry, picks, retryPicks,
-                                                    reselect, { replay = true },
+                                                    reselect, { replay = true }, { preferences = true },
                                                 )
                                             }
                                             Tab.Library -> Library(library, state.current, add, more, { settings = true }, { queue = true }, reselect)

@@ -95,61 +95,9 @@ import org.aura.core.*
     }
 }
 
-@Composable private fun Spotlight(tracks: List<Track>, settings: () -> Unit, play: (Track) -> Unit, replay: () -> Unit) {
+@Composable private fun Shelf(tracks: List<Track>, current: Track?, play: (Track) -> Unit) {
     val p = O
-    val motion = LocalMotion.current
-    val actions = LocalActions.current
-    Column {
-        Row(Modifier.fillMaxWidth().padding(start = Gut, end = 12.dp, top = 10.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(if (motion) Modifier.heightIn(min = 48.dp).pressScale(onClickLabel = "Replay opening", onClick = replay)
-                else Modifier, contentAlignment = Alignment.Center) { Brand() }
-            Spacer(Modifier.weight(1f))
-            Tool(Glyph.Gear, "Settings", action = settings)
-        }
-        if (tracks.isEmpty()) return@Column
-        val pager = rememberPagerState { tracks.size }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val side = minOf(maxWidth * .68f, 294.dp)
-            HorizontalPager(pager, pageSpacing = 16.dp,
-                contentPadding = PaddingValues(start = Gut, end = maxWidth - side - Gut),
-                verticalAlignment = Alignment.Top) { i ->
-                val track = tracks[i]
-                Column(Modifier.fillMaxWidth().graphicsLayer {
-                    if (motion) {
-                        val d = kotlin.math.abs(pager.currentPage - i + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
-                        scaleX = 1f - d * .045f
-                        scaleY = scaleX
-                        transformOrigin = TransformOrigin(0f, .5f)
-                        alpha = 1f - d * .25f
-                    }
-                }.pressScale(onClickLabel = "Play " + track.title) { play(track) }) {
-                    Box {
-                        Cover(track, Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(22.dp))
-                        Box(Modifier.align(Alignment.BottomEnd).padding(14.dp).size(48.dp)
-                            .shadow(8.dp, EdgePill).background(p.lime, EdgePill), contentAlignment = Alignment.Center) {
-                            Symbol(Glyph.Play, tint = p.onLime, size = 23.dp)
-                        }
-                    }
-                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(track.title, color = p.ink, fontSize = 20.sp,
-                                lineHeight = 24.sp, letterSpacing = (-.45).sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Label(listOfNotNull(track.artist.name, track.provider, track.credit?.license).joinToString(" · "),
-                                modifier = Modifier.padding(top = 3.dp))
-                        }
-                        Tool(Glyph.More, "Track options") { actions.options(track, null) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable internal fun Shelf(tracks: List<Track>, current: Track?, play: (Track) -> Unit) {
-    val p = O
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyRow(contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(tracks, key = { it.provider + it.id }) { t ->
             val active = t.sameAs(current)
             Column(
@@ -356,7 +304,7 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
     selectFilter: (SearchFilter) -> Unit, search: (String) -> Unit, more: () -> Unit,
     openCollection: (MusicCollection) -> Unit, closeCollection: () -> Unit,
     current: Track?, settings: () -> Unit, refresh: () -> Unit,
-    picks: Feed, retryPicks: () -> Unit, reselect: Int, replay: () -> Unit,
+    picks: Feed, retryPicks: () -> Unit, reselect: Int, replay: () -> Unit, preferences: () -> Unit,
 ) {
     val p = O
     val focus = LocalFocusManager.current
@@ -415,6 +363,9 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
     val remaining = remember(feed.tracks, features) {
         if (features.isEmpty()) feed.tracks else feed.tracks.filterNot { t -> features.any { it.sameAs(t) } }
     }
+    val quick = remember(remaining, landing) {
+        if (landing && remaining.size >= 6) remaining.take(9) else emptyList()
+    }
     val columns = (LocalWindowInfo.current.containerSize.width / LocalDensity.current.density / 162).toInt().coerceIn(2, 4)
     val margin = if (landing) 0.dp else Gut
     Column(Modifier.fillMaxSize()) {
@@ -428,8 +379,8 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = margin, end = margin, top = if (title != null) 12.dp else 0.dp, bottom = bottomPad),
         ) {
-            if (landing) item {
-                Spotlight(features, settings, ::play, replay)
+            if (landing) item(key = "spotlight") {
+                Spotlight(features, settings, ::play, replay, preferences, feed.loading)
             } else if (title != null) item {
                 val collection = feed.collection
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -467,7 +418,7 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                 }
             }
             if (landing) {
-                if (recent.isNotEmpty()) item {
+                if (recent.isNotEmpty()) item(key = "recent") {
                     Box(Modifier.padding(horizontal = Gut)) { Section("Keep listening") }
                     val pairs = remember(recent) { recent.chunked(2) }
                     LazyRow(contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -485,23 +436,27 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                         }
                     }
                 }
-                if (a.saved.discoveryQuery() != null && picks.query == a.saved.discoveryQuery()) item {
-                    Column(Modifier.padding(horizontal = Gut)) {
-                        Section("Picked for you")
-                        Label("Based on " + a.saved.discoveryStyle, modifier = Modifier.padding(bottom = 10.dp))
-                        when {
-                            personal.isNotEmpty() -> Shelf(personal, current) {
-                                a.engine.play(Playlist("Picked for you", personal), it)
-                            }
-                            picks.loading -> Label("Finding tracks…")
-                            else -> Notice(picks.notice ?: "No playable picks right now.", "Retry", retryPicks)
+                if (a.saved.discoveryQuery() != null && picks.query == a.saved.discoveryQuery()) item(key = "personal") {
+                    Box(Modifier.padding(horizontal = Gut)) {
+                        Section(a.saved.discoveryStyle + " for you", "Change", preferences)
+                    }
+                    when {
+                        personal.isNotEmpty() -> Shelf(personal, current) {
+                            a.engine.play(Playlist("Picked for you", personal), it)
+                        }
+                        picks.loading -> Label("Finding tracks…", modifier = Modifier.padding(horizontal = Gut))
+                        else -> Box(Modifier.padding(horizontal = Gut)) {
+                            Notice(picks.notice ?: "No playable picks right now.", "Retry", retryPicks)
                         }
                     }
                 }
-                if (feed.collections.isNotEmpty()) item {
-                    Column(Modifier.padding(horizontal = Gut)) {
-                        Section("Playlist picks")
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (quick.isNotEmpty()) item(key = "quick") {
+                    QuickPicks(quick, current, ::play)
+                }
+                if (feed.collections.isNotEmpty()) item(key = "collections") {
+                    Column {
+                        Box(Modifier.padding(horizontal = Gut)) { Section("Featured playlists") }
+                        LazyRow(contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             items(feed.collections, key = { it.url }) { c ->
                                 Column(
                                     Modifier.width(136.dp).pressScale(target = 0.96f) { open(c) },
@@ -571,23 +526,7 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                     Spacer(Modifier.height(8.dp))
                 }
             }
-            val picks = if (landing && remaining.size >= 6) remaining.take(9) else emptyList()
-            if (picks.isNotEmpty()) item {
-                Column(Modifier.padding(horizontal = Gut)) {
-                    Section("Quick picks")
-                    val pages = picks.chunked(3)
-                    val pager = rememberPagerState { pages.size }
-                    HorizontalPager(pager, pageSpacing = 16.dp, contentPadding = PaddingValues(end = 22.dp),
-                        verticalAlignment = Alignment.Top) { page ->
-                        Column {
-                            pages[page].forEach { track ->
-                                TrackRow(track, track.sameAs(current), { play(track) })
-                            }
-                        }
-                    }
-                }
-            }
-            val rows = remaining.drop(picks.size)
+            val rows = remaining.drop(quick.size)
             if (landing && rows.isNotEmpty()) item { Box(Modifier.padding(horizontal = Gut)) { Section("In rotation") } }
             itemsIndexed(rows, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
                 Box(Modifier.padding(horizontal = if (landing) Gut else 0.dp)) {

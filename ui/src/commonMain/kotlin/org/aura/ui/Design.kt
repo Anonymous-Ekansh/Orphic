@@ -373,7 +373,7 @@ internal enum class Glyph {
     Play, Pause, Previous, Next, Add, Remove, Library, Queue, Down, Up, Search,
     Home, Gear, Heart, Saved, More, Back, Right, Repeat, Shuffle, Lyrics, Bars, Folder,
     Check, History, Sun, Moon, Spark, Timer, Speed, Fullscreen, CardView, Volume,
-    Edit, Drag, Trash
+    Edit, Drag, Trash, Tune
 }
 
 @Composable internal fun Tool(
@@ -555,6 +555,14 @@ internal enum class Glyph {
                     path(3.5f, 9.5f, 7.5f, 9.5f, 12f, 5.5f, 12f, 18.5f, 7.5f, 14.5f, 3.5f, 14.5f, close = true)
                     drawArc(tint, -45f, 90f, false, Offset(11.5f, 8.5f), Size(6f, 7f), style = stroke)
                     drawArc(tint, -50f, 100f, false, Offset(13.5f, 6f), Size(7f, 12f), style = stroke)
+                }
+                Glyph.Tune -> {
+                    path(3f, 7f, 6f, 7f)
+                    path(12f, 7f, 21f, 7f)
+                    circle(9f, 7f, 3f)
+                    path(3f, 17f, 12f, 17f)
+                    path(18f, 17f, 21f, 17f)
+                    circle(15f, 17f, 3f)
                 }
                 Glyph.Edit -> {
                     path(4f, 20f, 8.5f, 19f, 19.5f, 8f, 16f, 4.5f, 5f, 15.5f, close = true)

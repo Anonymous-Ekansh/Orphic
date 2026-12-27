@@ -248,3 +248,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Shared pixel artwork uses small cached image buffers for mood scenes and a common grid for destination marks. Debug assembly succeeded.
 
 - Search keeps the field, provider selection and privacy note visible. Category tabs, actionable history and original mood illustrations use real queries. Debug assembly only.
+
+- Home now has an artwork-tinted spotlight, pixel paging indicators, personalisation shortcuts and edge-to-edge shelves. Quick picks precede playlist discovery. Debug assembly only.
