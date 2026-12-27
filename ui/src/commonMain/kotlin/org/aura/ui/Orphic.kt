@@ -42,6 +42,9 @@ internal class Actions(
     val clearLyricsCache: () -> Unit,
     val shareText: (String) -> Unit,
     val shareLyricCard: (Track, String) -> Unit,
+    val downloadState: (Track) -> DownloadState = { DownloadState.Idle },
+    val downloadTrack: (Track) -> Unit = {},
+    val removeDownload: (Track) -> Unit = {},
     val options: (Track, String?) -> Unit,
 )
 
@@ -123,6 +126,12 @@ fun Orphic(
     onRefreshStats: () -> Unit = {},
     cacheSizeLabel: String = "",
     clearMediaCache: () -> Unit = {},
+    downloadsLabel: String = "",
+    clearDownloads: () -> Unit = {},
+    downloadStates: Map<String, DownloadState> = emptyMap(),
+    isTrackDownloaded: (Track) -> Boolean = { it.isDownloadedLocal() },
+    onDownloadTrack: (Track) -> Unit = {},
+    onRemoveDownload: (Track) -> Unit = {},
     listenBrainzUser: String? = null,
     listenBrainzBusy: Boolean = false,
     listenBrainzError: String? = null,
@@ -163,10 +172,15 @@ fun Orphic(
     val screens = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard) {
+    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard, downloadStates, onDownloadTrack, onRemoveDownload) {
         Actions(
             listening, change, engine, sleepTimer, setSleepTimer,
             openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard,
+            downloadState = { track ->
+                downloadStates[downloadKey(track)] ?: if (isTrackDownloaded(track)) DownloadState.Completed else DownloadState.Idle
+            },
+            downloadTrack = onDownloadTrack,
+            removeDownload = onRemoveDownload,
         ) { track, from ->
             origin = from
             options = track
@@ -295,6 +309,8 @@ fun Orphic(
                                         listenBrainzUser = listenBrainzUser,
                                         cacheSizeLabel = cacheSizeLabel,
                                         clearMediaCache = clearMediaCache,
+                                        downloadsLabel = downloadsLabel,
+                                        clearDownloads = clearDownloads,
                                         installedVersion = installedVersion,
                                         updateLabel = updateLabel,
                                         onCheckUpdates = onCheckUpdates,

@@ -15,7 +15,9 @@ class LocalAudio(private val context: Context, db: AuraDatabase) {
     private val resolver = context.contentResolver
     val library = DeviceLibrary(db) { uri ->
         try {
-            resolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.use { true } ?: false
+            val parsed = Uri.parse(uri)
+            if (parsed.scheme == "file") parsed.path?.let { File(it).isFile } == true
+            else resolver.openAssetFileDescriptor(parsed, "r")?.use { true } ?: false
         } catch (_: Exception) {
             false
         }
@@ -53,6 +55,15 @@ class LocalAudio(private val context: Context, db: AuraDatabase) {
     fun forget(id: String) {
         library.forget(id)
         val uri = Uri.parse(id)
+        if (uri.scheme == "file") {
+            uri.path?.let { path ->
+                val audio = File(path)
+                val stem = audio.nameWithoutExtension
+                runCatching { audio.delete() }
+                runCatching { File(audio.parentFile, "$stem.art").delete() }
+            }
+            return
+        }
         cover(uri).delete()
         runCatching { resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     }

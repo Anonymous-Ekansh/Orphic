@@ -27,6 +27,7 @@ class DeviceLibrary(
     }
 
     override suspend fun resolve(track: Track): String? = track.id.takeIf {
-        track.provider == name && track.availability == Availability.Local && it.startsWith("content://")
+        track.provider == name && track.availability == Availability.Local &&
+            (it.startsWith("content://") || it.startsWith("file://"))
     }
 }

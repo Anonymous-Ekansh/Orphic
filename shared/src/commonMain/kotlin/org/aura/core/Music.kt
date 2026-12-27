@@ -166,3 +166,13 @@ interface AudioEngine {
     fun setLoudnessNormalization(enabled: Boolean) {}
     fun setVideoMode(enabled: Boolean) {}
 }
+
+sealed interface DownloadState {
+    data object Idle : DownloadState
+    data class Downloading(val progress: Int) : DownloadState
+    data object Completed : DownloadState
+    data class Failed(val message: String) : DownloadState
+}
+
+fun downloadKey(track: Track): String = "${track.provider}:${track.id}"
+fun Track.isDownloadedLocal(): Boolean = provider == "Device" && id.startsWith("file://")

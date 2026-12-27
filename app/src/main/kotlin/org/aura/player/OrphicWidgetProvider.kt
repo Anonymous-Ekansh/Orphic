@@ -1,5 +1,7 @@
 package org.aura.player
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -8,8 +10,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +51,137 @@ class OrphicWidgetProvider : AppWidgetProvider() {
         const val ACTION_PREV = "org.aura.player.WIDGET_PREV"
         const val ACTION_TOGGLE = "org.aura.player.WIDGET_TOGGLE"
         const val ACTION_NEXT = "org.aura.player.WIDGET_NEXT"
+        const val WIDGET_NOTIF_CHANNEL = "orphic_widget_card"
+        const val WIDGET_NOTIF_ID = 2048
+
+        fun cancelWidgetNotification(context: Context) {
+            runCatching { NotificationManagerCompat.from(context).cancel(WIDGET_NOTIF_ID) }
+        }
+
+        private fun ensureWidgetNotifChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val mgr = context.getSystemService(NotificationManager::class.java) ?: return
+            if (mgr.getNotificationChannel(WIDGET_NOTIF_CHANNEL) != null) return
+            val ch = NotificationChannel(
+                WIDGET_NOTIF_CHANNEL,
+                "Orphic mini card",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Frosted widget-style player card in the notification shade."
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            }
+            mgr.createNotificationChannel(ch)
+        }
+
+        /** Renders and posts the exact frosted 4x1 widget RemoteViews inside the notification shade. */
+        fun updateWidgetNotification(context: Context, snapshot: Snapshot, enabled: Boolean) {
+            if (!enabled || snapshot.title == "Orphic" && snapshot.artist == "Tap to listen") {
+                cancelWidgetNotification(context)
+                return
+            }
+            ensureWidgetNotifChannel(context)
+            val app = context.applicationContext as? AuraApp
+            val url = snapshot.artworkUrl
+            val warm = if (!url.isNullOrBlank()) {
+                if (url == cachedUrl && cachedRawArt != null && cachedRawArt?.isRecycled == false) cachedRawArt
+                else app?.artworkLoader?.getCached(url)
+            } else null
+            val accent = if (warm != null) WidgetArtRenderer.extractAccent(warm) else LIME
+            postWidgetNotif(context, snapshot, warm, accent)
+            if (warm == null && !url.isNullOrBlank() && inFlightUrl != url && app != null) {
+                inFlightUrl = url
+                scope.launch {
+                    try {
+                        val loaded = app.artworkLoader.loadBlocking(url, 512)
+                        if (loaded != null) {
+                            val loadedAccent = WidgetArtRenderer.extractAccent(loaded)
+                            cachedUrl = url
+                            cachedRawArt = loaded
+                            cachedAccent = loadedAccent
+                            postWidgetNotif(context, currentSnapshot, loaded, loadedAccent)
+                        }
+                    } finally {
+                        if (inFlightUrl == url) inFlightUrl = null
+                    }
+                }
+            }
+        }
+
+        private fun postWidgetNotif(context: Context, snapshot: Snapshot, art: Bitmap?, accent: Int) {
+            val fraction = if (snapshot.durationMs > 0L) {
+                (snapshot.elapsedMs.toFloat() / snapshot.durationMs).coerceIn(0f, 1f)
+            } else 0f
+            val views = buildBarRemoteViews(context, snapshot, art, accent, fraction)
+            val openIntent = PendingIntent.getActivity(
+                context,
+                100,
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notif = NotificationCompat.Builder(context, WIDGET_NOTIF_CHANNEL)
+                .setSmallIcon(R.drawable.orphic_note)
+                .setContentTitle(snapshot.title)
+                .setContentText(snapshot.artist)
+                .setContentIntent(openIntent)
+                .setCustomContentView(views)
+                .setCustomBigContentView(views)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setOngoing(snapshot.playing)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            runCatching { NotificationManagerCompat.from(context).notify(WIDGET_NOTIF_ID, notif) }
+        }
+
+        private fun buildBarRemoteViews(
+            context: Context,
+            snapshot: Snapshot,
+            art: Bitmap?,
+            accent: Int,
+            fraction: Float,
+        ): RemoteViews {
+            val openIntent = PendingIntent.getActivity(
+                context,
+                100,
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val cover = WidgetArtRenderer.renderRoundedCover(144, 30f, art)
+            val brand = WidgetArtRenderer.renderBrandBadge(context, accent, snapshot.playing)
+            val playBtn = WidgetArtRenderer.renderPlayButton(128, snapshot.playing, accent)
+            val backdrop = WidgetArtRenderer.renderBackdrop(
+                width = 600,
+                height = 152,
+                cornerRadius = 38f,
+                artwork = art,
+                accentArgb = accent,
+                playing = snapshot.playing,
+                hero = false,
+            )
+            val progress = WidgetArtRenderer.renderProgressBar(480, 26, fraction, accent, phase = 0, playing = snapshot.playing)
+            return RemoteViews(context.packageName, R.layout.widget_orphic).apply {
+                setImageViewBitmap(R.id.widget_backdrop, backdrop)
+                setImageViewBitmap(R.id.widget_art, cover)
+                setImageViewBitmap(R.id.widget_brand, brand)
+                setTextViewText(R.id.widget_title, snapshot.title)
+                setTextViewText(R.id.widget_artist, snapshot.artist)
+                setImageViewBitmap(R.id.widget_toggle, playBtn)
+                setImageViewBitmap(R.id.widget_progress, progress)
+                setOnClickPendingIntent(R.id.widget_root, openIntent)
+                setOnClickPendingIntent(R.id.widget_meta, openIntent)
+                setOnClickPendingIntent(R.id.widget_art, openIntent)
+                setOnClickPendingIntent(R.id.widget_prev, actionIntent(context, ACTION_PREV, 101))
+                setOnClickPendingIntent(R.id.widget_toggle, actionIntent(context, ACTION_TOGGLE, 102))
+                setOnClickPendingIntent(R.id.widget_next, actionIntent(context, ACTION_NEXT, 103))
+            }
+        }
 
         private val LIME = Color.parseColor("#B6FF3B")
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

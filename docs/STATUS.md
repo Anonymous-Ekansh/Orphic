@@ -4,6 +4,11 @@ Current build: **v0.6.0+** (`org.aura.player`), Android-first KMP (`shared`), Co
 
 ## Recent milestones
 
+### Widget-style notification card & offline downloads
+- **Widget-style notification (`OrphicWidgetProvider.kt`, `PlaybackService.kt`, `AndroidEngine.kt`, `Library.kt`, `Listening.kt`):** Reuses the exact frosted 4×1 `R.layout.widget_orphic` card and `WidgetArtRenderer` on a silent notification channel (`orphic_widget_card`, ID `2048`) alongside system media controls (which Android 13–15 requires for lockscreen/Bluetooth `MediaSession` controls). Toggleable in **Settings → Appearance → Widget-style notification** (default on, backward-compatible).
+- **Offline downloads (`OfflineDownloads.kt`, `DeviceLibrary.kt`, `LocalAudio.kt`, `PlaybackService.kt`, `Library.kt`, `MainActivity.kt`):** Streams verified audio via OkHttp to app-private `filesDir/downloads/<sha256>.<ext>` (atomic `.tmp` rename + artwork `.art` cache), registers straight into `aura.db` `local_file` (`On device`) with **`Downloaded`** badges, adds **Download for offline** / **Remove offline download** in track options, **Offline downloads** storage management in **Settings → Library & privacy**, and enforces strict `filesDir/downloads/` canonical-path checks in `PlaybackService`.
+- **Verification:** `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) passed with **103/103** deterministic tests (including new `OfflineDownloadTest`).
+
 ### Codebase audit & reliability hardening (`d696ef8`)
 - Unified 7 duplicated temp-file/rename persistence paths (`ListeningStore`, `ListenerProfileStore`, `AuthStore`, `SpotifyAuthStore`, `ScrobbleAuthStore`, `LyricsDiskCache`, `HomeFeedCache`) plus direct writes in `ArtworkLoader` and `LocalAudio` behind `writeAtomic` / `writeAtomicText` (`AtomicFile.kt`).
 - `ScrobbleAuthStore.load()` now fails closed and deletes unreadable/corrupt ciphertext; `clear()` removes leftover `.tmp` files.

@@ -36,6 +36,7 @@ class AndroidEngine(
     private var desiredEqBands: IntArray = intArrayOf(0, 0, 0, 0, 0)
     private var desiredBassBoost: Int = 0
     private var desiredCacheEnabled: Boolean = true
+    private var desiredWidgetNotif: Boolean = true
     private var desiredVideoMode: Boolean = false
     private val connection = MediaController.Builder(
         context, SessionToken(context, ComponentName(context, PlaybackService::class.java))
@@ -57,6 +58,7 @@ class AndroidEngine(
                         applyLoudnessNorm(it, desiredLoudnessNorm)
                         applyEq(it)
                         applyCacheEnabled(it, desiredCacheEnabled)
+                        applyWidgetNotif(it, desiredWidgetNotif)
                     }
                     sync()
                     pending?.invoke()
@@ -90,6 +92,11 @@ class AndroidEngine(
     private fun applyCacheEnabled(controller: MediaController, enabled: Boolean) {
         val args = Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) }
         controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_CACHE_ENABLED, Bundle.EMPTY), args)
+    }
+
+    private fun applyWidgetNotif(controller: MediaController, enabled: Boolean) {
+        val args = Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) }
+        controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_WIDGET_NOTIF, Bundle.EMPTY), args)
     }
 
     fun close() {
@@ -320,6 +327,11 @@ class AndroidEngine(
     fun setMediaCacheEnabled(enabled: Boolean) {
         desiredCacheEnabled = enabled
         player?.let { applyCacheEnabled(it, enabled) }
+    }
+
+    fun setWidgetNotification(enabled: Boolean) {
+        desiredWidgetNotif = enabled
+        player?.let { applyWidgetNotif(it, enabled) }
     }
 
     override fun setVideoMode(enabled: Boolean) {

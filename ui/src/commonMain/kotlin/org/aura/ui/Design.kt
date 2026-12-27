@@ -437,7 +437,7 @@ internal enum class Glyph {
     Play, Pause, Previous, Next, Add, Remove, Library, Queue, Down, Up, Search,
     Home, Gear, Heart, Saved, More, Back, Right, Repeat, Shuffle, Lyrics, Bars, Folder,
     Check, History, Sun, Moon, Spark, Timer, Speed, Fullscreen, CardView, Volume,
-    Edit, Drag, Trash, Tune, Share, Mail
+    Edit, Drag, Trash, Tune, Share, Mail, Download
 }
 
 @Composable internal fun Tool(
@@ -636,6 +636,11 @@ internal enum class Glyph {
                 Glyph.Mail -> {
                     drawRoundRect(tint, Offset(3.5f, 5.5f), Size(17f, 13f), CornerRadius(2.4f, 2.4f), style = stroke)
                     path(4f, 6.5f, 12f, 13f, 20f, 6.5f)
+                }
+                Glyph.Download -> {
+                    path(12f, 4f, 12f, 14.5f)
+                    path(7.5f, 10.5f, 12f, 15f, 16.5f, 10.5f)
+                    path(4.5f, 19.5f, 19.5f, 19.5f)
                 }
                 Glyph.Edit -> {
                     path(4f, 20f, 8.5f, 19f, 19.5f, 8f, 16f, 4.5f, 5f, 15.5f, close = true)

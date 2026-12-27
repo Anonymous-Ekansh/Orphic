@@ -113,6 +113,8 @@ class MainActivity : ComponentActivity() {
             val monthStats by model.monthStats.collectAsStateWithLifecycle()
             val allStats by model.allStats.collectAsStateWithLifecycle()
             val cacheSizeLabel by model.cacheSizeLabel.collectAsStateWithLifecycle()
+            val downloadsLabel by model.downloadsLabel.collectAsStateWithLifecycle()
+            val downloadStates by model.downloadStates.collectAsStateWithLifecycle()
             val lbUser by model.listenBrainzUser.collectAsStateWithLifecycle()
             val lbBusy by model.listenBrainzBusy.collectAsStateWithLifecycle()
             val lbError by model.listenBrainzError.collectAsStateWithLifecycle()
@@ -237,6 +239,12 @@ class MainActivity : ComponentActivity() {
                 onRefreshStats = model::refreshStats,
                 cacheSizeLabel = cacheSizeLabel,
                 clearMediaCache = model::clearMediaCache,
+                downloadsLabel = downloadsLabel,
+                clearDownloads = model::clearDownloads,
+                downloadStates = downloadStates,
+                isTrackDownloaded = model::isTrackDownloaded,
+                onDownloadTrack = model::downloadTrack,
+                onRemoveDownload = model::removeDownload,
                 listenBrainzUser = lbUser,
                 listenBrainzBusy = lbBusy,
                 listenBrainzError = lbError,
@@ -321,6 +329,7 @@ class MainActivity : ComponentActivity() {
 
 class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val local by inject<LocalAudio>()
+    private val downloader by inject<OfflineDownloads>()
     private val catalogue by inject<Catalogue>()
     private val lyricsClient by inject<LyricsClient>()
     private val lyricsCache by inject<LyricsDiskCache>()
@@ -363,6 +372,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val monthStats = MutableStateFlow(ListeningStats())
     val allStats = MutableStateFlow(ListeningStats())
     val cacheSizeLabel = MutableStateFlow("")
+    val downloadsLabel = MutableStateFlow("")
+    val downloadStates get() = downloader.states
     val listenBrainzUser = MutableStateFlow<String?>(null)
     val listenBrainzBusy = MutableStateFlow(false)
     val listenBrainzError = MutableStateFlow<String?>(null)
@@ -388,6 +399,46 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             getApplication<AuraApp>().clearMediaCache()
             refreshCacheSize()
             message.value = "Cleared cached audio."
+        }
+    }
+
+    fun refreshDownloadsLabel() {
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadsLabel.value = downloader.storageSummary()
+        }
+    }
+
+    fun isTrackDownloaded(track: Track): Boolean = downloader.isDownloaded(track)
+
+    fun downloadTrack(track: Track) {
+        message.value = "Downloading “${track.title}”…"
+        viewModelScope.launch {
+            val result = downloader.download(track)
+            result.onSuccess {
+                refresh()
+                refreshDownloadsLabel()
+                message.value = "Saved “${track.title}” to On device."
+            }.onFailure { err ->
+                message.value = err.message ?: "Couldn’t download “${track.title}”."
+            }
+        }
+    }
+
+    fun removeDownload(track: Track) {
+        viewModelScope.launch {
+            downloader.remove(track)
+            refresh()
+            refreshDownloadsLabel()
+            message.value = "Removed offline download."
+        }
+    }
+
+    fun clearDownloads() {
+        viewModelScope.launch {
+            val removed = downloader.clearAll()
+            refresh()
+            refreshDownloadsLabel()
+            message.value = if (removed > 0) "Cleared $removed offline download(s)." else "No offline downloads to clear."
         }
     }
 
@@ -1217,6 +1268,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
                             engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
                         }
+                        if (updated.widgetNotification != previous.widgetNotification) {
+                            engine.setWidgetNotification(updated.widgetNotification)
+                        }
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -1306,6 +1360,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     engine.setLoudnessNormalization(loaded.loudnessNormalization)
                     engine.setEqualizer(loaded.eqEnabled, loaded.eqBands, loaded.bassBoost)
                     engine.setMediaCacheEnabled(loaded.mediaCacheEnabled)
+                    engine.setWidgetNotification(loaded.widgetNotification)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -1319,6 +1374,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             if (foreground) syncListener()
             refreshStats()
             refreshCacheSize()
+            refreshDownloadsLabel()
             viewModelScope.launch(Dispatchers.IO) {
                 scrobbleAuthStore.load()?.let { session ->
                     activeScrobbleToken = session.token

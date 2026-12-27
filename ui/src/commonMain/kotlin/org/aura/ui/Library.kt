@@ -87,7 +87,7 @@ internal fun displayLicense(raw: String?): String? {
                 }
             }
         } else if (track.provider == "Device") {
-            Badge("On device")
+            Badge(if (track.isDownloadedLocal()) "Downloaded" else "On device")
         }
     }
 }
@@ -323,6 +323,19 @@ internal fun displayLicense(raw: String?): String? {
                     if (playable) {
                         add(Triple(Glyph.Queue, "Add to queue") { a.engine.append(track); close() })
                         add(Triple(Glyph.Add, "Add to playlist") { choosing = true })
+                    }
+                    if (track.availability == Availability.Stream) {
+                        when (val dl = a.downloadState(track)) {
+                            is DownloadState.Downloading -> add(Triple(Glyph.Download, "Downloading ${dl.progress}%…") { })
+                            DownloadState.Completed -> add(Triple(Glyph.Trash, "Remove offline download") {
+                                a.removeDownload(track)
+                                close()
+                            })
+                            is DownloadState.Failed, DownloadState.Idle -> add(Triple(Glyph.Download, "Download for offline") {
+                                a.downloadTrack(track)
+                                close()
+                            })
+                        }
                     }
                     if (track.availability == Availability.Stream && origin == null) {
                         add(Triple(Glyph.Remove, "Not interested") {
@@ -837,6 +850,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                             { a.engine.play(Playlist(list?.name ?: group ?: section, tracks), t) },
                             list?.name,
                             pos = segmentPos(idx, tracks.size),
+                            status = if (t.isDownloadedLocal()) "Downloaded" else null,
                         )
                         if (idx < tracks.lastIndex) Spacer(Modifier.height(SegmentGap))
                     }
@@ -1158,6 +1172,8 @@ private class QueuePreview(tracks: List<Track>) {
     listenBrainzUser: String? = null,
     cacheSizeLabel: String = "",
     clearMediaCache: () -> Unit = {},
+    downloadsLabel: String = "",
+    clearDownloads: () -> Unit = {},
     installedVersion: String,
     updateLabel: String = "Check for updates",
     onCheckUpdates: () -> Unit = {},
@@ -1179,7 +1195,26 @@ private class QueuePreview(tracks: List<Track>) {
     var pickSleep by remember { mutableStateOf(false) }
     var showSignal by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmClearDownloads by remember { mutableStateOf(false) }
 
+    if (confirmClearDownloads) {
+        AlertDialog(
+            { confirmClearDownloads = false },
+            containerColor = p.sheetBg,
+            titleContentColor = p.ink,
+            textContentColor = p.sub,
+            title = { Heading("Clear downloads?", 22) },
+            text = { Text("This deletes offline downloaded songs from this device. SAF-imported local files stay untouched.") },
+            shape = RoundedCornerShape(22.dp),
+            confirmButton = {
+                TextButton({
+                    clearDownloads()
+                    confirmClearDownloads = false
+                }) { Text("Clear", color = p.limeInk, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = { TextButton({ confirmClearDownloads = false }) { Text("Cancel", color = p.sub) } },
+        )
+    }
     if (pickTheme) {
         OptionSheet(
             title = "Theme",
@@ -1246,6 +1281,24 @@ private class QueuePreview(tracks: List<Track>) {
             onDismiss = { pickSleep = false },
         )
     }
+    if (confirmClearDownloads) {
+        AlertDialog(
+            { confirmClearDownloads = false },
+            containerColor = p.sheetBg,
+            titleContentColor = p.ink,
+            textContentColor = p.sub,
+            title = { Heading("Clear downloads?", 22) },
+            text = { Text("This deletes offline downloaded songs from this device. SAF-imported local files stay untouched.") },
+            shape = RoundedCornerShape(22.dp),
+            confirmButton = {
+                TextButton({
+                    clearDownloads()
+                    confirmClearDownloads = false
+                }) { Text("Clear", color = p.limeInk, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = { TextButton({ confirmClearDownloads = false }) { Text("Cancel", color = p.sub) } },
+        )
+    }
     if (confirmClear) {
         AlertDialog(
             { confirmClear = false },
@@ -1309,8 +1362,16 @@ private class QueuePreview(tracks: List<Track>) {
                             else -> "Cast a soft reflection below the cover."
                         },
                         checked = s.ambientGlow && s.glassBlur,
-                        pos = SegmentPos.Last,
+                        pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(ambientGlow = v, glassBlur = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.CardView,
+                        title = "Widget-style notification",
+                        subtitle = "Show the frosted Orphic card in the shade alongside system media controls.",
+                        checked = s.widgetNotification,
+                        pos = SegmentPos.Last,
+                        onChange = { v -> a.change { it.copy(widgetNotification = v) } },
                     )
                     Heading("Lyrics", 19, Modifier.padding(top = 18.dp, bottom = 8.dp))
                     SettingsSwitchRow(
@@ -1434,6 +1495,13 @@ private class QueuePreview(tracks: List<Track>) {
                         subtitle = if (cacheSizeLabel.isNotBlank()) "Currently using $cacheSizeLabel." else "Free cached stream segments.",
                         pos = SegmentPos.Middle,
                         onClick = clearMediaCache,
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Download,
+                        title = "Offline downloads",
+                        subtitle = downloadsLabel.ifBlank { "Manage songs saved for offline playback." },
+                        pos = SegmentPos.Middle,
+                        onClick = { confirmClearDownloads = true },
                     )
                     SettingsSwitchRow(
                         icon = Glyph.History,
