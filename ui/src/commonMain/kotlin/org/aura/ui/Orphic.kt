@@ -95,6 +95,7 @@ fun Orphic(
         shareText("“$line”\n— ${track.title} · ${track.artist.name} (Orphic)")
     },
     dynamicAccent: Int? = null,
+    videoStage: @Composable () -> Unit = {},
     permissions: List<PermissionEntry> = emptyList(),
     requestPermission: (PermissionKey) -> Unit = {},
     authState: AuthState = AuthState.SignedOut,
@@ -222,7 +223,7 @@ fun Orphic(
                             boundsTransform = { _, _ -> androidx.compose.animation.core.spring(.9f, 410f) },
                         ) else Modifier
                         if (isFull) {
-                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover, dynamicAccent)
+                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover, dynamicAccent, videoStage)
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 AnimatedContent(

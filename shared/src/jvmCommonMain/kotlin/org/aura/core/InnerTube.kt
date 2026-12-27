@@ -315,6 +315,35 @@ internal object InnerTubeJson {
         return parsed.sortedWith(comparator)
     }
 
+    /** Returns progressive muxed MP4 (audio+video) formats from `streamingData.formats`, preferring 720p then 360p. */
+    fun videoFormats(root: JsonObject): List<AudioFormat> {
+        val streaming = root["streamingData"] as? JsonObject ?: return emptyList()
+        val formats = streaming["formats"] as? JsonArray ?: return emptyList()
+        val parsed = formats.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val mime = str(obj, "mimeType") ?: return@mapNotNull null
+            if (!mime.startsWith("video/mp4", ignoreCase = true)) return@mapNotNull null
+            val url = str(obj, "url")
+            val cipher = str(obj, "signatureCipher") ?: str(obj, "cipher")
+            if (url == null && cipher == null) return@mapNotNull null
+            AudioFormat(
+                itag = str(obj, "itag")?.toIntOrNull() ?: (obj["itag"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0,
+                mimeType = mime,
+                bitrate = str(obj, "bitrate")?.toLongOrNull() ?: 0L,
+                url = url,
+                cipher = cipher,
+                contentLength = str(obj, "contentLength")?.toLongOrNull(),
+                approxDurationMs = str(obj, "approxDurationMs")?.toLongOrNull(),
+            )
+        }
+        return parsed.sortedWith(
+            compareByDescending<AudioFormat> { it.url != null }
+                .thenByDescending { it.itag == 22 }
+                .thenByDescending { it.itag == 18 }
+                .thenByDescending { it.bitrate }
+        )
+    }
+
     /** Extracts YouTube's reported loudness offset in dB (`playerConfig.audioConfig.loudnessDb`). */
     fun loudnessDb(root: JsonObject): Float? {
         val config = (root["playerConfig"] as? JsonObject)?.get("audioConfig") as? JsonObject ?: return null

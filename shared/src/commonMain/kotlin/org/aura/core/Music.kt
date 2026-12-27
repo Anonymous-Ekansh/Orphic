@@ -139,6 +139,8 @@ data class Playback(
     val repeat: Repeat = Repeat.Off,
     val error: String? = null,
     val signal: AudioSignal = AudioSignal(),
+    val videoMode: Boolean = false,
+    val videoRendered: Boolean = false,
 ) {
     val current get() = queue.getOrNull(index)
 }
@@ -160,4 +162,5 @@ interface AudioEngine {
     fun setPitch(pitch: Float) {}
     fun setSkipSilence(enabled: Boolean) {}
     fun setLoudnessNormalization(enabled: Boolean) {}
+    fun setVideoMode(enabled: Boolean) {}
 }

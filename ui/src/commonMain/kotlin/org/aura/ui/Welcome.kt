@@ -376,7 +376,7 @@ private fun PersonaliseStepContent(
         onChange = onHistory,
     )
     IntroText(
-        style?.let { "When you open Orphic, it searches YouTube and Spotify for “$it music” and ranks matches on this device." }
+        style?.let { "When you open Orphic, it searches online sources for “$it music” and ranks matches on this device." }
             ?: "Home will show the regular catalogue. History stays local and is never uploaded to providers.",
     )
 }

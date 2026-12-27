@@ -36,6 +36,7 @@ class AndroidEngine(
     private var desiredEqBands: IntArray = intArrayOf(0, 0, 0, 0, 0)
     private var desiredBassBoost: Int = 0
     private var desiredCacheEnabled: Boolean = true
+    private var desiredVideoMode: Boolean = false
     private val connection = MediaController.Builder(
         context, SessionToken(context, ComponentName(context, PlaybackService::class.java))
     ).buildAsync()
@@ -44,6 +45,11 @@ class AndroidEngine(
         scope.launch {
             PlaybackService.activeSignal.collect { signal ->
                 playback.value = playback.value.copy(signal = signal)
+            }
+        }
+        scope.launch {
+            PlaybackService.videoRendered.collect { rendered ->
+                playback.value = playback.value.copy(videoRendered = rendered)
             }
         }
         connection.addListener({
@@ -126,6 +132,8 @@ class AndroidEngine(
             repeat = repeat,
             error = p.playerError?.userMessage(),
             signal = PlaybackService.activeSignal.value,
+            videoMode = desiredVideoMode,
+            videoRendered = PlaybackService.videoRendered.value,
         )
         if (!p.isPlaying) ticker?.cancel()
         else if (ticker?.isActive != true) ticker = scope.launch {
@@ -136,9 +144,11 @@ class AndroidEngine(
         }
     }
 
-    private fun streamUri(track: Track): Uri = when (track.provider) {
-        YouTubeProvider.NAME -> Uri.parse("aura://youtube/${track.id}")
-        SpotifyProvider.NAME -> Uri.Builder().scheme("aura").authority("spotify").appendPath(track.id)
+    private fun streamUri(track: Track, video: Boolean = desiredVideoMode): Uri = when (track.provider) {
+        YouTubeProvider.NAME -> Uri.parse(if (video) "aura://youtube-video/${track.id}" else "aura://youtube/${track.id}")
+        SpotifyProvider.NAME -> Uri.Builder().scheme("aura")
+            .authority(if (video) "spotify-video" else "spotify")
+            .appendPath(track.id)
             .appendQueryParameter("title", track.title)
             .appendQueryParameter("artist", track.artist.name)
             .appendQueryParameter("duration", track.durationMs.toString())
@@ -308,5 +318,25 @@ class AndroidEngine(
     fun setMediaCacheEnabled(enabled: Boolean) {
         desiredCacheEnabled = enabled
         player?.let { applyCacheEnabled(it, enabled) }
+    }
+
+    override fun setVideoMode(enabled: Boolean) {
+        if (desiredVideoMode == enabled) return
+        desiredVideoMode = enabled
+        val p = player ?: run {
+            playback.value = playback.value.copy(videoMode = enabled, videoRendered = false)
+            return
+        }
+        val idx = p.currentMediaItemIndex
+        val current = playback.value.current
+        if (current != null && current.provider != "Device" && idx in 0 until p.mediaItemCount) {
+            val pos = p.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = p.playWhenReady
+            p.replaceMediaItem(idx, item(current))
+            p.seekTo(idx, pos)
+            p.prepare()
+            p.playWhenReady = wasPlaying
+        }
+        sync()
     }
 }

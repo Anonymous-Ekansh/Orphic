@@ -556,6 +556,7 @@ private fun TwinHarmonicBar(
     state: Playback, engine: AudioEngine, collapse: () -> Unit, queue: () -> Unit,
     lyrics: Lyrics?, lyricsLoading: Boolean, related: List<Track>, artwork: Modifier,
     dynamicAccent: Int? = null,
+    videoStage: @Composable () -> Unit = {},
 ) {
     val p = O
     val track = state.current ?: return
@@ -721,10 +722,69 @@ private fun TwinHarmonicBar(
                 val reserve = (384 + extra + (fontScale - 1f).coerceAtLeast(0f) * 105).dp
                 val side = if (wide) minOf(maxHeight - 88.dp, maxWidth * .43f).coerceAtLeast(100.dp)
                     else minOf(maxWidth - 56.dp, 444.dp, (maxHeight - reserve).coerceAtLeast(160.dp))
+                val canPlayVideo = track.provider != "Device" && track.availability == Availability.Stream
+                val showVideoStage = state.videoMode && canPlayVideo
                 val cover: @Composable () -> Unit = {
-                    Box(Modifier.size(side).playerSwipes(state, engine, queue, collapse, { showLyrics = true }),
-                        contentAlignment = Alignment.Center) {
-                        CoverPager(state, engine, artwork, glow)
+                    AnimatedContent(
+                        targetState = showVideoStage,
+                        transitionSpec = {
+                            if (!motion) EnterTransition.None togetherWith ExitTransition.None
+                            else (fadeIn(tween(260)) + scaleIn(tween(300), initialScale = 0.94f)) togetherWith
+                                (fadeOut(tween(200)) + scaleOut(tween(220), targetScale = 0.96f))
+                        },
+                        label = "songVideoStage",
+                    ) { isVideo ->
+                        if (isVideo) {
+                            Box(
+                                Modifier
+                                    .widthIn(max = 460.dp)
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(Color(0xFF0A0B0F))
+                                    .border(1.dp, p.ink.copy(alpha = 0.14f), RoundedCornerShape(22.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                // Live video surface behind fade-out cover so switching never flashes black.
+                                videoStage()
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = !state.videoRendered,
+                                    enter = fadeIn(tween(180)),
+                                    exit = fadeOut(tween(260)),
+                                ) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Cover(track, Modifier.fillMaxSize(), RoundedCornerShape(22.dp))
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .background(Color(0xFF050508).copy(alpha = 0.45f)),
+                                        )
+                                        Row(
+                                            Modifier
+                                                .clip(EdgePill)
+                                                .background(Color(0xCC111216))
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(14.dp),
+                                                color = p.limeInk,
+                                                strokeWidth = 2.dp,
+                                            )
+                                            Text("Loading video…", color = Color(0xFFEAF6FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Box(
+                                Modifier.size(side).playerSwipes(state, engine, queue, collapse, { showLyrics = true }),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CoverPager(state, engine, artwork, glow)
+                            }
+                        }
                     }
                 }
                 Column(Modifier.fillMaxSize().padding(horizontal = if (wide) 18.dp else 24.dp),
@@ -738,21 +798,44 @@ private fun TwinHarmonicBar(
                         Alignment.CenterVertically,
                     ) {
                         Tool(Glyph.Down, "Collapse", action = collapse)
-                        Column(
-                            Modifier.weight(1f).pressScale(onClickLabel = "Playback controls") { tools = true },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
+                        if (canPlayVideo) {
+                            Row(
+                                Modifier
+                                    .clip(EdgePill)
+                                    .background(p.panelFill)
+                                    .border(1.dp, p.ink.copy(alpha = 0.10f), EdgePill)
+                                    .padding(3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                listOf(false to "Song", true to "Video").forEach { (videoOption, label) ->
+                                    val selected = state.videoMode == videoOption
+                                    val bg by animateColorAsState(
+                                        if (selected) p.ink else Color.Transparent,
+                                        tween(if (motion) 200 else 0),
+                                        label = "modeBg",
+                                    )
+                                    val fg by animateColorAsState(
+                                        if (selected) p.bg else p.sub,
+                                        tween(if (motion) 200 else 0),
+                                        label = "modeFg",
+                                    )
+                                    Box(
+                                        Modifier
+                                            .clip(EdgePill)
+                                            .background(bg)
+                                            .clickable { engine.setVideoMode(videoOption) }
+                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        } else {
                             Caption(
                                 if (state.buffering) "Buffering" else if (state.playing) "Now playing" else "Paused",
                                 p.sub,
                             )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Label(track.provider, p.ink)
-                                Symbol(Glyph.Down, "Playback controls", p.sub, 12.dp)
-                            }
                         }
                         Tool(Glyph.More, "Track options") { actions.options(track, null) }
                     }
@@ -936,7 +1019,6 @@ private fun TwinHarmonicBar(
 @Composable internal fun SignalSheet(track: Track?, signal: AudioSignal, onDismiss: () -> Unit) {
     val p = O
     val rows = buildList {
-        add("Source" to (track?.provider ?: "Idle"))
         signal.sourceClient?.let { add("Stream client" to it) }
         add("Quality class" to if (signal.mimeType == null) "Waiting for decoder" else if (signal.isLossless) "Lossless" else "Lossy")
         signal.mimeType?.let { add("Container / MIME" to it) }

@@ -110,15 +110,17 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
                     }
                 }
                 TrackTitle(t, active, Modifier.padding(top = 8.dp))
-                Text(
-                    if (t.availability == Availability.MetadataOnly) t.provider + " · Metadata only" else t.provider,
-                    color = p.sub.copy(alpha = 0.8f),
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 1.dp),
-                )
+                if (t.availability == Availability.MetadataOnly) {
+                    Text(
+                        "Metadata only",
+                        color = p.sub.copy(alpha = 0.8f),
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 1.dp),
+                    )
+                }
             }
         }
     }
@@ -139,7 +141,7 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(item.title, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             if (item.subtitle.isNotBlank() && item.subtitle != item.provider) Label(item.subtitle, p.sub, Modifier.padding(top = 1.dp))
-            Label("${item.provider} · ${item.kind.label}$countText", p.sub.copy(alpha = 0.85f), Modifier.padding(top = 1.dp), tabular = true)
+            Label("${item.kind.label}$countText", p.sub.copy(alpha = 0.85f), Modifier.padding(top = 1.dp), tabular = true)
         }
         Symbol(Glyph.Right, tint = p.sub, size = 18.dp)
     }
@@ -244,8 +246,7 @@ private fun SearchHeader(
                 }
             }
         }
-        val online = feed.source ?: "YouTube and Spotify"
-        Text(if (online == "Device") "Search stays on this device." else "Search terms go to $online.",
+        Text("Search terms go to YouTube and Spotify.",
             color = p.sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 9.dp))
         if (editing && feed.query.isNotBlank() && feed.source != "Device") {
             val q = feed.query.trim().lowercase()
@@ -546,7 +547,7 @@ private fun SearchStart(
                 val collection = feed.collection
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Tool(Glyph.Back, "Back", action = closeCollection)
-                    Caption(listOfNotNull(collection?.provider?.takeIf { it.isNotBlank() }, collection?.kind?.label).joinToString(" · "))
+                    Caption(collection?.kind?.label.orEmpty())
                 }
                 val count = if (feed.next.isEmpty()) plural(feed.tracks.size, "track") else "${feed.tracks.size}+ tracks"
                 CollectionHero(title, collection?.artwork ?: feed.tracks.firstOrNull()?.artwork,
@@ -673,7 +674,9 @@ private fun SearchStart(
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 14.sp,
                                     )
-                                    Label(c.provider, p.sub.copy(alpha = 0.85f), Modifier.padding(top = 1.dp))
+                                    c.subtitle.takeIf { it.isNotBlank() && it != c.provider && it != "YouTube" && it != "Spotify" }?.let {
+                                        Label(it, p.sub.copy(alpha = 0.85f), Modifier.padding(top = 1.dp))
+                                    }
                                 }
                             }
                         }
@@ -696,9 +699,9 @@ private fun SearchStart(
                                         Text(collection.title, Modifier.padding(top = 8.dp), color = p.ink,
                                             fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp,
                                             maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        Label(listOfNotNull(collection.provider, collection.subtitle.takeIf {
-                                            it.isNotBlank() && it != collection.provider
-                                        }).joinToString(" · "))
+                                        collection.subtitle.takeIf {
+                                            it.isNotBlank() && it != collection.provider && it != "YouTube" && it != "Spotify"
+                                        }?.let { Label(it) }
                                     }
                                 }
                                 repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }

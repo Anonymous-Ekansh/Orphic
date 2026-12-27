@@ -19,6 +19,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.TextureView
+import android.view.ViewGroup
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -159,6 +162,29 @@ class MainActivity : ComponentActivity() {
                     model.shareLyricCard(this@MainActivity, track, line)
                 },
                 dynamicAccent = dynamicAccent,
+                videoStage = {
+                    val viewRef = remember { mutableStateOf<TextureView?>(null) }
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            viewRef.value?.let { PlaybackService.detachVideoView(it) }
+                        }
+                    }
+                    AndroidView(
+                        factory = { ctx ->
+                            TextureView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                                viewRef.value = this
+                                PlaybackService.attachVideoView(this)
+                            }
+                        },
+                        update = { tv ->
+                            PlaybackService.attachVideoView(tv)
+                        },
+                    )
+                },
                 permissions = permissions,
                 requestPermission = { key ->
                     if (key == PermissionKey.Notifications && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -234,8 +234,8 @@ object LyricCardExporter {
             textSize = 24f
             typeface = Typeface.create(bodyFont, Typeface.NORMAL)
         }
-        val providerLabel = track.album?.title?.takeIf { it.isNotBlank() } ?: track.provider
-        canvas.drawText(ellipsize(providerLabel, footPaint, quoteWidth - 180), 122f, HEIGHT - 134f, footPaint)
+        val footerLabel = track.album?.title?.takeIf { it.isNotBlank() } ?: "Orphic"
+        canvas.drawText(ellipsize(footerLabel, footPaint, quoteWidth - 180), 122f, HEIGHT - 134f, footPaint)
 
         val tagPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = brightAccent

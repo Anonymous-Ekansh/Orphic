@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.TextureView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -124,9 +125,13 @@ class PlaybackService : MediaSessionService() {
         val resolving = ResolvingDataSource.Factory(direct) { spec ->
             val uri = spec.uri
             when {
-                uri.scheme == "aura" && uri.host == "youtube" -> {
+                uri.scheme == "aura" && (uri.host == "youtube" || uri.host == "youtube-video") -> {
                     val id = uri.lastPathSegment.orEmpty()
-                    val stream = runBlocking(Dispatchers.IO) { youtube.resolveStream(id) }
+                    val isVideo = uri.host == "youtube-video"
+                    val stream = runBlocking(Dispatchers.IO) {
+                        if (isVideo) youtube.resolveVideoStream(id) ?: youtube.resolveStream(id)
+                        else youtube.resolveStream(id)
+                    }
                     if (stream == null) {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
                     }
@@ -136,19 +141,23 @@ class PlaybackService : MediaSessionService() {
                         .setHttpRequestHeaders(stream.headers)
                         .build()
                 }
-                uri.scheme == "aura" && uri.host == "spotify" -> {
+                uri.scheme == "aura" && (uri.host == "spotify" || uri.host == "spotify-video") -> {
                     val id = uri.lastPathSegment.orEmpty()
+                    val isVideo = uri.host == "spotify-video"
                     val track = Track(
                         id = id,
                         provider = SpotifyProvider.NAME,
                         title = uri.getQueryParameter("title").orEmpty(),
-                        artist = Artist(uri.getQueryParameter("artist").orEmpty().ifBlank { "Spotify" }),
+                        artist = Artist(uri.getQueryParameter("artist").orEmpty().ifBlank { "Online" }),
                         album = uri.getQueryParameter("album")?.let { Album(it) },
                         durationMs = uri.getQueryParameter("duration")?.toLongOrNull() ?: 0L,
                         artwork = uri.getQueryParameter("artwork"),
                         availability = Availability.Stream,
                     )
-                    val stream = runBlocking(Dispatchers.IO) { spotify.resolveStream(track) }
+                    val stream = runBlocking(Dispatchers.IO) {
+                        if (isVideo) spotify.resolveVideoStream(track) ?: spotify.resolveStream(track)
+                        else spotify.resolveStream(track)
+                    }
                     if (stream == null) {
                         throw StreamException(spotify.failure(id) ?: StreamFailure.NoMatch)
                     }
@@ -235,8 +244,12 @@ class PlaybackService : MediaSessionService() {
                 publishWidget(player)
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                mutableVideoRendered.value = false
                 publishSignal(player)
                 publishWidget(player)
+            }
+            override fun onRenderedFirstFrame() {
+                mutableVideoRendered.value = true
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) = publishWidget(player)
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = publishWidget(player)
@@ -342,7 +355,7 @@ class PlaybackService : MediaSessionService() {
                         val uri = item.requestMetadata.mediaUri ?: return@mapNotNull null
                         val allowed = when (uri.scheme) {
                             "content", "https" -> true
-                            "aura" -> uri.host in setOf("youtube", "spotify") && !uri.lastPathSegment.isNullOrEmpty()
+                            "aura" -> uri.host in setOf("youtube", "spotify", "youtube-video", "spotify-video") && !uri.lastPathSegment.isNullOrEmpty()
                             else -> false
                         }
                         if (!allowed) return@mapNotNull null
@@ -362,7 +375,20 @@ class PlaybackService : MediaSessionService() {
         const val ARG_BASS = "bass"
         private val mutableSignal = MutableStateFlow(AudioSignal())
         val activeSignal = mutableSignal.asStateFlow()
+        private val mutableVideoRendered = MutableStateFlow(false)
+        val videoRendered = mutableVideoRendered.asStateFlow()
         @Volatile private var activePlayerRef: java.lang.ref.WeakReference<ExoPlayer>? = null
+
+        fun attachVideoView(view: TextureView?) {
+            val exo = activePlayerRef?.get() ?: return
+            exo.setVideoTextureView(view)
+        }
+
+        fun detachVideoView(view: TextureView?) {
+            val exo = activePlayerRef?.get() ?: return
+            exo.clearVideoTextureView(view)
+            mutableVideoRendered.value = false
+        }
 
         fun dispatchWidgetAction(action: String): Boolean {
             val exo = activePlayerRef?.get() ?: return false

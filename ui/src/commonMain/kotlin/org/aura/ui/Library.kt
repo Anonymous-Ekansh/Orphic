@@ -62,7 +62,7 @@ import kotlinx.coroutines.launch
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
-                    listOfNotNull(track.provider, credit.license).joinToString(" · ") + " ↗",
+                    listOfNotNull("Source page", credit.license).joinToString(" · ") + " ↗",
                     color = p.sub,
                     fontSize = 12.sp,
                 )
@@ -75,8 +75,8 @@ import kotlinx.coroutines.launch
                     Text("Licence", color = p.limeInk, fontSize = 12.sp)
                 }
             }
-        } else {
-            Badge(track.provider)
+        } else if (track.provider == "Device") {
+            Badge("On device")
         }
     }
 }
@@ -175,9 +175,9 @@ import kotlinx.coroutines.launch
             if (!playable) {
                 Spacer(Modifier.height(3.dp))
                 Badge("Metadata only")
-            } else if (track.credit != null) {
+            } else if (track.credit?.license?.isNotBlank() == true) {
                 Text(
-                    listOfNotNull(track.provider, track.credit?.license).joinToString(" · "),
+                    track.credit!!.license!!,
                     fontSize = 11.sp,
                     lineHeight = 14.sp,
                     maxLines = 1,
@@ -769,7 +769,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                             Empty(
                                 Glyph.Library,
                                 "Your first playlist",
-                                "Create one here, add songs from their menus, or import from YouTube Music or Spotify.",
+                                "Create one here, add songs from their menus, or import playlists.",
                                 "New playlist",
                             ) { creating = true }
                             TextButton(openImport) {

@@ -773,6 +773,25 @@ class SpotifyProvider(
         return stream
     }
 
+    /** Resolves a progressive MP4 video stream for the exact matched YouTube recording. */
+    suspend fun resolveVideoStream(track: Track): ResolvedStream? {
+        if (track.provider != name) return null
+        val video = matches[track.id] ?: matchLock.withLock {
+            matches[track.id] ?: findVideo(track)?.also { matches[track.id] = it }
+        }
+        if (video == null) {
+            if (failures[track.id] == null) failures[track.id] = StreamFailure.NoMatch
+            return null
+        }
+        val stream = youtube.resolveVideoStream(video)
+        if (stream == null) {
+            failures[track.id] = youtube.failure(video) ?: StreamFailure.Unsupported
+            return null
+        }
+        failures.remove(track.id)
+        return stream
+    }
+
     override suspend fun resolve(track: Track): String? = resolveStream(track)?.url
 
     override fun invalidate(track: Track) {

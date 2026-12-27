@@ -250,6 +250,83 @@ class YouTubePlaybackResolver(
         throw ProviderFailureException(lastFailure ?: StreamFailure.NoAudio)
     }
 
+    /** Resolves a progressive muxed MP4 stream (audio+video) for the exact video ID. */
+    suspend fun resolveVideo(videoId: String): ResolvedStream {
+        var visitor = session.visitorData()
+        var signatureTimestamp: Int? = null
+        var sigTimestampChecked = false
+        val allClients = YtClients.FALLBACK + listOf(YtClients.VISIONOS)
+        var attempts = 0
+        var lastFailure: StreamFailure? = null
+
+        for (client in allClients) {
+            if (attempts >= MAX_CLIENT_ATTEMPTS) break
+            val label = clientKey(client)
+            if (client.useSignatureTimestamp && !sigTimestampChecked) {
+                sigTimestampChecked = true
+                signatureTimestamp = runCatching {
+                    YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId)
+                }.getOrNull()
+            }
+            val response = try {
+                session.player(videoId, client, visitor, signatureTimestamp)
+            } catch (error: ProviderFailureException) {
+                if (error.httpStatus == 400) {
+                    lastFailure = error.failure
+                    attempts++
+                    continue
+                }
+                throw error
+            }
+            val (status, reason) = InnerTubeJson.playabilityStatus(response)
+            val playabilityFailure = InnerTubeJson.classifyPlayability(status, reason)
+            if (playabilityFailure != null) {
+                log("video_player", videoId, label, failure = playabilityFailure)
+                throw ProviderFailureException(playabilityFailure)
+            }
+            val returnedId = (response["videoDetails"] as? JsonObject)?.let { InnerTubeJson.str(it, "videoId") }
+            if (returnedId != null && returnedId != videoId) {
+                throw ProviderFailureException(StreamFailure.Missing)
+            }
+            val formats = InnerTubeJson.videoFormats(response)
+            val loudness = InnerTubeJson.loudnessDb(response)
+            if (formats.isEmpty()) {
+                lastFailure = StreamFailure.Unsupported
+                continue
+            }
+            val headers = client.mediaHeaders()
+            for (format in formats) {
+                val url = formatUrl(videoId, format, client) ?: continue
+                if (!url.startsWith("https://")) continue
+                val expiry = expiryAt(response, url)
+                if (expiry <= now() + 5_000L) continue
+                attempts++
+                val probeRange = "bytes=0-65535"
+                val probeResult = probe(url, headers, videoId, label, format.itag, probeRange)
+                if (probeResult == null) {
+                    log("video_probe_ok", videoId, label, status = 206, itag = format.itag)
+                    return ResolvedStream(
+                        url = url,
+                        headers = headers,
+                        expiresAtMs = expiry,
+                        itag = format.itag,
+                        client = label,
+                        bitrateBps = format.bitrate,
+                        mimeType = format.mimeType,
+                        loudnessDb = loudness,
+                    )
+                }
+                val (httpStatus, failure) = probeResult
+                if (httpStatus != null && httpStatus in RETRYABLE_CDN_STATUSES) {
+                    lastFailure = failure
+                    break
+                }
+                throw ProviderFailureException(failure)
+            }
+        }
+        throw ProviderFailureException(lastFailure ?: StreamFailure.Unsupported)
+    }
+
     private fun clientKey(client: YtClient) = "${client.name}@${client.version}"
 
     private fun formatUrl(videoId: String, format: InnerTubeJson.AudioFormat, client: YtClient): String? {

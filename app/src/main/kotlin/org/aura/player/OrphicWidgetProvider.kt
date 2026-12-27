@@ -284,13 +284,7 @@ class OrphicWidgetProvider : AppWidgetProvider() {
                         setImageViewBitmap(R.id.hero_brand, cachedBrandBadge)
                         setTextViewText(R.id.hero_title, snapshot.title)
                         setTextViewText(R.id.hero_artist, snapshot.artist)
-                        if (snapshot.source.isNotBlank()) {
-                            setViewVisibility(R.id.hero_source, View.VISIBLE)
-                            setTextViewText(R.id.hero_source, snapshot.source.uppercase())
-                            setTextColor(R.id.hero_source, readable)
-                        } else {
-                            setViewVisibility(R.id.hero_source, View.GONE)
-                        }
+                        setViewVisibility(R.id.hero_source, View.GONE)
                         setImageViewBitmap(R.id.hero_progress, heroProgress)
                         setTextViewText(R.id.hero_elapsed, elapsedText)
                         setTextViewText(R.id.hero_duration, durationText)

@@ -123,8 +123,9 @@ internal fun Spotlight(
                             lineHeight = if (compact) 21.sp else 24.sp, fontWeight = FontWeight.SemiBold,
                             letterSpacing = (-.45).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Label(song.artist.name, p.ink, Modifier.padding(top = 4.dp))
-                        Label(listOfNotNull(song.provider, song.credit?.license).joinToString(" · "),
-                            color = p.ink.copy(alpha = .76f))
+                        song.credit?.license?.takeIf { it.isNotBlank() }?.let { lic ->
+                            Label(lic, color = p.ink.copy(alpha = .76f))
+                        }
                         Spacer(Modifier.height(9.dp))
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.heightIn(min = 44.dp).widthIn(min = 48.dp).clip(EdgePill)
