@@ -219,6 +219,8 @@ class PlaybackTest {
             lateinit var model: MusicModel
             main { model = ViewModelProvider(screen)[MusicModel::class.java] }
             await("profile") { model.profileReady.value }
+            // Keep synthetic playback tests local, without persisting a test profile.
+            main { model.listener.value = ListenerProfile("Playback test", sync = false) }
             main {
                 model.listening.value = model.listening.value.copy(setupComplete = true)
                 model.engine.setMediaCacheEnabled(false)

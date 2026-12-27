@@ -1129,6 +1129,7 @@ private class QueuePreview(tracks: List<Track>) {
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable internal fun Settings(
+    listener: ListenerProfile,
     darkTheme: Boolean,
     motion: Boolean,
     current: Track?,
@@ -1518,11 +1519,14 @@ private class QueuePreview(tracks: List<Track>) {
                 .padding(18.dp),
         ) {
             Brand()
-            Heading("Fall under the sound.", 20, Modifier.padding(top = 10.dp, bottom = 4.dp))
+            Text("Listening as ${listener.name}", Modifier.padding(top = 10.dp, bottom = 4.dp),
+                color = p.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             Label("Version $installedVersion  ·  Free & open source  ·  Pixelify Sans & Outfit")
             Spacer(Modifier.height(8.dp))
             Text(
-                "Your files stay on this device. Synced lyrics come from LRCLIB. Zero ads, zero telemetry.",
+                if (listener.sync) "Orphic shares your name, installation ID, app version and last open time with the developer via Firebase. Your library stays on this device."
+                else "Your listener profile and library stay on this device.",
                 color = p.sub.copy(alpha = 0.88f),
                 fontSize = 12.sp,
                 lineHeight = 17.sp,

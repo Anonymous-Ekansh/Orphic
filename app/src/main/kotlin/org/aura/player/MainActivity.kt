@@ -149,6 +149,11 @@ class MainActivity : ComponentActivity() {
                 { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
+                listener = model.listener.collectAsStateWithLifecycle().value,
+                cloudAvailable = model.cloudAvailable,
+                savingListener = model.savingListener.collectAsStateWithLifecycle().value,
+                listenerError = model.listenerError.collectAsStateWithLifecycle().value,
+                saveListener = model::saveListener,
                 picks = picks, retryPicks = model::refreshPicks,
                 mixes = mixes,
                 openSystemEq = {
@@ -274,6 +279,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        model.enterForeground()
         model.videoDeck.setForeground(true)
         registerReceiver(power, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
         contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, motion)
@@ -281,6 +287,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        if (!isChangingConfigurations) model.leaveForeground()
         model.videoDeck.setForeground(false)
         unregisterReceiver(power)
         contentResolver.unregisterContentObserver(motion)
@@ -310,6 +317,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val scrobbleAuthStore by inject<ScrobbleAuthStore>()
     private val listenBrainz by inject<ListenBrainzClient>()
     private val updateChecker by inject<UpdateChecker>()
+    private val listenerStore by inject<ListenerProfileStore>()
+    private val firebaseListeners by inject<FirebaseListeners>()
+    val cloudAvailable get() = firebaseListeners.available
+    val listener = MutableStateFlow<ListenerProfile?>(null)
+    val savingListener = MutableStateFlow(false)
+    val listenerError = MutableStateFlow<String?>(null)
+    private var foreground = false
     val sources = catalogue.providers.map { it.name }
     val engine = AndroidEngine(app, viewModelScope, catalogue.providers)
     internal val videoDeck = VideoDeck(
@@ -391,6 +405,51 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val version = update.value?.version ?: return
         preferences.edit().putString("dismissed", version).apply()
         update.value = null
+    }
+
+    fun enterForeground() {
+        if (foreground) return
+        foreground = true
+        if (profileReady.value) syncListener()
+    }
+
+    fun leaveForeground() {
+        foreground = false
+    }
+
+    fun saveListener(name: String, nickname: String?, sync: Boolean) {
+        if (listener.value != null || savingListener.value || !ListenerProfile.validName(name)) return
+        val cleanNick = nickname?.trim()?.take(ListenerProfile.MAX_LENGTH)?.ifEmpty { null }
+        val profile = ListenerProfile(name.trim(), sync && cloudAvailable, cleanNick)
+        savingListener.value = true
+        listenerError.value = null
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { listenerStore.save(profile) }
+                listener.value = profile
+                syncListener()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                listenerError.value = "Couldn’t save your name on this device. Please try again."
+            } finally {
+                savingListener.value = false
+            }
+        }
+    }
+
+    private fun syncListener() {
+        val profile = listener.value?.takeIf { it.sync } ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                withTimeoutOrNull(30_000) { firebaseListeners.opened(profile, version) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // First sign-in requires a connection. Retry on the next foreground visit.
+                android.util.Log.w("Orphic", "Listener sync deferred")
+            }
+        }
     }
 
     fun checkUpdates(automatic: Boolean = false) {
@@ -1069,7 +1128,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     message.value = "Couldn’t open saved music. Your original files are safe."
                 }
             }
+            listener.value = withContext(Dispatchers.IO) {
+                runCatching { listenerStore.load() }.getOrNull()
+            }
             profileReady.value = true
+            if (foreground) syncListener()
             refreshStats()
             refreshCacheSize()
             viewModelScope.launch(Dispatchers.IO) {

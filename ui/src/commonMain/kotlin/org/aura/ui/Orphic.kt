@@ -129,6 +129,11 @@ fun Orphic(
     onConnectListenBrainz: (String) -> Unit = {},
     onDisconnectListenBrainz: () -> Unit = {},
     installedVersion: String,
+    listener: ListenerProfile?,
+    cloudAvailable: Boolean,
+    savingListener: Boolean,
+    listenerError: String?,
+    saveListener: (String, String?, Boolean) -> Unit,
     update: UpdateStatus.Available?,
     dismissUpdate: () -> Unit,
     downloadUpdate: (UpdateStatus.Available) -> Unit,
@@ -200,6 +205,10 @@ fun Orphic(
             LocalBottomPadding provides bottomClearance,
             LocalMarquee provides listening.marqueeEnabled,
         ) {
+            if (listener == null) {
+                ListenerWelcome(cloudAvailable, savingListener, listenerError, saveListener)
+                return@CompositionLocalProvider
+            }
             if (!listening.setupComplete || editingStep != null) {
                 Welcome(
                     editingStep = editingStep,
@@ -252,6 +261,7 @@ fun Orphic(
                                     label = "destination",
                                 ) { page ->
                                     if (page == null) Settings(
+                                        listener = listener,
                                         darkTheme = darkTheme,
                                         motion = effectiveMotion,
                                         current = state.current,

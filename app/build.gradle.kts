@@ -3,6 +3,9 @@ plugins {
     kotlin("android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+// A checkout without the private deployment file can still run locally.
+if (file("google-services.json").isFile) apply(plugin = "com.google.gms.google-services")
+
 android {
     namespace = "org.aura.player"
     compileSdk = 35
