@@ -20,6 +20,7 @@ import org.aura.core.*
 data class ImportSheetState(
     val busy: Boolean = false,
     val error: String? = null,
+    val status: String? = null,
     val youtubePlaylists: List<RemotePlaylistSummary> = emptyList(),
     val spotifyPlaylists: List<RemotePlaylistSummary> = emptyList(),
     val youtubeLoading: Boolean = false,
@@ -152,6 +153,17 @@ internal fun ImportPlaylistSheet(
                     }
                 }
 
+                if (state.status != null && state.error == null) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                            .surfacePanel(SegmentPos.Single, active = true)
+                            .padding(12.dp),
+                    ) {
+                        Text(state.status, color = p.limeInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
                 if (state.error != null) {
                     Box(
                         Modifier

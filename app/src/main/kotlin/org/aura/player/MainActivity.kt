@@ -313,7 +313,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun clearImportError() {
-        importState.value = importState.value.copy(error = null)
+        importState.value = importState.value.copy(error = null, status = null)
     }
 
     fun dismissImportConflict() {
@@ -355,6 +355,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             next
         }
         message.value = "Imported “$resultName” ($resultCount tracks)."
+        importState.value = importState.value.copy(status = "Imported “$resultName” ($resultCount tracks).", error = null)
     }
 
     fun loadYouTubePlaylists() {

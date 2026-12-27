@@ -9,6 +9,7 @@ import io.ktor.http.content.ByteArrayContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import java.io.File
+import java.math.BigInteger
 import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -19,14 +20,15 @@ import java.util.UUID
 private const val CLIENT_TOKEN_ENDPOINT = "https://clienttoken.spotify.com/v1/clienttoken"
 private const val LOGIN5_BASE = "https://login5.spotify.com"
 private const val SPCLIENT_BASE = "https://spclient.wg.spotify.com/"
-private const val PATHFINDER_URL = "https://api-partner.spotify.com/pathfinder/v2/query"
-private const val FETCH_PLAYLIST_HASH = "346811f856fb0b7e4f6c59f8ebea78dd081c6e2fb01b77c954b26259d5fc6763"
 private const val PROTO_MIME = "application/x-protobuf"
 private val PROTO_TYPE = ContentType.parse(PROTO_MIME)
 
 private const val METHOD_STORED = 100
 private const val METHOD_EMAIL = 111
 private const val ROOTLIST_DECORATE = "revision,attributes,length,owner,capabilities,status_code"
+private const val METADATA_KIND_TRACK = 10
+private const val METADATA_BATCH_SIZE = 40
+private const val PLAYLIST_PAGE_SIZE = 100
 
 /**
  * Dedicated encrypted persistence for optional Spotify native login credentials.
@@ -142,12 +144,124 @@ internal object SpotifyRootlistParser {
     }
 }
 
+/** Parses `spclient` playlist items and `extended-metadata` track protobuf payloads. */
+internal object SpotifyTrackMetadataParser {
+    private const val BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+    private fun hex(bytes: ByteArray): String {
+        val out = CharArray(bytes.size * 2)
+        val digits = "0123456789abcdef"
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = digits[v ushr 4]
+            out[i * 2 + 1] = digits[v and 0x0F]
+        }
+        return String(out)
+    }
+
+    fun canonicalTrackUri(raw: String): String? {
+        val parts = raw.trim().split(':')
+        if (parts.size != 3 || parts[0] != "spotify" || parts[1] != "track") return null
+        val id = parts[2]
+        if (id.length !in 21..22 || id.any { it !in BASE62 }) return null
+        return "spotify:track:$id"
+    }
+
+    fun trackIdFromGid(gid: ByteArray?): String? {
+        if (gid == null || gid.size != 16) return null
+        var value = BigInteger(1, gid)
+        val sixtyTwo = BigInteger.valueOf(62)
+        val buf = StringBuilder(22)
+        while (value.signum() != 0) {
+            val (quot, rem) = value.divideAndRemainder(sixtyTwo)
+            buf.append(BASE62[rem.toInt()])
+            value = quot
+        }
+        return buf.reverse().toString().padStart(22, '0')
+    }
+
+    /** Returns ordered canonical `spotify:track:<id>` URIs and total reported length. */
+    fun parsePlaylistTrackUris(bytes: ByteArray): Pair<List<String>, Int> {
+        val list = WireDecoder(bytes)
+        val contents = list.message(5)
+        val rawItems = contents?.messages(3).orEmpty()
+        val uris = rawItems.mapNotNull { row ->
+            val rawUri = row.text(1) ?: return@mapNotNull null
+            if (rawUri.startsWith("spotify:local:")) return@mapNotNull null
+            canonicalTrackUri(rawUri)
+        }
+        val total = list.int(2) ?: rawItems.size
+        return uris to total
+    }
+
+    fun buildMetadataRequest(uris: List<String>): ByteArray = wireMessage {
+        uris.forEach { uri ->
+            bytes(2, wireMessage {
+                text(1, uri)
+                bytes(2, wireMessage { int32(1, METADATA_KIND_TRACK) })
+            })
+        }
+    }
+
+    private fun largestImageUrl(album: WireDecoder): String? {
+        val entries = album.message(17)?.messages(1).orEmpty() + album.messages(9)
+        return entries
+            .sortedByDescending { it.sint(3) ?: 0 }
+            .firstNotNullOfOrNull { entry ->
+                entry.bytes(1)?.takeIf { it.size == 20 }?.let { "https://i.scdn.co/image/${hex(it)}" }
+            }
+    }
+
+    fun parseExtendedMetadataTracks(bytes: ByteArray): Map<String, Track> {
+        val result = LinkedHashMap<String, Track>()
+        val root = WireDecoder(bytes)
+        root.messages(2).forEach { bucket ->
+            val bucketStatus = bucket.message(1)?.int(1) ?: 0
+            if (bucketStatus != 0 && bucketStatus != 200) return@forEach
+            bucket.messages(3).forEach entry@{ item ->
+                val status = item.message(1)?.int(1) ?: 0
+                if (status != 0 && status != 200) return@entry
+                val uri = item.text(2)?.let(::canonicalTrackUri) ?: return@entry
+                val payload = item.message(3)?.bytes(2) ?: return@entry
+                decodeTrack(payload)?.let { result[uri] = it }
+            }
+        }
+        return result
+    }
+
+    internal fun decodeTrack(payload: ByteArray): Track? {
+        val msg = WireDecoder(payload)
+        val id = trackIdFromGid(msg.bytes(1)) ?: return null
+        val title = msg.text(2)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val albumMsg = msg.message(3)
+        val albumName = albumMsg?.text(2)?.trim()?.takeIf { it.isNotEmpty() }
+        val artwork = albumMsg?.let(::largestImageUrl)
+        val artists = msg.messages(4)
+            .mapNotNull { it.text(2)?.trim()?.takeIf { name -> name.isNotEmpty() } }
+            .distinct()
+            .joinToString(", ")
+            .ifBlank { "Spotify" }
+        val durationMs = (msg.sint(7) ?: 0).coerceAtLeast(0).toLong()
+        return Track(
+            id = id,
+            provider = SpotifyProvider.NAME,
+            title = title,
+            artist = Artist(artists),
+            album = albumName?.let { Album(it, artwork) },
+            durationMs = durationMs,
+            artwork = artwork,
+            availability = Availability.Stream,
+            credit = Credit("https://open.spotify.com/track/$id", "via YouTube"),
+        )
+    }
+}
+
 /**
  * Native Spotify email one-time-code authentication & `spclient` playlist library client.
  *
- * Avoids Spotify Web API v1 rate limits (`HTTP 429`) by negotiating a client token, authenticating
- * via `login5`, reading saved playlists directly from `spclient.wg.spotify.com`, and fetching full
- * track metadata (including private playlists) through Pathfinder JSON with the user's bearer token.
+ * Uses `clienttoken`, `login5`, `spclient` rootlist, `playlist/v2/playlist`, and
+ * `extended-metadata` with matching Android identity headers so public and private
+ * playlists import reliably without hitting Web API `v1` rate limits or Pathfinder 403s.
  * Never logs emails, OTP codes, credentials, tokens, or raw payloads.
  */
 class SpotifyConnectClient(
@@ -457,42 +571,29 @@ class SpotifyConnectClient(
         return active to parsed
     }
 
-    /** Loads tracks for a public or private playlist using the authenticated user's bearer token. */
+    /** Loads tracks for a public or private playlist using `spclient` + `extended-metadata`. */
     suspend fun fetchPlaylistTracks(session: SpotifySession, playlistId: String): Pair<SpotifySession, List<Track>> {
         val cleanId = playlistId.trim()
         require(Regex("^[A-Za-z0-9]{15,32}$").matches(cleanId)) { "Invalid Spotify playlist ID" }
         val active = ensureFresh(session)
         val cToken = clientToken(active.deviceId)
-        val collected = LinkedHashMap<String, Track>()
+
+        val orderedUris = LinkedHashSet<String>()
         var offset = 0
         for (pageIndex in 0 until 6) {
-            if (collected.size >= PlaylistImportMerger.MAX_IMPORT_TRACKS) break
-            val payload = buildJsonObject {
-                put("operationName", "fetchPlaylist")
-                putJsonObject("variables") {
-                    put("uri", "spotify:playlist:$cleanId")
-                    put("offset", offset)
-                    put("limit", 100)
-                    put("enableWatchFeedEntrypoint", false)
-                }
-                putJsonObject("extensions") {
-                    putJsonObject("persistedQuery") {
-                        put("version", 1)
-                        put("sha256Hash", FETCH_PLAYLIST_HASH)
-                    }
-                }
-            }.toString()
+            if (orderedUris.size >= PlaylistImportMerger.MAX_IMPORT_TRACKS) break
+            val url = "${SPCLIENT_BASE}playlist/v2/playlist/$cleanId" +
+                "?decorate=$ROOTLIST_DECORATE&from=$offset&length=$PLAYLIST_PAGE_SIZE"
             val response = try {
-                http.post(PATHFINDER_URL) {
+                http.get(url) {
                     header(HttpHeaders.Authorization, "Bearer ${active.accessToken}")
                     header("client-token", cToken)
                     header(HttpHeaders.UserAgent, deviceProfile.userAgent)
                     header("App-Platform", SpotifyDeviceProfile.SPOTIFY_ANDROID_PLATFORM)
                     header("Spotify-App-Version", SpotifyDeviceProfile.SPOTIFY_ANDROID_VERSION)
                     header("X-Client-Id", SpotifyDeviceProfile.SPOTIFY_ANDROID_CLIENT_ID)
-                    header(HttpHeaders.Accept, "application/json")
-                    contentType(ContentType.Application.Json)
-                    setBody(payload)
+                    header("x-accept-list-items", "audio-track")
+                    header(HttpHeaders.Accept, PROTO_MIME)
                     timeout { connectTimeoutMillis = 8_000; requestTimeoutMillis = 15_000 }
                 }
             } catch (cancel: CancellationException) {
@@ -502,18 +603,53 @@ class SpotifyConnectClient(
             }
             val status = response.status.value
             if (status !in 200..299) {
-                diagnostics?.invoke("stage=spotify_playlist_gql http=$status")
+                diagnostics?.invoke("stage=spotify_playlist_proto http=$status")
                 throw ProviderFailureException(if (status == 401 || status == 403) StreamFailure.SignIn else httpFailure(status), httpStatus = status)
             }
-            val root = runCatching { Json.parseToJsonElement(response.bodyAsText()) as? JsonObject }.getOrNull()
-                ?: throw ProviderFailureException(StreamFailure.Busy, "Spotify returned an unreadable playlist.")
-            val data = (root["data"] as? JsonObject) ?: root
-            val page = SpotifyJson.parsePlaylist(data, offset)
-            page.tracks.forEach { if (collected.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) collected.putIfAbsent(it.id, it) }
-            offset = page.next ?: break
+            val rawBytes = response.readRawBytes()
+            val rawCount = WireDecoder(rawBytes).message(5)?.messages(3)?.size ?: 0
+            val (uris, total) = SpotifyTrackMetadataParser.parsePlaylistTrackUris(rawBytes)
+            uris.forEach { if (orderedUris.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) orderedUris.add(it) }
+            offset += rawCount
+            if (rawCount == 0 || offset >= total) break
         }
-        diagnostics?.invoke("stage=spotify_playlist_tracks count=${collected.size}")
-        return active to collected.values.toList()
+
+        if (orderedUris.isEmpty()) {
+            diagnostics?.invoke("stage=spotify_playlist_tracks count=0")
+            return active to emptyList()
+        }
+
+        val hydrated = HashMap<String, Track>(orderedUris.size)
+        orderedUris.chunked(METADATA_BATCH_SIZE).forEach { batch ->
+            val requestBody = SpotifyTrackMetadataParser.buildMetadataRequest(batch)
+            val response = try {
+                http.post("${SPCLIENT_BASE}extended-metadata/v0/extended-metadata") {
+                    header(HttpHeaders.Authorization, "Bearer ${active.accessToken}")
+                    header("client-token", cToken)
+                    header(HttpHeaders.UserAgent, deviceProfile.userAgent)
+                    header("App-Platform", SpotifyDeviceProfile.SPOTIFY_ANDROID_PLATFORM)
+                    header("Spotify-App-Version", SpotifyDeviceProfile.SPOTIFY_ANDROID_VERSION)
+                    header("X-Client-Id", SpotifyDeviceProfile.SPOTIFY_ANDROID_CLIENT_ID)
+                    header(HttpHeaders.Accept, PROTO_MIME)
+                    setBody(ByteArrayContent(requestBody, PROTO_TYPE))
+                    timeout { connectTimeoutMillis = 8_000; requestTimeoutMillis = 15_000 }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                throw ProviderFailureException(classifyFailure(error))
+            }
+            val status = response.status.value
+            if (status !in 200..299) {
+                diagnostics?.invoke("stage=spotify_metadata http=$status")
+                throw ProviderFailureException(if (status == 401 || status == 403) StreamFailure.SignIn else httpFailure(status), httpStatus = status)
+            }
+            hydrated.putAll(SpotifyTrackMetadataParser.parseExtendedMetadataTracks(response.readRawBytes()))
+        }
+
+        val tracks = orderedUris.mapNotNull { hydrated[it] }
+        diagnostics?.invoke("stage=spotify_playlist_tracks count=${tracks.size}")
+        return active to tracks
     }
 
     private suspend fun postProto(url: String, body: ByteArray, clientToken: String?, stage: String): ByteArray {

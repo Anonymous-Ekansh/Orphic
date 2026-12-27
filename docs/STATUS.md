@@ -33,6 +33,19 @@ Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b)
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-27 (Fix Spotify playlist import HTTP 403 via spclient extended-metadata)
+
+- **Diagnosis from `adb logcat`:** Authentication and `rootlist` succeeded, but tapping **Import** failed with `stage=spotify_playlist_gql http=403` because Pathfinder rejected the Android `client-token`.
+- **Fix:**
+  - `SpotifyConnectClient.kt`: added `SpotifyTrackMetadataParser` and switched `fetchPlaylistTracks` to `GET spclient.wg.spotify.com/playlist/v2/playlist/<id>` (ordered canonical `spotify:track:<id>` URIs, skipping `spotify:local:`) followed by batched `POST spclient.wg.spotify.com/extended-metadata/v0/extended-metadata` (kind `10`, 40 tracks/batch, decoding Base62 GID, title, artists, album, duration, and largest `i.scdn.co` artwork while preserving `Spotify · via YouTube` provenance).
+  - `Import.kt` & `MainActivity.kt`: added an inline lime `status` banner inside `ImportPlaylistSheet` so `"Imported “Title” (N tracks)."` appears immediately above the list.
+  - `PlaylistImportTest.kt`: updated mock-engine test to verify `playlist/v2/playlist`, `extended-metadata`, Base62 GID, ZigZag duration, artists, artwork, and provenance.
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) → **BUILD SUCCESSFUL** (**68/68 deterministic tests passed**, 0 failed, 0 skipped).
+  - Cleanliness check: zero forbidden reference-app names across `shared/src`, `ui/src`, `app/src`.
+  - Installed cleanly in-place onto **`7b9a9637` (`CPH2723`)** (`install -r`, `Success`, COLD launch `611 ms`, zero `AndroidRuntime` errors; signed-in Spotify session preserved).
+  - APK SHA-256: `dacf112c590c6331b17559bfc68dd08a603378025fc9c4631671b4083be6cc09`.
+
 ### Results on 2026-12-27 (Native Spotify login5 email OTP + spclient rootlist, eliminating HTTP 429)
 
 - **Root cause found via `adb logcat`:** `stage=spotify_api http=429` — Spotify aggressively rate-limits Web API `v1` endpoints for web-player tokens, causing `"provider is busy"` even after sign-in succeeded.

@@ -217,32 +217,55 @@ class PlaylistImportTest {
                     status = HttpStatusCode.OK,
                     headers = headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
                 )
-                path.endsWith("/pathfinder/v2/query") -> respond(
-                    content = """
-                        {
-                          "data": {
-                            "playlistV2": {
-                              "content": {
-                                "totalCount": 1,
-                                "items": [{
-                                  "itemV2": {
-                                    "data": {
-                                      "uri": "spotify:track:4uLU6hMCjMI75M1A2tKUQC",
-                                      "name": "Sample Song",
-                                      "duration": { "totalMilliseconds": 213000 },
-                                      "artists": { "items": [{ "profile": { "name": "Demo Artist" } }] },
-                                      "albumOfTrack": { "name": "Demo Album" }
-                                    }
-                                  }
-                                }]
-                              }
-                            }
-                          }
-                        }
-                    """.trimIndent(),
+                path.contains("/playlist/v2/playlist/") -> respond(
+                    content = wireMessage {
+                        int32(2, 1)
+                        bytes(5, wireMessage {
+                            bytes(3, wireMessage { text(1, "spotify:track:4uLU6hMCjMI75M1A2tKUQC") })
+                            bytes(3, wireMessage { text(1, "spotify:local:Artist:Album:Title:180") })
+                        })
+                    },
                     status = HttpStatusCode.OK,
-                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    headers = headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
                 )
+                path.endsWith("/extended-metadata/v0/extended-metadata") -> {
+                    val sampleGid = java.math.BigInteger.ONE.shiftLeft(60).toByteArray().let { src ->
+                        ByteArray(16).also { dst -> src.copyInto(dst, 16 - src.size.coerceAtMost(16)) }
+                    }
+                    val trackId = SpotifyTrackMetadataParser.trackIdFromGid(sampleGid)!!
+                    val artHash = ByteArray(20) { 0xCD.toByte() }
+                    val trackProto = wireMessage {
+                        bytes(1, sampleGid)
+                        text(2, "Sample Song")
+                        bytes(3, wireMessage {
+                            bytes(1, sampleGid)
+                            text(2, "Demo Album")
+                            bytes(9, wireMessage {
+                                bytes(1, artHash)
+                                int32(3, 1280) // sint32(1280) == 640
+                            })
+                        })
+                        bytes(4, wireMessage { text(2, "Demo Artist") })
+                        int32(7, 426000) // sint32(426000) == 213000ms
+                    }
+                    val expectedUri = "spotify:track:4uLU6hMCjMI75M1A2tKUQC"
+                    val responseProto = wireMessage {
+                        bytes(2, wireMessage {
+                            bytes(1, wireMessage { int32(1, 200) })
+                            bytes(3, wireMessage {
+                                bytes(1, wireMessage { int32(1, 200) })
+                                text(2, expectedUri)
+                                bytes(3, wireMessage { bytes(2, trackProto) })
+                            })
+                        })
+                    }
+                    assertTrue(trackId.length == 22)
+                    respond(
+                        content = responseProto,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
+                    )
+                }
                 else -> respond(ByteArray(0), status = HttpStatusCode.NotFound)
             }
         }
@@ -264,6 +287,10 @@ class PlaylistImportTest {
         val (_, tracks) = client.fetchPlaylistTracks(session, "37i9dQZF1DXcBWIGoYBM5M")
         assertEquals(1, tracks.size)
         assertEquals("Spotify", tracks.first().provider)
+        assertEquals("Sample Song", tracks.first().title)
+        assertEquals("Demo Artist", tracks.first().artist.name)
+        assertEquals(213_000L, tracks.first().durationMs)
+        assertEquals("https://i.scdn.co/image/${"cd".repeat(20)}", tracks.first().artwork)
         assertEquals("via YouTube", tracks.first().credit?.license)
     }
 
