@@ -33,6 +33,22 @@ Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b)
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-27 (Direct WebView Spotify sign-in matching YouTube Music)
+
+- Replaced Spotify's Client ID / OAuth PKCE setup and `orphic://spotify/callback` intent filter with an isolated in-app WebView sign-in flow mirroring YouTube Music's exact authentication model:
+  - `PlaylistImport.kt`: replaced `clientId`/`refreshToken` on `SpotifySession` with `spDcCookie`; added pure-Kotlin `SpotifyCookieTools` (`extractSpDc`, `hasSpDc`, `formatSpDcHeader`, HTTPS host allowlist covering Spotify, Google, and Apple SSO).
+  - `SpotifyConnectClient.kt`: removed `SpotifyPkce` and OAuth form exchange; added `verifySession(spDc)` (mints a user-scoped token via `open.spotify.com/api/token` reusing Orphic's `SpotifyTotp`, rejects `isAnonymous == true`, verifies profile via `/v1/me`, refreshes expired tokens via encrypted `sp_dc`, redacts all secrets from diagnostics).
+  - `SpotifySignInActivity.kt`: non-exported Android-view WebView login activity (no `@JavascriptInterface` bridge, file/content access and mixed content disabled, HTTPS host allowlist, encrypts verified session immediately into `spotify_session.bin`).
+  - `AuthSignInActivity.kt` & `SpotifySignInActivity.kt`: scoped cookie expiry per service domain on sign-out so disconnecting one account does not log out the other.
+  - `Import.kt`, `Library.kt`, `Orphic.kt`, `AndroidManifest.xml`, `MainActivity.kt`: removed Client ID input, PKCE state handling, and `singleTop` deep link; wired `SpotifySignInActivity` result launcher symmetrically with `AuthSignInActivity`.
+  - `PlaylistImportTest.kt`: updated and expanded to 8 deterministic tests verifying `SpotifyCookieTools`, `isAnonymous == true` rejection, `sp_dc` encryption/corruption recovery, redaction, and playlist provenance.
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) → **BUILD SUCCESSFUL** (**67/67 deterministic tests passed**, 0 failed, 0 skipped).
+  - Zero leftover `SpotifyPkce`, `orphic://spotify`, Client ID UI strings, or forbidden reference-app names across `shared/src`, `ui/src`, `app/src`.
+  - Installed cleanly in-place onto **`7b9a9637` (`CPH2723`)** (`install -r`, `Success`, `272 ms`, zero `AndroidRuntime` errors; user data preserved).
+  - APK SHA-256: `12170057bc0178d03fb3893b7d72c0061959466662dee805af679c6fa40b01b6`.
+  - Note: Existing `SpotifyAuthStore` files from the previous PKCE shape fail closed cleanly back to `Disconnected` if present.
+
 ### Results on 2026-12-27 (Playlist import: public links, YouTube Music library & official Spotify OAuth PKCE)
 
 - **Shared KMP contracts & clients (`shared`):**

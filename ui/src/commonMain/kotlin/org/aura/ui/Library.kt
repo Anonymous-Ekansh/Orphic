@@ -1351,7 +1351,7 @@ private class QueuePreview(tracks: List<Track>) {
                 SettingsValueRow(
                     Glyph.Queue,
                     "Import playlists",
-                    "Spotify links, OAuth PKCE & YouTube Music",
+                    "YouTube Music, Spotify sign-in & links",
                     value = spotifyValue,
                     pos = SegmentPos.Middle,
                     onClick = openImport,

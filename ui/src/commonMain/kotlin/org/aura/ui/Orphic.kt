@@ -100,7 +100,7 @@ fun Orphic(
     onLoadYouTubePlaylists: () -> Unit = {},
     onLoadSpotifyPlaylists: () -> Unit = {},
     onImportRemotePlaylist: (RemotePlaylistSummary) -> Unit = {},
-    onConnectSpotify: (String) -> Unit = {},
+    onConnectSpotify: () -> Unit = {},
     onDisconnectSpotify: () -> Unit = {},
     onResolveImportConflict: (PlaylistMergeMode) -> Unit = {},
     onDismissImportConflict: () -> Unit = {},

@@ -65,7 +65,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         checkMotion()
-        handleOAuthIntent(intent)
         val freshLaunch = savedInstanceState == null
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
@@ -85,6 +84,12 @@ class MainActivity : ComponentActivity() {
                 if (result.resultCode == Activity.RESULT_OK) {
                     model.reloadAuth()
                     model.message.value = "YouTube Music account connected."
+                }
+            }
+            val spotifySignInLauncher = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
+                if (result.resultCode == Activity.RESULT_OK) {
+                    model.reloadAuth()
+                    model.message.value = "Spotify account connected."
                 }
             }
             val playback by model.engine.state.collectAsStateWithLifecycle()
@@ -162,12 +167,8 @@ class MainActivity : ComponentActivity() {
                 onLoadYouTubePlaylists = model::loadYouTubePlaylists,
                 onLoadSpotifyPlaylists = model::loadSpotifyPlaylists,
                 onImportRemotePlaylist = model::importRemotePlaylist,
-                onConnectSpotify = { clientId ->
-                    val url = model.beginSpotifyOAuth(clientId)
-                    if (url != null) {
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                            .onFailure { model.failSpotifyOAuth("No browser found to complete Spotify sign-in.") }
-                    }
+                onConnectSpotify = {
+                    spotifySignInLauncher.launch(Intent(this@MainActivity, SpotifySignInActivity::class.java))
                 },
                 onDisconnectSpotify = model::disconnectSpotify,
                 onResolveImportConflict = model::resolveImportConflict,
@@ -204,22 +205,6 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleOAuthIntent(intent)
-    }
-
-    private fun handleOAuthIntent(intent: Intent?) {
-        val uri = intent?.data ?: return
-        if (uri.scheme != "orphic" || uri.host != "spotify" || uri.path != "/callback") return
-        val error = uri.getQueryParameter("error")
-        val code = uri.getQueryParameter("code")
-        val state = uri.getQueryParameter("state")
-        intent.data = null
-        model.completeSpotifyOAuth(code, state, error)
-    }
-
     override fun onResume() {
         super.onResume()
         model.refresh()
@@ -248,9 +233,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val spotifyAuthState = MutableStateFlow<SpotifyAuthState>(SpotifyAuthState.Disconnected)
     val importState = MutableStateFlow(ImportSheetState())
 
-    private data class PendingPkce(val clientId: String, val state: String, val verifier: String)
-    @Volatile private var pendingPkce: PendingPkce? = null
-
     fun refreshPermissions() {
         permissions.value = readPermissions(getApplication())
     }
@@ -274,60 +256,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
-    fun beginSpotifyOAuth(rawClientId: String): String? {
-        val clean = rawClientId.trim()
-        if (!SpotifyPkce.validClientId(clean)) {
-            spotifyAuthState.value = SpotifyAuthState.Failed("Client ID must be 32 hex characters.")
-            return null
-        }
-        val state = SpotifyPkce.generateState()
-        val verifier = SpotifyPkce.generateVerifier()
-        val challenge = SpotifyPkce.codeChallenge(verifier)
-        pendingPkce = PendingPkce(clean, state, verifier)
-        spotifyAuthState.value = SpotifyAuthState.Connecting
-        return SpotifyPkce.authorizeUrl(clean, state, challenge)
-    }
-
-    fun failSpotifyOAuth(reason: String) {
-        pendingPkce = null
-        spotifyAuthState.value = SpotifyAuthState.Failed(reason)
-    }
-
-    fun completeSpotifyOAuth(code: String?, returnedState: String?, error: String?) {
-        val pending = pendingPkce
-        pendingPkce = null
-        if (!error.isNullOrBlank()) {
-            spotifyAuthState.value = SpotifyAuthState.Failed("Spotify authorization was cancelled.")
-            return
-        }
-        if (pending == null || returnedState != pending.state || code.isNullOrBlank()) {
-            spotifyAuthState.value = SpotifyAuthState.Failed("Authorization state didn’t match. Please try again.")
-            return
-        }
-        spotifyAuthState.value = SpotifyAuthState.Connecting
-        viewModelScope.launch {
-            try {
-                val session = withContext(Dispatchers.IO) {
-                    spotifyConnect.exchangeCode(pending.clientId, code, pending.verifier)
-                }
-                withContext(Dispatchers.IO) { spotifyAuthStore.save(session) }
-                spotifyAuthState.value = SpotifyAuthState.Connected(session.profile)
-                message.value = "Spotify account connected."
-                loadSpotifyPlaylists()
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                spotifyAuthState.value = SpotifyAuthState.Failed(
-                    (failure as? ProviderFailureException)?.message ?: "Couldn’t connect Spotify account."
-                )
-            }
-        }
-    }
-
     fun disconnectSpotify() {
         viewModelScope.launch {
-            pendingPkce = null
             withContext(Dispatchers.IO) { spotifyAuthStore.clear() }
+            runCatching { SpotifySignInActivity.clearSignInCookies() }
             spotifyAuthState.value = SpotifyAuthState.Disconnected
             importState.value = importState.value.copy(spotifyPlaylists = emptyList())
             message.value = "Disconnected Spotify account."

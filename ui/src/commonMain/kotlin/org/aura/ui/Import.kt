@@ -44,7 +44,7 @@ internal fun ImportPlaylistSheet(
     onLoadSpotify: () -> Unit,
     onImportRemote: (RemotePlaylistSummary) -> Unit,
     onConnectYouTube: () -> Unit,
-    onConnectSpotify: (String) -> Unit,
+    onConnectSpotify: () -> Unit,
     onDisconnectSpotify: () -> Unit,
     onResolveConflict: (PlaylistMergeMode) -> Unit,
     onDismissConflict: () -> Unit,
@@ -52,10 +52,7 @@ internal fun ImportPlaylistSheet(
 ) {
     val p = O
     var link by remember { mutableStateOf("") }
-    var showSpotifySetup by remember { mutableStateOf(false) }
-    var spotifyClientId by remember { mutableStateOf("") }
     val validLink = remember(link) { PlaylistLinkParser.parse(link) != null }
-    val validClientId = remember(spotifyClientId) { Regex("^[a-fA-F0-9]{32}$").matches(spotifyClientId.trim()) }
 
     LaunchedEffect(authState) {
         if (authState is AuthState.SignedIn && state.youtubePlaylists.isEmpty() && !state.youtubeLoading) {
@@ -241,11 +238,14 @@ internal fun ImportPlaylistSheet(
                     }
                 }
 
-                // 3. Spotify Account (Official OAuth 2.0 + PKCE)
+                // 3. Spotify Account (Direct WebView sign-in — same model as YouTube Music)
                 Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Caption("Spotify account", p.limeInk) }
+                    Box(Modifier.weight(1f)) { Caption("Spotify", p.limeInk) }
                     if (spotifyAuthState is SpotifyAuthState.Connected) {
+                        TextButton(onLoadSpotify, enabled = !state.spotifyLoading) {
+                            Text(if (state.spotifyLoading) "Loading…" else "Refresh", color = p.sub, fontSize = 12.sp)
+                        }
                         TextButton(onDisconnectSpotify) {
                             Text("Disconnect", color = p.sub, fontSize = 12.sp)
                         }
@@ -262,66 +262,28 @@ internal fun ImportPlaylistSheet(
                             RemotePlaylistGroup(state.spotifyPlaylists, enabled = !state.busy, onImportRemote)
                         }
                     }
-                    SpotifyAuthState.Connecting -> LoadingCard("Waiting for Spotify authorization…")
-                    else -> {
+                    SpotifyAuthState.Connecting -> LoadingCard("Checking your Spotify account…")
+                    is SpotifyAuthState.Failed -> {
                         Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-                            ActionCard(
-                                title = "Connect with Spotify OAuth",
-                                subtitle = "Official PKCE API · no secret or scraping.",
-                                icon = Glyph.Spark,
-                                pos = if (showSpotifySetup) SegmentPos.First else SegmentPos.Single,
-                                onClick = { showSpotifySetup = !showSpotifySetup },
-                            )
-                            if (showSpotifySetup) {
-                                Column(
-                                    Modifier.fillMaxWidth().surfacePanel(SegmentPos.Last).padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        "Enter your Spotify Developer App Client ID (32 hex chars). Redirect URI: orphic://spotify/callback. Public links above work without this.",
-                                        color = p.sub,
-                                        fontSize = 12.sp,
-                                        lineHeight = 17.sp,
-                                    )
-                                    if (spotifyAuthState is SpotifyAuthState.Failed) {
-                                        Text(spotifyAuthState.reason, color = p.limeInk, fontSize = 12.sp)
-                                    }
-                                    OutlinedTextField(
-                                        value = spotifyClientId,
-                                        onValueChange = { spotifyClientId = it.take(36) },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(14.dp),
-                                        placeholder = { Text("Client ID", color = p.sub, fontSize = 14.sp) },
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = p.limeInk,
-                                            unfocusedBorderColor = p.hairlineStrong,
-                                            focusedTextColor = p.ink,
-                                            unfocusedTextColor = p.ink,
-                                            cursorColor = p.limeInk,
-                                        ),
-                                    )
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                        Box(
-                                            Modifier
-                                                .clip(EdgePill)
-                                                .background(if (validClientId) p.lime else p.raised)
-                                                .pressScale(enabled = validClientId, target = 0.96f) {
-                                                    onConnectSpotify(spotifyClientId.trim())
-                                                }
-                                                .padding(horizontal = 16.dp, vertical = 9.dp),
-                                        ) {
-                                            Text(
-                                                "Authorize",
-                                                color = if (validClientId) p.onLime else p.sub,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
-                                    }
-                                }
+                            Box(Modifier.fillMaxWidth().surfacePanel(SegmentPos.First).padding(12.dp)) {
+                                Text(spotifyAuthState.reason, color = p.ink, fontSize = 13.sp, lineHeight = 18.sp)
                             }
+                            ActionCard(
+                                title = "Try signing in again",
+                                subtitle = "Opens an isolated in-app Spotify login window.",
+                                icon = Glyph.Spark,
+                                pos = SegmentPos.Last,
+                                onClick = onConnectSpotify,
+                            )
                         }
+                    }
+                    SpotifyAuthState.Disconnected -> {
+                        ActionCard(
+                            title = "Connect Spotify",
+                            subtitle = "Sign in to browse and import your playlists.",
+                            icon = Glyph.Spark,
+                            onClick = onConnectSpotify,
+                        )
                     }
                 }
             }

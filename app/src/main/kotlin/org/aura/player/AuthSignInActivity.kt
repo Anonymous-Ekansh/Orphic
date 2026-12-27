@@ -312,10 +312,26 @@ class AuthSignInActivity : ComponentActivity(), KoinComponent {
         private const val SIGN_IN_URL =
             "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com"
 
-        /** Clears persisted WebView cookies for YouTube/Google origins on sign-out. */
+        /** Clears YouTube/Google session cookies without logging the user out of Spotify. */
         fun clearSignInCookies() {
             val cookieManager = CookieManager.getInstance()
-            cookieManager.removeAllCookies(null)
+            val origins = listOf(
+                "https://music.youtube.com",
+                "https://www.youtube.com",
+                "https://youtube.com",
+                "https://accounts.google.com",
+            )
+            for (origin in origins) {
+                val raw = cookieManager.getCookie(origin) ?: continue
+                raw.split(';').forEach { part ->
+                    val name = part.substringBefore('=').trim()
+                    if (name.isNotEmpty()) {
+                        cookieManager.setCookie(origin, "$name=; Max-Age=0; Path=/; Secure")
+                        cookieManager.setCookie(origin, "$name=; Max-Age=0; Path=/; Domain=.youtube.com; Secure")
+                        cookieManager.setCookie(origin, "$name=; Max-Age=0; Path=/; Domain=.google.com; Secure")
+                    }
+                }
+            }
             cookieManager.flush()
         }
     }
