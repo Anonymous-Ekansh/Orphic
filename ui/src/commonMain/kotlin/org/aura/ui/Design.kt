@@ -893,3 +893,28 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
         Sleeve(url, title, Modifier.size(side), EdgeSmall)
     }
 }
+
+// Ten cells per side. One palette per mood, shared with library index marks.
+internal val posterColors = listOf(Color(0xffffc45c), LimeFill, Color(0xffb2a0ff),
+    Color(0xff67d9ff), Color(0xffff87ae), Color(0xffff965a))
+
+private val stamps = listOf(
+    "078/0fc/1fe/3ff/399/399/3ff/1ce/0fc/078",
+    "000/030/0b4/1b6/3ff/3ff/1b6/0b4/030/000",
+    "030/070/0e2/1c7/1c2/1e0/0f1/0ff/07e/01c",
+    "01e/03c/078/0f0/1fe/03c/078/070/060/040",
+    "000/0cc/1fe/3ff/3ff/1fe/0fc/078/030/000",
+    "020/022/077/0fa/3fe/0f8/070/022/027/002"
+).map { mask -> mask.split('/').map { it.toInt(16) } }
+
+@Composable internal fun Stamp(index: Int, modifier: Modifier) {
+    val color = posterColors[index]
+    Canvas(modifier) {
+        val unit = size.minDimension / 11
+        stamps[index].forEachIndexed { row, bits ->
+            for (x in 0..9) if (bits and (512 shr x) != 0) {
+                drawRect(color, Offset(unit * x, unit * row), Size(unit + .5f, unit + .5f))
+            }
+        }
+    }
+}

@@ -41,7 +41,7 @@ import org.aura.core.*
         items(labels) { label ->
             val selected = label == current
             val bg by animateColorAsState(
-                if (selected) p.lime.copy(alpha = 0.15f) else p.panelFill,
+                if (selected) p.lime else Color.Transparent,
                 tween(if (LocalMotion.current) 180 else 0),
                 label = "chipBg",
             )
@@ -54,14 +54,9 @@ import org.aura.core.*
                 Text(
                     label,
                     Modifier
-                        .surfacePanel(
-                            SegmentPos.Single,
-                            active = selected,
-                            shape = EdgePill,
-                            fill = bg,
-                        )
+                        .background(bg, Edge)
                         .padding(horizontal = if (compact) 11.dp else 15.dp, vertical = 8.dp),
-                    color = if (selected) p.limeInk else p.sub,
+                    color = if (selected) p.onLime else p.sub,
                     fontSize = if (compact) 12.sp else 13.sp,
                     lineHeight = 16.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -267,12 +262,12 @@ import org.aura.core.*
         } else {
             item {
                 Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Heading("Search", 27, Modifier.weight(1f))
+                    Heading("Search", 32, Modifier.weight(1f))
                     Tool(Glyph.Gear, "Settings", action = settings)
                 }
                 OutlinedTextField(
                     feed.query, search, Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                    singleLine = true, shape = EdgePill,
+                    singleLine = true, shape = EdgeCover,
                     placeholder = { Text("Songs, artists, albums", color = p.sub, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Symbol(Glyph.Search, "Search", p.sub, 20.dp) },
                     trailingIcon = {
@@ -401,18 +396,19 @@ import org.aura.core.*
                 moods.chunked(2).forEachIndexed { row, pair ->
                     Row(Modifier.padding(bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         pair.forEachIndexed { col, mood ->
-                            val icon = listOf(Glyph.Sun, Glyph.Bars, Glyph.Moon, Glyph.Speed, Glyph.Heart, Glyph.Spark)[row * 2 + col]
-                            val accent = artworkTint(row * 2 + col)
-                            Box(Modifier.weight(1f).height(74.dp).clip(EdgeCover).background(lerp(p.raised, accent, if (p.dark) 0.13f else 0.32f))
+                            val index = row * 2 + col
+                            val color = posterColors[index]
+                            Box(Modifier.weight(1f).heightIn(min = 84.dp).clip(EdgeCover)
+                                .background(lerp(Color(0xff09091a), color, .22f))
                                 .pressScale {
                                     focus.clearFocus()
-                                    search("$mood music")
+                                    val query = "$mood music"
+                                    a.change { it.rememberedSearch(query) }
+                                    search(query)
                                 }) {
-                                Box(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).graphicsLayer { rotationZ = -14f }) {
-                                    Symbol(icon, tint = if (p.dark) accent.copy(alpha = 0.55f) else p.ink.copy(alpha = 0.28f), size = 48.dp)
-                                }
-                                Text(mood, Modifier.align(Alignment.CenterStart).padding(start = 14.dp),
-                                    color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                Stamp(index, Modifier.align(Alignment.TopEnd).padding(8.dp).size(42.dp))
+                                Text(mood, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 9.dp, top = 44.dp),
+                                    color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                             }
                         }
                     }

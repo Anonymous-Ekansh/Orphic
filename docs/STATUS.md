@@ -208,3 +208,5 @@ See [design notes and research](AFTER_HOURS.md) for the visual system, artwork a
 - After Hours player and navigation foundation. Old style keys are ignored on restore. JVM tests and debug assembly passed.
 
 - Home, welcome and collection pages now share original rooftop art or a grooved record sleeve. JVM suite and Android assembly passed.
+
+- Added original pixel marks for six mood searches, a compact colour-coded library index and settings art. Gradle checks passed.
