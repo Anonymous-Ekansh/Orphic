@@ -604,6 +604,15 @@ class SpotifyProvider(
         },
     )
 
+    /** Resolves a public Spotify playlist's display title without modifying caches. */
+    suspend fun playlistTitle(uri: String): String? = try {
+        SpotifyJson.playlistCollection(playlistData(uri, 0, 1))?.title
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        null
+    }
+
     private suspend fun discovery(): Page {
         discovered?.takeIf { now() - it.first < DISCOVERY_TTL_MS }?.let { return it.second }
         var firstError: Throwable? = null
