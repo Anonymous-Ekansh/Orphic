@@ -2,6 +2,9 @@ package org.aura.player
 
 import android.app.Application
 import android.util.Log
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -20,6 +23,28 @@ class AuraApp : Application() {
     lateinit var youtube: YouTubeProvider
     lateinit var spotify: SpotifyProvider
     lateinit var streamHttpClient: OkHttpClient
+    @Volatile private var cachedMediaCache: SimpleCache? = null
+    private val cacheLock = Any()
+
+    fun mediaCache(): SimpleCache = cachedMediaCache ?: synchronized(cacheLock) {
+        cachedMediaCache ?: run {
+            val dir = cacheDir.resolve("media_cache").apply { mkdirs() }
+            val evictor = LeastRecentlyUsedCacheEvictor(256L * 1024L * 1024L)
+            SimpleCache(dir, evictor, StandaloneDatabaseProvider(this)).also { cachedMediaCache = it }
+        }
+    }
+
+    fun mediaCacheBytes(): Long = runCatching {
+        cacheDir.resolve("media_cache").walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }.getOrDefault(0L)
+
+    fun clearMediaCache() {
+        synchronized(cacheLock) {
+            runCatching { cachedMediaCache?.release() }
+            cachedMediaCache = null
+            runCatching { cacheDir.resolve("media_cache").deleteRecursively() }
+        }
+    }
     private val logLock = Any()
     private val logRing = ArrayDeque<String>(128)
     private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
@@ -78,6 +103,9 @@ class AuraApp : Application() {
                 single { HomeFeedCache(app.filesDir.resolve("home_cache.json")) }
                 single { KeystoreCipher() }
                 single { AuthStore(app.filesDir.resolve("auth_session.bin"), get<KeystoreCipher>()) }
+                single { ScrobbleAuthStore(app.filesDir.resolve("scrobble_session.bin"), get<KeystoreCipher>()) }
+                single { ListenBrainzClient(get()) }
+                single { UpdateChecker(get()) }
                 single { InnerTubeAuthClient(get(), System::currentTimeMillis, diagnostics) }
                 single { YouTubeLibraryClient(get(), System::currentTimeMillis, diagnostics) }
                 single {

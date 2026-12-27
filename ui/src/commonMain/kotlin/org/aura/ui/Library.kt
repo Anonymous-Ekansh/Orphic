@@ -1130,6 +1130,13 @@ private class QueuePreview(tracks: List<Track>) {
     openAccount: () -> Unit = {},
     openImport: () -> Unit = {},
     openStats: () -> Unit = {},
+    openEq: () -> Unit = {},
+    openListenBrainz: () -> Unit = {},
+    listenBrainzUser: String? = null,
+    cacheSizeLabel: String = "",
+    clearMediaCache: () -> Unit = {},
+    updateLabel: String = "Check for updates",
+    onCheckUpdates: () -> Unit = {},
     back: () -> Unit,
 ) {
     val p = O
@@ -1349,6 +1356,14 @@ private class QueuePreview(tracks: List<Track>) {
                         onClick = { pickSleep = true },
                     )
                     SettingsValueRow(
+                        icon = Glyph.Tune,
+                        title = "Equalizer",
+                        subtitle = if (s.eqEnabled) "${s.eqPreset.label} · Bass ${(s.bassBoost / 10)}%" else "5-band EQ & bass boost (Off).",
+                        value = if (s.eqEnabled) s.eqPreset.label else "Off",
+                        pos = SegmentPos.Middle,
+                        onClick = openEq,
+                    )
+                    SettingsValueRow(
                         icon = Glyph.Bars,
                         title = "System equalizer",
                         subtitle = "Open Android audio effects panel.",
@@ -1371,6 +1386,29 @@ private class QueuePreview(tracks: List<Track>) {
                         subtitle = "Top tracks, artists, minutes & Forgotten favourites.",
                         pos = SegmentPos.First,
                         onClick = openStats,
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Spark,
+                        title = "ListenBrainz",
+                        subtitle = if (listenBrainzUser != null) "Connected as $listenBrainzUser" else "Optional encrypted scrobbling.",
+                        value = if (listenBrainzUser != null) (if (s.listenBrainzEnabled) "On" else "Paused") else "Off",
+                        pos = SegmentPos.Middle,
+                        onClick = openListenBrainz,
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Volume,
+                        title = "Audio cache",
+                        subtitle = "Reuse recently streamed audio (max 256 MB).",
+                        checked = s.mediaCacheEnabled,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(mediaCacheEnabled = v) } },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Trash,
+                        title = "Clear audio cache",
+                        subtitle = if (cacheSizeLabel.isNotBlank()) "Currently using $cacheSizeLabel." else "Free cached stream segments.",
+                        pos = SegmentPos.Middle,
+                        onClick = clearMediaCache,
                     )
                     SettingsSwitchRow(
                         icon = Glyph.History,
@@ -1479,6 +1517,16 @@ private class QueuePreview(tracks: List<Track>) {
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
             )
+            Spacer(Modifier.height(12.dp))
+            Box(
+                Modifier
+                    .clip(EdgePill)
+                    .background(p.panelFill)
+                    .clickable(onClick = onCheckUpdates)
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+            ) {
+                Text(updateLabel, color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         Spacer(Modifier.height(14.dp))
     }

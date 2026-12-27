@@ -97,6 +97,11 @@ class MainActivity : ComponentActivity() {
             val importState by model.importState.collectAsStateWithLifecycle()
             val monthStats by model.monthStats.collectAsStateWithLifecycle()
             val allStats by model.allStats.collectAsStateWithLifecycle()
+            val cacheSizeLabel by model.cacheSizeLabel.collectAsStateWithLifecycle()
+            val lbUser by model.listenBrainzUser.collectAsStateWithLifecycle()
+            val lbBusy by model.listenBrainzBusy.collectAsStateWithLifecycle()
+            val lbError by model.listenBrainzError.collectAsStateWithLifecycle()
+            val updateLabel by model.updateLabel.collectAsStateWithLifecycle()
             val home by model.discovery.feed.collectAsStateWithLifecycle()
             val results by model.results.feed.collectAsStateWithLifecycle()
             val library by model.library.collectAsStateWithLifecycle()
@@ -183,6 +188,15 @@ class MainActivity : ComponentActivity() {
                 allStats = allStats,
                 onClearStats = model::clearStats,
                 onRefreshStats = model::refreshStats,
+                cacheSizeLabel = cacheSizeLabel,
+                clearMediaCache = model::clearMediaCache,
+                listenBrainzUser = lbUser,
+                listenBrainzBusy = lbBusy,
+                listenBrainzError = lbError,
+                onConnectListenBrainz = model::connectListenBrainz,
+                onDisconnectListenBrainz = model::disconnectListenBrainz,
+                updateLabel = updateLabel,
+                onCheckUpdates = { model.checkUpdates(this@MainActivity) },
             )
             OrphicOpening(ready = profileReady, animate = motionAllowed && listening.motionMode == MotionMode.System,
                 freshLaunch = freshLaunch, windowReady = windowReady)
@@ -234,6 +248,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val ytLibrary by inject<YouTubeLibraryClient>()
     private val spotifyAuthStore by inject<SpotifyAuthStore>()
     private val spotifyConnect by inject<SpotifyConnectClient>()
+    private val scrobbleAuthStore by inject<ScrobbleAuthStore>()
+    private val listenBrainz by inject<ListenBrainzClient>()
+    private val updateChecker by inject<UpdateChecker>()
     val sources = catalogue.providers.map { it.name }
     val engine = AndroidEngine(app, viewModelScope, catalogue.providers)
     val discovery = Browser()
@@ -245,7 +262,88 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val importState = MutableStateFlow(ImportSheetState())
     val monthStats = MutableStateFlow(ListeningStats())
     val allStats = MutableStateFlow(ListeningStats())
+    val cacheSizeLabel = MutableStateFlow("")
+    val listenBrainzUser = MutableStateFlow<String?>(null)
+    val listenBrainzBusy = MutableStateFlow(false)
+    val listenBrainzError = MutableStateFlow<String?>(null)
+    val updateLabel = MutableStateFlow("Check for updates")
+    private var updateReleaseUrl: String? = null
+    private var activeScrobbleToken: String? = null
     val dynamicAccent = MutableStateFlow<Int?>(null)
+
+    fun refreshCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bytes = getApplication<AuraApp>().mediaCacheBytes()
+            val mb = bytes / (1024.0 * 1024.0)
+            cacheSizeLabel.value = if (mb < 0.1) "0 MB" else String.format(java.util.Locale.US, "%.1f MB", mb)
+        }
+    }
+
+    fun clearMediaCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            getApplication<AuraApp>().clearMediaCache()
+            refreshCacheSize()
+            message.value = "Cleared cached audio."
+        }
+    }
+
+    fun connectListenBrainz(token: String) {
+        listenBrainzBusy.value = true
+        listenBrainzError.value = null
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { listenBrainz.validateToken(token) }
+            listenBrainzBusy.value = false
+            result.onSuccess { user ->
+                val session = ScrobbleSession(user, token.trim())
+                withContext(Dispatchers.IO) { scrobbleAuthStore.save(session) }
+                activeScrobbleToken = session.token
+                listenBrainzUser.value = session.username
+                change { it.copy(listenBrainzEnabled = true) }
+                message.value = "ListenBrainz connected as $user."
+            }.onFailure { err ->
+                listenBrainzError.value = err.message ?: "Couldn’t verify token."
+            }
+        }
+    }
+
+    fun disconnectListenBrainz() {
+        viewModelScope.launch(Dispatchers.IO) { scrobbleAuthStore.clear() }
+        activeScrobbleToken = null
+        listenBrainzUser.value = null
+        listenBrainzError.value = null
+        change { it.copy(listenBrainzEnabled = false) }
+        message.value = "Disconnected ListenBrainz."
+    }
+
+    fun checkUpdates(context: Context) {
+        val pendingUrl = updateReleaseUrl
+        if (pendingUrl != null) {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pendingUrl)))
+            }
+            return
+        }
+        updateLabel.value = "Checking…"
+        viewModelScope.launch {
+            val currentVersion = runCatching {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.4.0"
+            }.getOrDefault("0.4.0")
+            when (val status = withContext(Dispatchers.IO) { updateChecker.check(currentVersion) }) {
+                is UpdateStatus.Available -> {
+                    updateReleaseUrl = status.url
+                    updateLabel.value = "Update ${status.version} available — Tap to view"
+                    message.value = "Orphic ${status.version} is available on GitHub."
+                }
+                is UpdateStatus.UpToDate -> {
+                    updateLabel.value = "Up to date (${status.currentVersion})"
+                }
+                is UpdateStatus.Unavailable -> {
+                    updateLabel.value = "Check for updates"
+                    message.value = status.message
+                }
+            }
+        }
+    }
     private val artworkTheme by lazy { ArtworkTheme((getApplication<AuraApp>()).streamHttpClient) }
 
     fun updateArtworkAccent(url: String?) {
@@ -771,6 +869,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         if (updated.loudnessNormalization != previous.loudnessNormalization) {
                             engine.setLoudnessNormalization(updated.loudnessNormalization)
                         }
+                        if (updated.eqEnabled != previous.eqEnabled || updated.eqBands != previous.eqBands || updated.bassBoost != previous.bassBoost) {
+                            engine.setEqualizer(updated.eqEnabled, updated.eqBands, updated.bassBoost)
+                        }
+                        if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
+                            engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
+                        }
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -844,6 +948,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     youtube.audioQuality = loaded.audioQuality
                     engine.setSkipSilence(loaded.skipSilence)
                     engine.setLoudnessNormalization(loaded.loudnessNormalization)
+                    engine.setEqualizer(loaded.eqEnabled, loaded.eqBands, loaded.bassBoost)
+                    engine.setMediaCacheEnabled(loaded.mediaCacheEnabled)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -852,6 +958,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }
             profileReady.value = true
             refreshStats()
+            refreshCacheSize()
+            viewModelScope.launch(Dispatchers.IO) {
+                scrobbleAuthStore.load()?.let { session ->
+                    activeScrobbleToken = session.token
+                    listenBrainzUser.value = session.username
+                }
+            }
             var lastLoggedKey: String? = null
             var lastLoggedElapsed = 0L
             engine.state.map { state ->
@@ -864,13 +977,23 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     lastLoggedKey = key
                     lastLoggedElapsed = elapsed
                     change { it.heard(track) }
+                    val token = activeScrobbleToken
+                    if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled && !listening.value.pauseHistory) {
+                        viewModelScope.launch(Dispatchers.IO) { listenBrainz.submitNowPlaying(token, track) }
+                    }
                 } else if (!listening.value.pauseHistory && elapsed >= 15_000L && lastLoggedElapsed < 15_000L) {
                     lastLoggedElapsed = elapsed
+                    val nowSec = System.currentTimeMillis() / 1000L
                     val playTime = if (duration > 0L) minOf(duration, maxOf(elapsed, 30_000L)) else 30_000L
                     withContext(Dispatchers.IO) {
                         historyStore.recordPlay(track, System.currentTimeMillis(), playTime)
                     }
+                    val token = activeScrobbleToken
+                    if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
+                        viewModelScope.launch(Dispatchers.IO) { listenBrainz.submitListen(token, track, nowSec) }
+                    }
                     refreshStats()
+                    refreshCacheSize()
                 }
             }
         }

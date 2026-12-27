@@ -32,6 +32,10 @@ class AndroidEngine(
     private var desiredPitch: Float = 1.0f
     private var desiredSkipSilence: Boolean = false
     private var desiredLoudnessNorm: Boolean = false
+    private var desiredEqEnabled: Boolean = false
+    private var desiredEqBands: IntArray = intArrayOf(0, 0, 0, 0, 0)
+    private var desiredBassBoost: Int = 0
+    private var desiredCacheEnabled: Boolean = true
     private val connection = MediaController.Builder(
         context, SessionToken(context, ComponentName(context, PlaybackService::class.java))
     ).buildAsync()
@@ -50,6 +54,8 @@ class AndroidEngine(
                         it.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
                         applySkipSilence(it, desiredSkipSilence)
                         applyLoudnessNorm(it, desiredLoudnessNorm)
+                        applyEq(it)
+                        applyCacheEnabled(it, desiredCacheEnabled)
                     }
                     sync()
                     pending?.invoke()
@@ -69,6 +75,20 @@ class AndroidEngine(
     private fun applyLoudnessNorm(controller: MediaController, enabled: Boolean) {
         val args = Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) }
         controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_LOUDNESS_NORM, Bundle.EMPTY), args)
+    }
+
+    private fun applyEq(controller: MediaController) {
+        val args = Bundle().apply {
+            putBoolean(PlaybackService.ARG_ENABLED, desiredEqEnabled)
+            putIntArray(PlaybackService.ARG_BANDS, desiredEqBands)
+            putInt(PlaybackService.ARG_BASS, desiredBassBoost)
+        }
+        controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_EQ_UPDATE, Bundle.EMPTY), args)
+    }
+
+    private fun applyCacheEnabled(controller: MediaController, enabled: Boolean) {
+        val args = Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) }
+        controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_CACHE_ENABLED, Bundle.EMPTY), args)
     }
 
     fun close() {
@@ -276,5 +296,17 @@ class AndroidEngine(
     override fun setLoudnessNormalization(enabled: Boolean) {
         desiredLoudnessNorm = enabled
         player?.let { applyLoudnessNorm(it, enabled) }
+    }
+
+    fun setEqualizer(enabled: Boolean, bands: List<Int>, bassBoost: Int) {
+        desiredEqEnabled = enabled
+        desiredEqBands = IntArray(5) { idx -> bands.getOrElse(idx) { 0 }.coerceIn(-1000, 1000) }
+        desiredBassBoost = bassBoost.coerceIn(0, 1000)
+        player?.let(::applyEq)
+    }
+
+    fun setMediaCacheEnabled(enabled: Boolean) {
+        desiredCacheEnabled = enabled
+        player?.let { applyCacheEnabled(it, enabled) }
     }
 }

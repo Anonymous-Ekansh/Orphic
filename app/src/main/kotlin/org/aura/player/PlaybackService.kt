@@ -2,6 +2,8 @@ package org.aura.player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
@@ -14,8 +16,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -49,6 +53,52 @@ class PlaybackService : MediaSessionService() {
     private val lastNetworkId = AtomicReference<String?>(null)
     private val streamMeta = ConcurrentHashMap<String, ResolvedStream>()
     @Volatile private var normalizeLoudness: Boolean = false
+    @Volatile private var mediaCacheEnabled: Boolean = true
+    @Volatile private var eqEnabled: Boolean = false
+    @Volatile private var eqBands: IntArray = intArrayOf(0, 0, 0, 0, 0)
+    @Volatile private var bassBoostStrength: Int = 0
+    private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+
+    private fun releaseEffects() {
+        runCatching { equalizer?.release() }
+        runCatching { bassBoost?.release() }
+        equalizer = null
+        bassBoost = null
+        attachedSessionId = C.AUDIO_SESSION_ID_UNSET
+    }
+
+    private fun applyEffects(sessionId: Int) {
+        if (sessionId <= 0) return
+        if (attachedSessionId != sessionId) {
+            releaseEffects()
+            attachedSessionId = sessionId
+            equalizer = runCatching { Equalizer(0, sessionId) }.getOrNull()
+            bassBoost = runCatching { BassBoost(0, sessionId) }.getOrNull()
+        }
+        equalizer?.let { eq ->
+            runCatching {
+                eq.enabled = eqEnabled
+                val range = eq.bandLevelRange
+                val minLevel = range[0].toInt()
+                val maxLevel = range[1].toInt()
+                val count = eq.numberOfBands.toInt()
+                for (i in 0 until count) {
+                    val srcIdx = if (count <= 1) 0 else (i * (eqBands.size - 1)) / (count - 1)
+                    val desired = eqBands.getOrElse(srcIdx) { 0 }.coerceIn(minLevel, maxLevel)
+                    eq.setBandLevel(i.toShort(), desired.toShort())
+                }
+            }
+        }
+        bassBoost?.let { bb ->
+            runCatching {
+                val strength = bassBoostStrength.coerceIn(0, 1000)
+                bb.enabled = eqEnabled && strength > 0
+                if (bb.strengthSupported) bb.setStrength(strength.toShort())
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -57,7 +107,14 @@ class PlaybackService : MediaSessionService() {
         val spotify = app.spotify
         // Use the same OkHttp TLS/HTTP2 stack as the resolver probe so Media3 requests match.
         val http = OkHttpDataSource.Factory(app.streamHttpClient)
-        val direct = DefaultDataSource.Factory(this, http)
+        val cachedHttp = CacheDataSource.Factory()
+            .setCache(app.mediaCache())
+            .setUpstreamDataSourceFactory(http)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val remoteSwitcher = DataSource.Factory {
+            if (mediaCacheEnabled) cachedHttp.createDataSource() else http.createDataSource()
+        }
+        val direct = DefaultDataSource.Factory(this, remoteSwitcher)
         // Resolve each remote track when Media3 opens it. YouTube links and Spotify
         // metadata both resolve on demand to a fresh audio stream URL.
         val resolving = ResolvingDataSource.Factory(direct) { spec ->
@@ -143,7 +200,10 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) = publishSignal(player)
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = publishSignal(player)
-            override fun onAudioSessionIdChanged(audioSessionId: Int) = publishSignal(player)
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                applyEffects(audioSessionId)
+                publishSignal(player)
+            }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) publishSignal(player)
             }
@@ -197,6 +257,8 @@ class PlaybackService : MediaSessionService() {
                     val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                         .add(SessionCommand(CMD_SKIP_SILENCE, Bundle.EMPTY))
                         .add(SessionCommand(CMD_LOUDNESS_NORM, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_EQ_UPDATE, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_CACHE_ENABLED, Bundle.EMPTY))
                         .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(commands)
@@ -214,6 +276,15 @@ class PlaybackService : MediaSessionService() {
                 } else if (controller.packageName == packageName && customCommand.customAction == CMD_LOUDNESS_NORM) {
                     normalizeLoudness = args.getBoolean(ARG_ENABLED, false)
                     (session.player as? ExoPlayer)?.let(::applyLoudness)
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                } else if (controller.packageName == packageName && customCommand.customAction == CMD_EQ_UPDATE) {
+                    eqEnabled = args.getBoolean(ARG_ENABLED, false)
+                    args.getIntArray(ARG_BANDS)?.let { if (it.size >= 5) eqBands = it.copyOf(5) }
+                    bassBoostStrength = args.getInt(ARG_BASS, 0)
+                    (session.player as? ExoPlayer)?.audioSessionId?.let(::applyEffects)
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                } else if (controller.packageName == packageName && customCommand.customAction == CMD_CACHE_ENABLED) {
+                    mediaCacheEnabled = args.getBoolean(ARG_ENABLED, true)
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 } else {
                     super.onCustomCommand(session, controller, customCommand, args)
@@ -242,7 +313,11 @@ class PlaybackService : MediaSessionService() {
     companion object {
         const val CMD_SKIP_SILENCE = "org.aura.player.SKIP_SILENCE"
         const val CMD_LOUDNESS_NORM = "org.aura.player.LOUDNESS_NORM"
+        const val CMD_EQ_UPDATE = "org.aura.player.EQ_UPDATE"
+        const val CMD_CACHE_ENABLED = "org.aura.player.CACHE_ENABLED"
         const val ARG_ENABLED = "enabled"
+        const val ARG_BANDS = "bands"
+        const val ARG_BASS = "bass"
         private val mutableSignal = MutableStateFlow(AudioSignal())
         val activeSignal = mutableSignal.asStateFlow()
     }
@@ -256,6 +331,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        releaseEffects()
         networkCallback?.let { callback ->
             runCatching { connectivity?.unregisterNetworkCallback(callback) }
         }

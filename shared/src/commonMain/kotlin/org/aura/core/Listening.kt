@@ -41,6 +41,18 @@ enum class AudioQuality(val label: String) {
     DataSaver("Data saver"),
 }
 
+/** 5-band equalizer presets in millibels (-1000..1000) across 60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz. */
+@kotlinx.serialization.Serializable
+enum class EqPreset(val label: String, val bands: List<Int>) {
+    Flat("Flat", listOf(0, 0, 0, 0, 0)),
+    Bass("Bass boost", listOf(550, 350, 0, -50, 50)),
+    Vocal("Vocal", listOf(-150, 50, 350, 400, 100)),
+    Acoustic("Acoustic", listOf(200, 150, 50, 200, 300)),
+    LateNight("Late night", listOf(250, 100, 0, 150, -150)),
+    Electronic("Electronic", listOf(450, 200, -100, 250, 450)),
+    Custom("Custom", listOf(0, 0, 0, 0, 0)),
+}
+
 val PlaybackSpeeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 val PlaybackPitches = listOf(0.75f, 0.85f, 1.0f, 1.15f, 1.25f, 1.5f)
 
@@ -88,6 +100,12 @@ data class Listening(
     val playbackSpeed: Float = 1.0f,
     val playbackPitch: Float = 1.0f,
     val audioQuality: AudioQuality = AudioQuality.High,
+    val eqEnabled: Boolean = false,
+    val eqPreset: EqPreset = EqPreset.Flat,
+    val eqBands: List<Int> = EqPreset.Flat.bands,
+    val bassBoost: Int = 0,
+    val mediaCacheEnabled: Boolean = true,
+    val listenBrainzEnabled: Boolean = false,
     val pauseHistory: Boolean = false,
     // Missing on legacy profiles. Only a new store explicitly opts into first-run setup.
     val setupComplete: Boolean = true,

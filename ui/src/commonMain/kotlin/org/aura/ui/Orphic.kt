@@ -118,6 +118,15 @@ fun Orphic(
     allStats: ListeningStats = ListeningStats(),
     onClearStats: () -> Unit = {},
     onRefreshStats: () -> Unit = {},
+    cacheSizeLabel: String = "",
+    clearMediaCache: () -> Unit = {},
+    listenBrainzUser: String? = null,
+    listenBrainzBusy: Boolean = false,
+    listenBrainzError: String? = null,
+    onConnectListenBrainz: (String) -> Unit = {},
+    onDisconnectListenBrainz: () -> Unit = {},
+    updateLabel: String = "Check for updates",
+    onCheckUpdates: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var reselect by remember { mutableIntStateOf(0) }
@@ -126,6 +135,8 @@ fun Orphic(
     var editingStep by rememberSaveable { mutableStateOf<OnboardingStep?>(null) }
     var showImport by rememberSaveable { mutableStateOf(false) }
     var showStats by rememberSaveable { mutableStateOf(false) }
+    var showEq by rememberSaveable { mutableStateOf(false) }
+    var showListenBrainz by rememberSaveable { mutableStateOf(false) }
     var replay by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var options by remember { mutableStateOf<Track?>(null) }
@@ -239,6 +250,13 @@ fun Orphic(
                                         openAccount = { editingStep = OnboardingStep.Account },
                                         openImport = { showImport = true },
                                         openStats = { onRefreshStats(); showStats = true },
+                                        openEq = { showEq = true },
+                                        openListenBrainz = { showListenBrainz = true },
+                                        listenBrainzUser = listenBrainzUser,
+                                        cacheSizeLabel = cacheSizeLabel,
+                                        clearMediaCache = clearMediaCache,
+                                        updateLabel = updateLabel,
+                                        onCheckUpdates = onCheckUpdates,
                                     ) { settings = false }
                                     else screens.SaveableStateProvider(page.name) {
                                         when (page) {
@@ -334,6 +352,26 @@ fun Orphic(
                     }
                 }
                 options?.let { TrackOptions(it, origin, state, forget) { options = null } }
+                if (showEq) {
+                    EqSheet(
+                        saved = listening,
+                        onChange = change,
+                        onOpenSystemEq = openSystemEq,
+                        onDismiss = { showEq = false },
+                    )
+                }
+                if (showListenBrainz) {
+                    ListenBrainzSheet(
+                        username = listenBrainzUser,
+                        enabled = listening.listenBrainzEnabled,
+                        busy = listenBrainzBusy,
+                        error = listenBrainzError,
+                        onConnect = onConnectListenBrainz,
+                        onToggleEnabled = { enabled -> change { it.copy(listenBrainzEnabled = enabled) } },
+                        onDisconnect = onDisconnectListenBrainz,
+                        onDismiss = { showListenBrainz = false },
+                    )
+                }
                 if (showStats) {
                     StatsSheet(
                         monthStats = monthStats,
