@@ -11,7 +11,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.io.File
+import java.nio.ByteBuffer
 import java.nio.file.Files
+import java.security.MessageDigest
 import kotlin.test.*
 
 private class ImportTestCipher : SecretCipher {
@@ -69,22 +71,200 @@ class PlaylistImportTest {
     }
 
     @Test
-    fun spotifyCookieHelpersExtractSpDcAndAllowOnlySafeHosts() {
-        val spDc = SpotifyCookieTools.extractSpDc(
-            listOf("sp_t=abc; sp_dc=AQD_demo_session", "other=val"),
-        )
-        assertEquals("AQD_demo_session", spDc)
-        assertTrue(SpotifyCookieTools.hasSpDc("sp_dc=AQD_demo_session"))
-        assertFalse(SpotifyCookieTools.hasSpDc("sp_t=only_tracking"))
-        assertEquals("sp_dc=AQD_demo_session", SpotifyCookieTools.formatSpDcHeader("AQD_demo_session"))
+    fun wireCodecRoundTripsFieldsAndRejectsMalformedInput() {
+        val encoded = wireMessage {
+            int32(1, 42)
+            text(2, "hello")
+            bytes(3, wireMessage { text(1, "nested") })
+            int64(4, 1_700_000_000L)
+        }
+        val decoded = WireDecoder(encoded)
+        assertEquals(42, decoded.int(1))
+        assertEquals("hello", decoded.text(2))
+        assertEquals("nested", decoded.message(3)?.text(1))
+        assertEquals(1_700_000_000L, decoded.varint(4))
+        assertFailsWith<IllegalArgumentException> { WireDecoder(byteArrayOf(0x12, 0x7F)) }
+    }
 
-        assertTrue(SpotifyCookieTools.isAllowedSignInHost("accounts.spotify.com"))
-        assertTrue(SpotifyCookieTools.isAllowedSignInHost("open.spotify.com"))
-        assertTrue(SpotifyCookieTools.isAllowedSignInHost("accounts.google.com"))
-        assertTrue(SpotifyCookieTools.isAllowedSignInHost("appleid.apple.com"))
-        assertFalse(SpotifyCookieTools.isAllowedSignInHost("evil-spotify.example"))
-        assertFalse(SpotifyCookieTools.isAllowedSignInHost("spotify.com.attacker.net"))
-        assertFalse(SpotifyCookieTools.isAllowedSignInHost(null))
+    @Test
+    fun proofOfWorkSolvesTrailingZeroChallenge() = runBlocking {
+        val context = "ctx".encodeToByteArray()
+        val prefix = byteArrayOf(0x01, 0x02, 0x03)
+        val suffix = ProofOfWork.solve(context, prefix, bits = 6)
+        assertEquals(16, suffix.size)
+        val digest = MessageDigest.getInstance("SHA-1").digest(prefix + suffix)
+        assertTrue(java.lang.Long.numberOfTrailingZeros(ByteBuffer.wrap(digest).getLong(12)) >= 6)
+    }
+
+    @Test
+    fun rootlistParserExtractsPlaylistsAndSkipsUnavailableRows() {
+        val picture = ByteArray(20) { 0xAB.toByte() }
+        val raw = wireMessage {
+            bytes(5, wireMessage {
+                bytes(3, wireMessage { text(1, "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M") })
+                bytes(3, wireMessage { text(1, "spotify:playlist:4aawyAB9vmqN3uQ7FjRGTy") })
+                bytes(4, wireMessage {
+                    bytes(2, wireMessage {
+                        text(1, "Focus Flow")
+                        bytes(3, picture)
+                    })
+                    int32(3, 18)
+                    text(5, "anant")
+                    int32(9, 0)
+                })
+                bytes(4, wireMessage {
+                    bytes(2, wireMessage { text(1, "Gone List") })
+                    int32(9, 808) // sint32(808) == 404
+                })
+            })
+        }
+        val parsed = SpotifyRootlistParser.parse(raw)
+        assertEquals(1, parsed.size)
+        assertEquals("Focus Flow", parsed.first().title)
+        assertEquals(18, parsed.first().trackCount)
+        assertEquals("anant", parsed.first().subtitle)
+        assertEquals("https://i.scdn.co/image/${"ab".repeat(20)}", parsed.first().artwork)
+    }
+
+    @Test
+    fun spotifyAuthStoreEncryptsAndRecoversCleanly() {
+        val dir = Files.createTempDirectory("orphic-spotify-auth").toFile()
+        try {
+            val file = File(dir, "spotify_session.bin")
+            val store = SpotifyAuthStore(file, ImportTestCipher())
+            val session = SpotifySession(
+                username = "anant_user",
+                storedCredentialBase64 = "c2VjcmV0X2NyZWQ=",
+                accessToken = "super_secret_access_token",
+                expiresAtMs = 9_999_999L,
+                deviceId = "dev-123",
+                profile = SpotifyAccountProfile("Anant", "anant_user", 10L),
+            )
+            store.save(session)
+            val rawText = file.readBytes().toString(Charsets.UTF_8)
+            assertFalse(rawText.contains("super_secret_access_token"))
+            assertFalse(rawText.contains("c2VjcmV0X2NyZWQ="))
+            assertEquals(session, store.load())
+
+            file.writeBytes(byteArrayOf(0x09, 0x08))
+            assertNull(store.load())
+            assertFalse(file.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun spotifyConnectClientEmailOtpAndRootlistFlowWorks() = runBlocking {
+        var loginCalls = 0
+        val logs = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            when {
+                path.endsWith("/v1/clienttoken") -> respond(
+                    content = wireMessage {
+                        bytes(2, wireMessage {
+                            text(1, "ctok_demo")
+                            int32(2, 3600)
+                        })
+                    },
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
+                )
+                path.endsWith("/v4/login") -> {
+                    loginCalls++
+                    val payload = if (loginCalls == 1) {
+                        wireMessage {
+                            bytes(3, wireMessage {
+                                bytes(1, wireMessage {
+                                    bytes(2, wireMessage { int32(1, 1); int32(2, 6) })
+                                })
+                            })
+                            bytes(5, byteArrayOf(1, 2, 3, 4))
+                        }
+                    } else {
+                        wireMessage {
+                            bytes(1, wireMessage {
+                                text(1, "anant_id")
+                                text(2, "access_tok_secret")
+                                bytes(3, byteArrayOf(9, 8, 7))
+                                int32(4, 3600)
+                            })
+                        }
+                    }
+                    respond(
+                        content = payload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
+                    )
+                }
+                path.contains("/user-profile-view/v3/profile/") -> respond(
+                    content = """{"name":"Anant Display"}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                path.contains("/rootlist") -> respond(
+                    content = wireMessage {
+                        bytes(5, wireMessage {
+                            bytes(3, wireMessage { text(1, "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M") })
+                            bytes(4, wireMessage {
+                                bytes(2, wireMessage { text(1, "Daily Drive") })
+                                int32(3, 5)
+                                text(5, "anant_id")
+                            })
+                        })
+                    },
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/x-protobuf"),
+                )
+                path.endsWith("/pathfinder/v2/query") -> respond(
+                    content = """
+                        {
+                          "data": {
+                            "playlistV2": {
+                              "content": {
+                                "totalCount": 1,
+                                "items": [{
+                                  "itemV2": {
+                                    "data": {
+                                      "uri": "spotify:track:4uLU6hMCjMI75M1A2tKUQC",
+                                      "name": "Sample Song",
+                                      "duration": { "totalMilliseconds": 213000 },
+                                      "artists": { "items": [{ "profile": { "name": "Demo Artist" } }] },
+                                      "albumOfTrack": { "name": "Demo Album" }
+                                    }
+                                  }
+                                }]
+                              }
+                            }
+                          }
+                        }
+                    """.trimIndent(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                else -> respond(ByteArray(0), status = HttpStatusCode.NotFound)
+            }
+        }
+        val client = SpotifyConnectClient(HttpClient(engine), { 1_700_000_000_000L }, { logs += it })
+        var askedLength = 0
+        val session = client.signInWithEmail("listener@example.com") { len ->
+            askedLength = len
+            "123456"
+        }
+        assertEquals(6, askedLength)
+        assertEquals("anant_id", session.username)
+        assertEquals("Anant Display", session.profile.displayName)
+        assertTrue(logs.none { it.contains("listener@example.com") || it.contains("123456") || it.contains("access_tok_secret") })
+
+        val (_, playlists) = client.listPlaylists(session)
+        assertEquals(1, playlists.size)
+        assertEquals("Daily Drive", playlists.first().title)
+
+        val (_, tracks) = client.fetchPlaylistTracks(session, "37i9dQZF1DXcBWIGoYBM5M")
+        assertEquals(1, tracks.size)
+        assertEquals("Spotify", tracks.first().provider)
+        assertEquals("via YouTube", tracks.first().credit?.license)
     }
 
     @Test
@@ -128,139 +308,12 @@ class PlaylistImportTest {
         )
         val client = YouTubeLibraryClient(HttpClient(engine), { 1_700_000_000_000L }) { logs += it }
         val playlists = client.listPlaylists(session)
-        assertEquals(1, calls) // Properly breaks when continuation is null.
+        assertEquals(1, calls)
         assertTrue(playlists.any { it.id == "LM" && it.title == "Liked Music" })
         val custom = playlists.first { it.id == "PLabcdef12345" }
         assertEquals("Late Night", custom.title)
         assertEquals(12, custom.trackCount)
         assertTrue(logs.none { it.contains("secret_cookie_value") })
-    }
-
-    @Test
-    fun spotifyAuthStoreEncryptsAndRecoversCleanly() {
-        val dir = Files.createTempDirectory("orphic-spotify-auth").toFile()
-        try {
-            val file = File(dir, "spotify_session.bin")
-            val store = SpotifyAuthStore(file, ImportTestCipher())
-            val session = SpotifySession(
-                spDcCookie = "super_secret_sp_dc_value",
-                accessToken = "super_secret_access_token",
-                expiresAtMs = 9_999_999L,
-                profile = SpotifyAccountProfile("Anant", "anant_user", 10L),
-            )
-            store.save(session)
-            val rawText = file.readBytes().toString(Charsets.UTF_8)
-            assertFalse(rawText.contains("super_secret_access_token"))
-            assertFalse(rawText.contains("super_secret_sp_dc_value"))
-            assertEquals(session, store.load())
-
-            file.writeBytes(byteArrayOf(0x09, 0x08))
-            assertNull(store.load())
-            assertFalse(file.exists())
-        } finally {
-            dir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun spotifyConnectClientVerifiesSpDcAndRejectsAnonymousToken() = runBlocking {
-        val logs = mutableListOf<String>()
-        var anonymous = false
-        val engine = MockEngine { request ->
-            val path = request.url.encodedPath
-            val body = when {
-                path.endsWith("/api/server-time") -> """{"serverTime": 1700000000}"""
-                path.endsWith("/api/token") -> {
-                    assertEquals("sp_dc=secret_sp_dc_123", request.headers[HttpHeaders.Cookie])
-                    """{"accessToken":"user_tok","accessTokenExpirationTimestampMs":1800000000000,"isAnonymous":$anonymous}"""
-                }
-                path.endsWith("/v1/me") -> """{"id":"anant_id","display_name":"Anant"}"""
-                else -> "{}"
-            }
-            respond(
-                content = body,
-                status = HttpStatusCode.OK,
-                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
-            )
-        }
-        val client = SpotifyConnectClient(
-            http = HttpClient(engine),
-            now = { 1_700_000_000_000L },
-            diagnostics = { logs += it },
-            totpProvider = { 1 to "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" },
-        )
-
-        val verified = client.verifySession("sp_t=foo; sp_dc=secret_sp_dc_123")
-        assertTrue(verified is SpotifyVerificationResult.Verified)
-        assertEquals("Anant", verified.session.profile.displayName)
-        assertEquals("secret_sp_dc_123", verified.session.spDcCookie)
-
-        anonymous = true
-        val rejected = client.verifySession("sp_dc=secret_sp_dc_123")
-        assertTrue(rejected is SpotifyVerificationResult.Rejected)
-
-        assertTrue(logs.none { it.contains("secret_sp_dc_123") || it.contains("user_tok") })
-    }
-
-    @Test
-    fun spotifyConnectClientFetchesPlaylistsAndTracksWithProvenance() = runBlocking {
-        var apiCalls = 0
-        val engine = MockEngine { request ->
-            apiCalls++
-            val path = request.url.encodedPath
-            val body = when {
-                path.endsWith("/me/playlists") -> """
-                    {
-                      "items": [{
-                        "id": "37i9dQZF1DXcBWIGoYBM5M",
-                        "name": "Focus Mix",
-                        "owner": { "display_name": "Anant" },
-                        "tracks": { "total": 1 },
-                        "images": [{ "url": "https://i.scdn.co/image/cover", "width": 640 }]
-                      }],
-                      "next": null
-                    }
-                """.trimIndent()
-                path.contains("/playlists/37i9dQZF1DXcBWIGoYBM5M/tracks") -> """
-                    {
-                      "items": [{
-                        "track": {
-                          "type": "track",
-                          "is_local": false,
-                          "id": "4uLU6hMCjMI75M1A2tKUQC",
-                          "name": "Sample Song",
-                          "duration_ms": 213000,
-                          "artists": [{ "name": "Demo Artist" }],
-                          "album": { "name": "Demo Album", "images": [{ "url": "https://i.scdn.co/image/a", "width": 300 }] }
-                        }
-                      }],
-                      "next": null
-                    }
-                """.trimIndent()
-                else -> "{}"
-            }
-            respond(
-                content = body,
-                status = HttpStatusCode.OK,
-                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
-            )
-        }
-        val session = SpotifySession(
-            spDcCookie = "sp_dc_tok",
-            accessToken = "tok123",
-            expiresAtMs = 1_800_000_000_000L,
-            profile = SpotifyAccountProfile("Anant", "anant_id"),
-        )
-        val client = SpotifyConnectClient(HttpClient(engine), { 1_700_000_000_000L })
-        val (_, playlists) = client.listPlaylists(session)
-        assertEquals(1, playlists.size)
-        assertEquals("Focus Mix", playlists.first().title)
-
-        val (_, tracks) = client.fetchPlaylistTracks(session, "37i9dQZF1DXcBWIGoYBM5M")
-        assertEquals(1, tracks.size)
-        assertEquals("Spotify", tracks.first().provider)
-        assertEquals("via YouTube", tracks.first().credit?.license)
-        assertEquals(2, apiCalls) // Stops after single page when next is null.
     }
 
     @Test

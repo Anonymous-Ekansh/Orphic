@@ -174,45 +174,23 @@ data class SpotifyAccountProfile(
     val connectedAtMs: Long = 0L,
 )
 
-/** Secret Spotify web-player session encrypted separately in `spotify_session.bin`. */
+/** Secret Spotify native credential session encrypted separately in `spotify_session.bin`. */
 @Serializable
 data class SpotifySession(
-    val spDcCookie: String,
+    val username: String,
+    val storedCredentialBase64: String,
     val accessToken: String,
     val expiresAtMs: Long,
+    val deviceId: String,
     val profile: SpotifyAccountProfile,
 )
 
-/** Pure-Kotlin cookie and navigation helpers for Spotify direct WebView sign-in. */
-object SpotifyCookieTools {
-    /** Extracts a non-blank `sp_dc` session cookie value from one or more `Cookie` headers. */
-    fun extractSpDc(headers: Iterable<String>): String? {
-        val merged = CookieTools.merge(headers)
-        return merged["sp_dc"]?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
-    }
-
-    /** Formats a minimal cookie header carrying only `sp_dc`. */
-    fun formatSpDcHeader(spDcValue: String): String = "sp_dc=${spDcValue.trim()}"
-
-    /** True when the raw cookie string contains a valid `sp_dc` token. */
-    fun hasSpDc(cookieHeader: String?): Boolean =
-        !cookieHeader.isNullOrBlank() && extractSpDc(listOf(cookieHeader)) != null
-
-    /** Restricts WebView sign-in navigation to HTTPS Spotify and supported SSO providers. */
-    fun isAllowedSignInHost(host: String?): Boolean {
-        val normalized = host?.trim()?.lowercase()?.removeSuffix(".") ?: return false
-        return normalized == "spotify.com" ||
-            normalized.endsWith(".spotify.com") ||
-            normalized == "accounts.google.com" ||
-            normalized.endsWith(".google.com") ||
-            normalized == "appleid.apple.com"
-    }
-}
-
-/** Public Spotify connection state exposed to Compose UI. Never exposes cookies or tokens. */
+/** Public Spotify connection state exposed to Compose UI. Never exposes credentials or tokens. */
 sealed interface SpotifyAuthState {
     data object Disconnected : SpotifyAuthState
-    data object Connecting : SpotifyAuthState
+    data object SendingCode : SpotifyAuthState
+    data class AwaitingCode(val email: String, val codeLength: Int, val error: String? = null) : SpotifyAuthState
+    data object VerifyingCode : SpotifyAuthState
     data class Connected(val profile: SpotifyAccountProfile) : SpotifyAuthState
     data class Failed(val reason: String) : SpotifyAuthState
 }
