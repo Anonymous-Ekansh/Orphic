@@ -524,7 +524,7 @@ import org.aura.core.*
                 }
             }
         }
-        if (!feed.loading && feed.notice == null && feed.tracks.isEmpty() && feed.collections.isEmpty()) item {
+        if ((landing || title != null || feed.query.isNotBlank() || feed.source != null) && !feed.loading && feed.notice == null && feed.tracks.isEmpty() && feed.collections.isEmpty()) item {
             Empty(
                 if (landing) Glyph.Bars else Glyph.Search,
                 if (feed.query.isBlank()) "Find your sound" else "No matches",

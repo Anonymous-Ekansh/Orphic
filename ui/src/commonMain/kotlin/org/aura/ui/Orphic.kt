@@ -47,6 +47,14 @@ internal class Actions(
 internal val LocalActions = staticCompositionLocalOf<Actions> { error("No player") }
 internal val LocalBottomPadding = staticCompositionLocalOf { 96.dp }
 
+class BrowsePage(
+    val feed: Feed,
+    val more: () -> Unit,
+    val open: (MusicCollection) -> Unit,
+    val back: () -> Unit,
+    val retry: () -> Unit,
+)
+
 @Composable
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 fun Orphic(
@@ -56,16 +64,12 @@ fun Orphic(
     motionAllowed: Boolean,
     sleepTimer: SleepTimer,
     setSleepTimer: (SleepTimer) -> Unit,
-    home: () -> Unit,
-    retry: () -> Unit,
-    feed: Feed,
+    home: BrowsePage,
+    results: BrowsePage,
     sources: List<String>,
     selectSource: (String?) -> Unit,
     selectFilter: (SearchFilter) -> Unit,
     search: (String) -> Unit,
-    moreResults: () -> Unit,
-    openCollection: (MusicCollection) -> Unit,
-    closeCollection: () -> Unit,
     library: Page,
     state: Playback,
     engine: AudioEngine,
@@ -111,12 +115,9 @@ fun Orphic(
         focus.clearFocus()
         expanded = false
         settings = false
-        if (target == Tab.Search && tab == Tab.Home && feed.heading != null) home()
-        if (target == Tab.Home && (feed.heading != null || feed.query.isNotEmpty() || feed.source != null ||
-                feed.filter != SearchFilter.Songs)
-        ) home()
         tab = target
     }
+    val activePage = if (tab == Tab.Home) home else results
     val full = expanded && state.current != null
     val hasMini = state.current != null
     val bottomClearance = when {
@@ -126,11 +127,11 @@ fun Orphic(
         else -> 96.dp
     }
     val effectiveMotion = motionAllowed && listening.motionMode == MotionMode.System
-    BackHandler(full || settings || feed.heading != null || tab != Tab.Home) {
+    BackHandler(full || settings || activePage.feed.heading != null || tab != Tab.Home) {
         when {
             full -> expanded = false
             settings -> settings = false
-            feed.heading != null && (tab == Tab.Home || tab == Tab.Search) -> closeCollection()
+            activePage.feed.heading != null && (tab == Tab.Home || tab == Tab.Search) -> activePage.back()
             else -> navigate(Tab.Home)
         }
     }
@@ -190,11 +191,15 @@ fun Orphic(
                                     if (page == null) Settings(darkTheme, effectiveMotion, state.current, state.signal, { preferences = true }) { settings = false }
                                     else screens.SaveableStateProvider(page.name) {
                                         when (page) {
-                                            Tab.Home, Tab.Search -> Discover(
-                                                page == Tab.Home, feed, sources, selectSource, selectFilter,
-                                                search, moreResults, openCollection, closeCollection,
-                                                state.current, { settings = true }, retry, picks, retryPicks, reselect, { replay = true },
-                                            )
+                                            Tab.Home, Tab.Search -> {
+                                                val browser = if (page == Tab.Home) home else results
+                                                Discover(
+                                                    page == Tab.Home, browser.feed, sources, selectSource, selectFilter,
+                                                    search, browser.more, browser.open, browser.back,
+                                                    state.current, { settings = true }, browser.retry, picks, retryPicks,
+                                                    reselect, { replay = true },
+                                                )
+                                            }
                                             Tab.Library -> Library(library, state.current, add, more, { settings = true }, { queue = true }, reselect)
                                         }
                                     }
@@ -223,8 +228,8 @@ fun Orphic(
                                                 selected = tab,
                                                 onSelect = { target ->
                                                     if (target == tab) reselect++
-                                                    if (target == Tab.Search && tab == target && feed.heading != null) {
-                                                        closeCollection()
+                                                    if (target != Tab.Library && tab == target && activePage.feed.heading != null) {
+                                                        activePage.back()
                                                     } else navigate(target)
                                                 },
                                             )
