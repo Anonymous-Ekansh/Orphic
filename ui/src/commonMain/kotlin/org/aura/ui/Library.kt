@@ -15,6 +15,9 @@ import androidx.compose.ui.*
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
@@ -323,26 +326,65 @@ import kotlinx.coroutines.launch
     }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun RowScope.LibraryShortcut(name: String, count: Int, more: Boolean, mark: Mark, open: () -> Unit) {
+    val p = O
+    val color = if (mark == Mark.Heart) Color(0xffff89af) else Color(0xff8ad9ff)
+    val fill = lerp(p.panel, color, if (p.dark) .13f else .25f)
+    Column(Modifier.weight(1f).clip(EdgeCover).background(fill).pressScale(onClick = open)
+        .drawBehind {
+            val cell = 4.dp.toPx()
+            for (y in 0..9) for (x in 0..13) {
+                if ((x * 17 + y * 3) % 11 > 10 - x / 2 - y) {
+                    drawRect(color.copy(alpha = .42f), Offset(size.width - (x + 1) * cell, y * cell),
+                        Size(cell, cell))
+                }
+            }
+        }.padding(horizontal = 15.dp, vertical = 13.dp)) {
+        PixelMark(mark, if (p.dark) color else p.ink, 25.dp)
+        Spacer(Modifier.height(12.dp))
+        Text(name, color = p.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Label(if (more) count.toString() + "+ tracks" else plural(count, "track"),
+            modifier = Modifier.padding(top = 2.dp), tabular = true)
+    }
+}
+
+private val categories = listOf("Playlists", "Artists", "Albums", "Recent")
+
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable internal fun Library(page: Page, current: Track?, add: () -> Unit, more: () -> Unit, settings: () -> Unit, queue: () -> Unit, reselect: Int) {
     val p = O
     val a = LocalActions.current
     val bottomPad = LocalBottomPadding.current
-    var section by rememberSaveable { mutableStateOf("Overview") }
+    var category by rememberSaveable {
+        mutableStateOf(if (a.saved.playlists.isEmpty() && a.saved.recent.isNotEmpty()) "Recent" else "Playlists")
+    }
+    var shortcut by rememberSaveable { mutableStateOf<String?>(null) }
+    val section = shortcut ?: category
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     val list = a.saved.playlists.find { it.name == opened }
     var group by rememberSaveable { mutableStateOf<String?>(null) }
+    val root = shortcut == null && list == null && group == null
+    fun backToLibrary() {
+        group = null
+        opened = null
+        shortcut = null
+    }
     var sorting by remember { mutableStateOf(false) }
-    val groups = remember(section, page.tracks, a.saved.favourites, a.saved.playlists) {
-        val saved = (page.tracks + a.saved.favourites + a.saved.playlists.flatMap { it.tracks })
+    val grouped = section == "Artists" || section == "Albums"
+    val saved = remember(page.tracks, a.saved.favourites, a.saved.playlists) {
+        (page.tracks + a.saved.favourites + a.saved.playlists.flatMap { it.tracks })
             .distinctBy { it.provider to it.id }
+    }
+    val groups = remember(section, saved) {
         when (section) {
             "Artists" -> saved.groupBy { it.artist.name }
             "Albums" -> saved.filter { it.album != null }.groupBy { it.album!!.title + " · " + it.artist.name }
             else -> emptyMap()
         }
     }
-    val grouped = section == "Artists" || section == "Albums"
+    val names = remember(groups) { groups.keys.sortedBy { it.lowercase() } }
+    val grid = (LocalWindowInfo.current.containerSize.width / LocalDensity.current.density / 160).toInt().coerceIn(2, 4)
     if (sorting) OptionSheet("Sort by", LibrarySort.entries.map { it to it.label }, a.saved.librarySort,
         onSelect = { mode -> a.change { it.copy(librarySort = mode) } }, onDismiss = { sorting = false })
     var confirm by remember { mutableStateOf(false) }
@@ -350,13 +392,7 @@ import kotlinx.coroutines.launch
     var renameText by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
-    BackHandler(section != "Overview") {
-        when {
-            list != null -> opened = null
-            group != null -> group = null
-            else -> section = "Overview"
-        }
-    }
+    BackHandler(!root, ::backToLibrary)
     if (renaming && list != null) {
         val trimmed = renameText.trim()
         val valid = trimmed.isNotEmpty() && trimmed != list.name && a.saved.playlists.none { it.name == trimmed }
@@ -443,6 +479,7 @@ import kotlinx.coroutines.launch
             confirmButton = {
                 TextButton({
                     a.change { it.copy(playlists = it.playlists + Playlist(trimmed, emptyList())) }
+                    category = "Playlists"
                     creating = false
                     newName = ""
                 }, enabled = valid) {
@@ -458,219 +495,176 @@ import kotlinx.coroutines.launch
         else -> page.tracks
     }
     val tracks = remember(rawTracks, a.saved.librarySort) { rawTracks.sortedByMode(a.saved.librarySort) }
-    val overview = rememberLazyListState()
+    val rootScroll = categories.associateWith { key(it) { rememberLazyListState() } }
     val motion = LocalMotion.current
     var lastTap by remember { mutableIntStateOf(reselect) }
     LaunchedEffect(reselect) {
         if (lastTap == reselect) return@LaunchedEffect
         lastTap = reselect
-        opened = null
-        group = null
-        section = "Overview"
-        if (motion && overview.firstVisibleItemIndex < 7) overview.animateScrollToItem(0) else overview.scrollToItem(0)
+        backToLibrary()
+        val scroll = rootScroll.getValue(category)
+        if (motion && scroll.firstVisibleItemIndex < 7) scroll.animateScrollToItem(0) else scroll.scrollToItem(0)
     }
-    key(section, opened, group) {
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            state = if (section == "Overview") overview else rememberLazyListState(),
-            contentPadding = PaddingValues(start = Gut, end = Gut, top = 12.dp, bottom = bottomPad),
-        ) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (section != "Overview") Tool(Glyph.Back, "Back") {
-                        if (list != null || group != null) { opened = null; group = null }
-                        else section = "Overview"
-                    }
-                    Heading(if (list != null) "Playlist" else if (group != null) section.dropLast(1) else if (section == "Overview") "Library" else section, if (section == "Overview") 32 else 23, Modifier.weight(1f))
-                    when {
-                        list != null -> {
-                            Tool(Glyph.Edit, "Rename playlist", p.ink, 19.dp) {
-                                renameText = list.name
-                                renaming = true
-                            }
-                            Tool(Glyph.Trash, "Delete playlist", p.sub, 19.dp) { confirm = true }
-                        }
-                        group != null -> Unit
-                        section == "Local" -> Box(
-                            Modifier
-                                .pressScale(target = 0.96f, onClick = add)
-                                .surfacePanel(SegmentPos.Single, shape = EdgePill)
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Symbol(Glyph.Add, tint = p.limeInk, size = 16.dp)
-                                Spacer(Modifier.width(5.dp))
-                                Text("Add", color = p.limeInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            }
-                        }
-                        section == "Playlists" -> Box(
-                            Modifier
-                                .pressScale(target = 0.96f) { creating = true }
-                                .surfacePanel(SegmentPos.Single, shape = EdgePill)
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Symbol(Glyph.Add, tint = p.limeInk, size = 16.dp)
-                                Spacer(Modifier.width(5.dp))
-                                Text("New", color = p.limeInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                            }
-                        }
-                        else -> Tool(Glyph.Queue, "Queue", action = queue)
-                    }
-                    if (list == null && group == null) Tool(Glyph.Gear, "Settings", action = settings)
-                }
-                val detail = list?.name ?: group
-                if (detail != null) {
-                    CollectionHero(detail, tracks.firstOrNull()?.artwork, plural(tracks.size, "track"), section == "Artists", list)
-                } else if (section != "Overview") {
-                    Spacer(Modifier.height(10.dp))
-                    Choices(listOf("Overview", "Playlists", "Artists", "Albums", "Local", "Favourites", "Recent"), section) { section = it }
-                }
-                if (section == "Overview") {
-                    val destinations = listOf(
-                        "Favourites" to Glyph.Saved, "Recent" to Glyph.History,
-                        "Artists" to Glyph.Volume, "Albums" to Glyph.CardView,
-                        "Playlists" to Glyph.Library, "Local" to Glyph.Folder,
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    destinations.chunked(2).forEach { pair ->
-                        Row(Modifier.padding(bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            pair.forEach { (name, icon) ->
-                                Row(Modifier.weight(1f).clip(Edge).background(p.panelFill)
-                                    .pressScale { section = name }.heightIn(min = 56.dp).padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Symbol(icon, tint = if (name == "Favourites") p.limeInk else p.sub, size = 19.dp)
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(if (name == "Local") "On device" else name, color = p.ink, fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                    if (a.saved.playlists.isNotEmpty()) {
-                        Section("Your playlists", "New") { creating = true }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(a.saved.playlists, key = { it.name }) { playlist ->
-                                Column(Modifier.width(132.dp).pressScale {
-                                    section = "Playlists"
-                                    opened = playlist.name
-                                }) {
-                                    PlaylistArt(playlist, Modifier.size(132.dp))
-                                    Text(playlist.name, Modifier.padding(top = 8.dp), color = p.ink,
-                                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Label(plural(playlist.tracks.size, "track"))
-                                }
-                            }
-                        }
-                    }
-                    if (a.saved.recent.isNotEmpty()) {
-                        Section("Recently played", "View all") { section = "Recent" }
-                    } else Section("On this device", "Add audio", add)
-                } else if ((detail != null || !grouped && section != "Playlists") && tracks.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        tracks.firstOrNull { it.availability != Availability.MetadataOnly }?.let { first ->
-                            PlayButton { a.engine.play(Playlist(detail ?: section, tracks), first) }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        TextButton({ sorting = true }) { Text("Sort by · " + a.saved.librarySort.label, color = p.sub) }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-            if (section == "Overview" && a.saved.recent.isNotEmpty()) {
-                items(a.saved.recent.take(5)) { track ->
-                    TrackRow(track, track.sameAs(current), {
-                        a.engine.play(Playlist("Recent", a.saved.recent), track)
-                    })
-                }
-                return@LazyColumn
-            }
-            if (grouped && group == null) {
-                if (groups.isEmpty()) item { Empty(Glyph.Library, "No saved " + section.lowercase(), "Import music or save songs with " + section.dropLast(1).lowercase() + " information.") }
-                val names = groups.keys.sortedBy { it.lowercase() }
-                if (section == "Albums") {
-                    items(names.chunked(2)) { pair ->
-                        Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            pair.forEach { name ->
-                                val track = groups.getValue(name).first()
-                                Column(Modifier.weight(1f).pressScale { group = name }) {
-                                    Cover(track, Modifier.fillMaxWidth().aspectRatio(1f), EdgeCover)
-                                    Text(track.album?.title ?: name, Modifier.padding(top = 9.dp), fontWeight = FontWeight.SemiBold,
-                                        color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Label(track.artist.name)
-                                }
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                } else items(names, key = { it }) { name ->
-                    val members = groups.getValue(name)
-                    Row(Modifier.fillMaxWidth().pressScale { group = name }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Cover(members.first(), Modifier.size(58.dp), if (section == "Artists") RoundedCornerShape(50) else Edge)
-                        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                            Text(name, color = p.ink, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Label(plural(members.size, "track"))
-                        }
-                        Symbol(Glyph.Right, tint = p.sub, size = 18.dp)
-                    }
-                }
-                if (page.next != null) item { TextButton(more) { Text("Load more local music", color = p.limeInk) } }
-                return@LazyColumn
-            }
-            if (section == "Playlists" && list == null) {
-                if (a.saved.playlists.isEmpty()) item {
-                    Empty(
-                        Glyph.Library,
-                        "Your first playlist",
-                        "Create a playlist here or from any song’s menu.",
-                        "New playlist",
-                    ) { creating = true }
-                }
-                itemsIndexed(a.saved.playlists, key = { _, pl -> pl.name }) { idx, pl ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .pressScale(target = 0.98f) { opened = pl.name }
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PlaylistArt(pl, Modifier.size(60.dp))
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(pl.name, color = p.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Label(plural(pl.tracks.size, "track"), p.sub, Modifier.padding(top = 2.dp), tabular = true)
-                        }
-                        Symbol(Glyph.Right, tint = p.sub, size = 18.dp)
-                    }
-                    if (idx < a.saved.playlists.lastIndex) Spacer(Modifier.height(SegmentGap))
-                }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = if (root) Gut else 6.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (root) {
+                BrowseTitle("Library", Mark.Stack, Modifier.weight(1f))
+                Tool(Glyph.Queue, "Queue", action = queue)
+                Tool(Glyph.Gear, "Settings", action = settings)
             } else {
-                if (tracks.isEmpty()) item {
-                    when {
-                        list != null -> Empty(Glyph.Library, "Empty playlist", "Add songs from their track menus.")
-                        section == "Local" || section == "Overview" -> Empty(Glyph.Folder, "Your music lives here", "Import audio files stored on this device.", "Add audio", add)
-                        section == "Favourites" -> Empty(Glyph.Heart, "No favourites yet", "Tap the heart on a song to save it here.")
-                        else -> Empty(Glyph.History, "No listening history", "Tracks you play will appear here.")
+                Tool(Glyph.Back, "Back", action = ::backToLibrary)
+                Heading(when {
+                    list != null -> "Playlist"
+                    group != null -> section.dropLast(1)
+                    section == "Local" -> "On device"
+                    else -> section
+                }, 23, Modifier.weight(1f))
+                if (list != null) {
+                    Tool(Glyph.Edit, "Rename playlist", p.ink, 19.dp) {
+                        renameText = list.name
+                        renaming = true
+                    }
+                    Tool(Glyph.Trash, "Delete playlist", p.sub, 19.dp) { confirm = true }
+                } else if (section == "Local") {
+                    TextButton(add) { Text("Add audio", color = p.limeInk) }
+                }
+            }
+        }
+        key(shortcut, opened, group) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = if (root) rootScroll.getValue(category) else rememberLazyListState(),
+                contentPadding = PaddingValues(start = Gut, end = Gut, bottom = bottomPad),
+            ) {
+                if (root) {
+                    item(key = "shortcuts") {
+                        Row(Modifier.padding(top = 10.dp, bottom = 16.dp).height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LibraryShortcut("Favourites", a.saved.favourites.size, false, Mark.Heart) { shortcut = "Favourites" }
+                            LibraryShortcut("On device", page.tracks.size, page.next != null, Mark.Folder) { shortcut = "Local" }
+                        }
+                    }
+                    stickyHeader(key = "categories") {
+                        Column(Modifier.fillMaxWidth().background(p.bg)) {
+                            BrowseTabs(categories, category) { category = it }
+                            HorizontalDivider(color = p.hairline)
+                        }
                     }
                 }
-                itemsIndexed(tracks, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
-                    TrackRow(
-                        t,
-                        t.sameAs(current),
-                        { a.engine.play(Playlist(list?.name ?: group ?: section, tracks), t) },
-                        list?.name,
-                        pos = segmentPos(idx, tracks.size),
-                    )
-                    if (idx < tracks.lastIndex) Spacer(Modifier.height(SegmentGap))
+                item {
+                    val detail = list?.name ?: group
+                    if (detail != null) {
+                        CollectionHero(detail, tracks.firstOrNull()?.artwork, plural(tracks.size, "track"), section == "Artists", list)
+                    }
+                    if (section == "Playlists" && list == null && a.saved.playlists.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Label(plural(a.saved.playlists.size, "playlist"), modifier = Modifier.weight(1f))
+                            TextButton({ creating = true }) {
+                                Symbol(Glyph.Add, tint = p.limeInk, size = 17.dp)
+                                Text("New playlist", Modifier.padding(start = 6.dp), color = p.limeInk)
+                            }
+                        }
+                    } else if ((detail != null || !grouped && section != "Playlists") && tracks.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            tracks.firstOrNull { it.availability != Availability.MetadataOnly }?.let { first ->
+                                PlayButton { a.engine.play(Playlist(detail ?: section, tracks), first) }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            TextButton({ sorting = true }) { Text("Sort by · " + a.saved.librarySort.label, color = p.sub) }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
-                if ((section == "Local" || section == "Overview") && page.next != null) item {
-                    Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
-                        Box(
+                if (grouped && group == null) {
+                    if (groups.isEmpty()) item { Empty(Glyph.Library, "No saved " + section.lowercase(), "Import music or save songs with " + section.dropLast(1).lowercase() + " information.") }
+                    if (section == "Albums") {
+                        items(names.chunked(grid)) { pair ->
+                            Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                pair.forEach { name ->
+                                    val track = groups.getValue(name).first()
+                                    Column(Modifier.weight(1f).pressScale { group = name }) {
+                                        Cover(track, Modifier.fillMaxWidth().aspectRatio(1f), EdgeCover)
+                                        Text(track.album?.title ?: name, Modifier.padding(top = 9.dp), fontWeight = FontWeight.SemiBold,
+                                            color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Label(track.artist.name)
+                                    }
+                                }
+                                repeat(grid - pair.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    } else items(names, key = { "artist:" + it }) { name ->
+                        val members = groups.getValue(name)
+                        Row(Modifier.fillMaxWidth().pressScale { group = name }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Cover(members.first(), Modifier.size(58.dp), if (section == "Artists") RoundedCornerShape(50) else Edge)
+                            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                                Text(name, color = p.ink, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Label(plural(members.size, "track"))
+                            }
+                            Symbol(Glyph.Right, tint = p.sub, size = 18.dp)
+                        }
+                    }
+                    if (page.next != null) item { TextButton(more) { Text("Load more local music", color = p.limeInk) } }
+                    return@LazyColumn
+                }
+                if (section == "Playlists" && list == null) {
+                    if (a.saved.playlists.isEmpty()) item {
+                        Empty(
+                            Glyph.Library,
+                            "Your first playlist",
+                            "Create a playlist here or from any song’s menu.",
+                            "New playlist",
+                        ) { creating = true }
+                    }
+                    itemsIndexed(a.saved.playlists, key = { _, pl -> "playlist:" + pl.name }) { idx, pl ->
+                        Row(
                             Modifier
-                                .pressScale(onClick = more)
-                                .surfacePanel(SegmentPos.Single, shape = EdgePill)
-                                .padding(horizontal = 18.dp, vertical = 9.dp),
+                                .fillMaxWidth()
+                                .pressScale(target = 0.98f) { opened = pl.name }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Load more", color = p.limeInk, fontWeight = FontWeight.SemiBold)
+                            PlaylistArt(pl, Modifier.size(68.dp))
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text(pl.name, color = p.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Label(plural(pl.tracks.size, "track"), p.sub, Modifier.padding(top = 2.dp), tabular = true)
+                            }
+                            val first = pl.tracks.firstOrNull { it.availability != Availability.MetadataOnly }
+                            if (first != null) Tool(Glyph.Play, "Play " + pl.name, p.ink, 21.dp) {
+                                a.engine.play(pl, first)
+                            } else Symbol(Glyph.Right, tint = p.sub, size = 18.dp)
+                        }
+                        if (idx < a.saved.playlists.lastIndex) Spacer(Modifier.height(SegmentGap))
+                    }
+                } else {
+                    if (tracks.isEmpty()) item {
+                        when {
+                            list != null -> Empty(Glyph.Library, "Empty playlist", "Add songs from their track menus.")
+                            section == "Local" -> Empty(Glyph.Folder, "Your music lives here", "Import audio files stored on this device.", "Add audio", add)
+                            section == "Favourites" -> Empty(Glyph.Heart, "No favourites yet", "Tap the heart on a song to save it here.")
+                            else -> Empty(Glyph.History, "No listening history", "Tracks you play will appear here.")
+                        }
+                    }
+                    itemsIndexed(tracks, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
+                        TrackRow(
+                            t,
+                            t.sameAs(current),
+                            { a.engine.play(Playlist(list?.name ?: group ?: section, tracks), t) },
+                            list?.name,
+                            pos = segmentPos(idx, tracks.size),
+                        )
+                        if (idx < tracks.lastIndex) Spacer(Modifier.height(SegmentGap))
+                    }
+                    if (section == "Local" && page.next != null) item {
+                        Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
+                            Box(
+                                Modifier
+                                    .pressScale(onClick = more)
+                                    .surfacePanel(SegmentPos.Single, shape = EdgePill)
+                                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                            ) {
+                                Text("Load more", color = p.limeInk, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 }

@@ -30,44 +30,36 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.aura.core.*
 
-@Composable internal fun Choices(labels: List<String>, current: String, select: (String) -> Unit) {
+@Composable
+internal fun BrowseTabs(labels: List<String>, current: String, select: (String) -> Unit) {
+    val motion = LocalMotion.current
     val p = O
-    val compact = LocalWindowInfo.current.containerSize.width / LocalDensity.current.density < 360
-    val list = rememberLazyListState()
+    val tabs = rememberLazyListState()
     LaunchedEffect(current) {
         val index = labels.indexOf(current)
-        if (index >= 0 && list.layoutInfo.visibleItemsInfo.none {
-                it.index == index && it.offset + it.size <= list.layoutInfo.viewportEndOffset
-            }
-        ) {
-            list.scrollToItem(index)
+        if (index < 0) return@LaunchedEffect
+        val visible = tabs.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+        if (visible == null || visible.offset < 0 || visible.offset + visible.size > tabs.layoutInfo.viewportEndOffset) {
+            if (motion) tabs.animateScrollToItem(index) else tabs.scrollToItem(index)
         }
     }
-    LazyRow(state = list, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        items(labels) { label ->
+    LazyRow(Modifier.fillMaxWidth(), state = tabs, horizontalArrangement = Arrangement.SpaceBetween) {
+        items(labels, key = { it }) { label ->
             val selected = label == current
-            val bg by animateColorAsState(
-                if (selected) p.ink else p.panelFill,
-                tween(if (LocalMotion.current) 180 else 0),
-                label = "chipBg",
-            )
-            Box(
-                Modifier
-                    .heightIn(min = 44.dp)
-                    .selectable(selected, role = Role.Tab) { select(label) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label,
-                    Modifier
-                        .background(bg, EdgePill)
-                        .padding(horizontal = if (compact) 11.dp else 15.dp, vertical = 8.dp),
-                    color = if (selected) p.bg else p.sub,
-                    fontSize = if (compact) 12.sp else 13.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
+            val tint by animateColorAsState(if (selected) p.ink else p.sub,
+                tween(if (motion) 170 else 0), label = "filter")
+            val fraction by androidx.compose.animation.core.animateFloatAsState(if (selected) 1f else 0f,
+                tween(if (motion) 185 else 0), label = "filterAccent")
+            Column(Modifier.clip(EdgeSmall).selectable(selected, role = Role.Tab) {
+                if (!selected) select(label)
+            }.heightIn(min = 48.dp).padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center) {
+                Text(label, fontSize = 15.sp, color = tint, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Box(Modifier.size(22.dp, 4.dp).graphicsLayer {
+                    scaleX = fraction
+                    alpha = fraction
+                }.background(p.limeInk))
             }
         }
     }
@@ -216,20 +208,8 @@ private fun SearchHeader(
             }
         }
         if (feed.source != "Device") {
-            LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                items(SearchFilter.entries) { filter ->
-                    val selected = filter == feed.filter
-                    val tint by animateColorAsState(if (selected) p.ink else p.sub,
-                        tween(if (motion) 170 else 0), label = "filter")
-                    Column(Modifier.selectable(selected, role = Role.Tab) {
-                        if (!selected) selectFilter(filter)
-                    }.heightIn(min = 44.dp).padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center) {
-                        Text(filter.label, fontSize = 15.sp, color = tint, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        Box(Modifier.size(20.dp, 3.dp).background(if (selected) p.limeInk else Color.Transparent))
-                    }
-                }
+            BrowseTabs(SearchFilter.entries.map { it.label }, feed.filter.label) { selected ->
+                selectFilter(SearchFilter.entries.first { it.label == selected })
             }
         }
         val online = feed.source ?: "YouTube and Spotify"

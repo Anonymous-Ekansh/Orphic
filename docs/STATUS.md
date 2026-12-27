@@ -250,3 +250,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Search keeps the field, provider selection and privacy note visible. Category tabs, actionable history and original mood illustrations use real queries. Debug assembly only.
 
 - Home now has an artwork-tinted spotlight, pixel paging indicators, personalisation shortcuts and edge-to-edge shelves. Quick picks precede playlist discovery. Debug assembly only.
+
+- Favourites and local audio show counts at the top. Library tabs keep their own scroll positions, album grids adapt to width and playlist rows offer direct playback. No tests run.
