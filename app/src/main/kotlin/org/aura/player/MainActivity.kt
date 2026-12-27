@@ -198,8 +198,12 @@ class MainActivity : ComponentActivity() {
                 updateLabel = updateLabel,
                 onCheckUpdates = { model.checkUpdates(this@MainActivity) },
             )
-            OrphicOpening(ready = profileReady, animate = motionAllowed && listening.motionMode == MotionMode.System,
-                freshLaunch = freshLaunch, windowReady = windowReady)
+            OrphicOpening(
+                ready = profileReady,
+                animate = motionAllowed && listening.motionMode == MotionMode.System,
+                freshLaunch = freshLaunch,
+                windowReady = windowReady,
+            )
         }
     }
 
@@ -224,7 +228,6 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         unregisterReceiver(power)
         contentResolver.unregisterContentObserver(motion)
-        motionAllowed = false
         super.onStop()
     }
 

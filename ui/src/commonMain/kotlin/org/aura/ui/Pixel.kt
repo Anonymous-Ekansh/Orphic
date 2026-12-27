@@ -41,24 +41,29 @@ fun OrphicOpening(
     ready: Boolean,
     animate: Boolean,
     freshLaunch: Boolean,
-    windowReady: Boolean,
+    windowReady: Boolean = true,
     onFinish: () -> Unit = {},
 ) {
     var dismissed by rememberSaveable { mutableStateOf(!freshLaunch) }
-    if (ready && (dismissed || !animate)) {
-        if (!dismissed) LaunchedEffect(Unit) { dismissed = true; onFinish() }
-        return
-    }
-    val time = remember { Animatable(0f) }
+    if (dismissed) return
+    val time = remember { Animatable(if (animate) 0f else 0.72f) }
     val finish by rememberUpdatedState(onFinish)
-    LaunchedEffect(ready, windowReady, animate) {
-        if (ready && windowReady && animate) {
-            // Wait for the mounted screen to draw before advancing the intro.
-            withFrameNanos { }
+    LaunchedEffect(ready, animate) {
+        if (!ready) return@LaunchedEffect
+        // Wait for the first real rendered frame so the intro starts visibly on all OEM launchers
+        // instead of blocking indefinitely on onWindowFocusChanged quirks.
+        withFrameNanos { }
+        if (animate) {
+            delay(120)
             time.animateTo(1f, tween(1480, easing = LinearEasing))
-            dismissed = true
-            finish()
+        } else {
+            // Respect reduced-motion / battery-saver: show a calm static brand card briefly, no particle burst.
+            time.snapTo(0.76f)
+            delay(420)
+            time.animateTo(1f, tween(260, easing = LinearEasing))
         }
+        dismissed = true
+        finish()
     }
     Box(Modifier.fillMaxSize().zIndex(10f)
         .graphicsLayer { alpha = 1f - time.value.stage(.82f, 1f) }
@@ -66,23 +71,25 @@ fun OrphicOpening(
             interactionSource = remember { MutableInteractionSource() },
             indication = null, enabled = ready, onClickLabel = "Skip opening",
         ) { dismissed = true; finish() }, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val t = time.value
-            if (t > 0f) drawPulse(t)
+        if (animate) {
+            Canvas(Modifier.fillMaxSize()) {
+                val t = time.value
+                if (t > 0f) drawPulse(t)
+            }
         }
         Image(imageResource(Res.drawable.note), "Orphic", Modifier.size(192.dp).graphicsLayer {
             val settle = time.value.stage(.04f, .52f)
             translationY = -39.dp.toPx() * settle
             scaleX = 1f - .23f * settle + .24f * sin(settle * PI).toFloat()
             scaleY = scaleX
-            rotationZ = -9f * sin(2 * PI * settle).toFloat() * (1f - settle)
+            rotationZ = if (animate) -9f * sin(2 * PI * settle).toFloat() * (1f - settle) else 0f
         })
         val font = FontFamily(Font(Res.font.pixelifysans))
         Row(Modifier.offset(y = 42.dp).clearAndSetSemantics { }) {
             "orphic".forEachIndexed { i, letter ->
                 Text(letter.toString(), fontFamily = font, color = Color.White,
                     fontSize = 44.sp, lineHeight = 48.sp, modifier = Modifier.graphicsLayer {
-                        val enter = time.value.stage(.22f + i * .041f, .44f + i * .041f)
+                        val enter = if (animate) time.value.stage(.22f + i * .041f, .44f + i * .041f) else 1f
                         alpha = enter
                         translationY = (26f * (1f - enter) - 5f * sin(PI * enter).toFloat()).dp.toPx()
                         scaleY = .55f + enter * .45f
