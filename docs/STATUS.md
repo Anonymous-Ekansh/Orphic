@@ -1,8 +1,13 @@
 # Orphic Status
 
-Current build: **v0.6.0+** (`org.aura.player`), Android-first KMP (`shared`), Compose Multiplatform (`ui`), Media3 (`app`). JDK 17 toolchain, Android SDK 35.
+Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first KMP (`shared`), Compose Multiplatform (`ui`), Media3 (`app`). JDK 17 toolchain, Android SDK 35. Licensed under GPL-3.0 (`LICENSE`).
 
 ## Recent milestones
+
+### Chunked offline downloads & v0.7.0 release prep
+- **`OfflineDownloads.kt`, `Music.kt`, `Library.kt`, `Orphic.kt`, `MainActivity.kt`, `AuraApp.kt`:** Switched downloads from un-ranged single `GET` (vulnerable to CDN throttling/drops) to chunked `512 KB` HTTP `Range` requests with per-chunk retry, `Content-Range` total progress tracking, and `200 OK` fallback. Added live progress bars and dismissible failure notices directly inside **Library → On device**.
+- **License, Privacy & Version:** Added canonical root `LICENSE` (GPL-3.0), concise **Privacy** section in `README.md`, and bumped app version to `0.7.0` (`versionCode = 7`).
+- **Verification:** `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) passed with **103/103** deterministic tests.
 
 ### Offline downloads & clean system notification
 - **Notification:** Kept the single native Android `MediaStyle` transport card (Android 13–15 / ColorOS renders custom `RemoteViews` separately from SystemUI's media card). Frosted widget styling remains on the home-screen widgets (**Orphic Glass Bar 4×1** & **Orphic Poster 4×2**).

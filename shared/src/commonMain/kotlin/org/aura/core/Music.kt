@@ -169,10 +169,18 @@ interface AudioEngine {
 
 sealed interface DownloadState {
     data object Idle : DownloadState
-    data class Downloading(val progress: Int) : DownloadState
+    data class Downloading(val progress: Int, val title: String = "", val artist: String = "") : DownloadState
     data object Completed : DownloadState
-    data class Failed(val message: String) : DownloadState
+    data class Failed(val message: String, val title: String = "") : DownloadState
 }
 
 fun downloadKey(track: Track): String = "${track.provider}:${track.id}"
 fun Track.isDownloadedLocal(): Boolean = provider == "Device" && id.startsWith("file://")
+
+/** Parses total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-524287/3456789`). */
+fun parseContentRangeTotal(header: String?): Long {
+    if (header.isNullOrBlank()) return -1L
+    val slash = header.lastIndexOf('/')
+    if (slash < 0 || slash == header.lastIndex) return -1L
+    return header.substring(slash + 1).trim().toLongOrNull()?.takeIf { it > 0L } ?: -1L
+}

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,53 +14,46 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.aura.core.*
 import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * App-private offline downloader storing audio files inside `filesDir/downloads/`.
- * Downloaded tracks are registered directly in `DeviceLibrary` (`aura.db` `local_file`)
- * so they appear under Library -> On device and play offline with zero extra storage permissions.
+ *
+ * Uses chunked HTTP `Range` requests (`512 KB` per chunk) so CDN throttling never stalls
+ * downloads mid-way, retries transient chunk errors, commits atomically into
+ * `filesDir/downloads/`, and registers tracks directly in `DeviceLibrary` (`aura.db`).
  */
 class OfflineDownloads(
     context: Context,
-    private val httpClient: OkHttpClient,
+    baseClient: OkHttpClient,
     private val youtube: YouTubeProvider,
     private val spotify: SpotifyProvider,
     private val local: LocalAudio,
     private val artworkLoader: ArtworkLoader,
+    private val diagnostics: (String) -> Unit = {},
 ) {
+    private val httpClient: OkHttpClient = baseClient.newBuilder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
     private val dir = File(context.filesDir, "downloads").apply { mkdirs() }
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
     private val _states = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     val states: StateFlow<Map<String, DownloadState>> = _states.asStateFlow()
 
-    init {
-        refreshCompletedIndex()
-    }
-
-    /** Rebuilds the completed state map from existing files on disk after cold start. */
-    fun refreshCompletedIndex() {
-        val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") && !it.name.endsWith(".art") }
-            .orEmpty()
-        if (files.isEmpty()) return
-        // Files are named by `<sha256(provider:id)>.<ext>`; track UI checks both `states` and file existence.
-    }
-
     fun isDownloaded(track: Track): Boolean {
         if (track.isDownloadedLocal()) return runCatching { File(Uri.parse(track.id).path.orEmpty()).isFile }.getOrDefault(false)
         val stem = fileStem(downloadKey(track))
         return AUDIO_EXTENSIONS.any { ext -> File(dir, "$stem.$ext").isFile }
-    }
-
-    fun stateFor(track: Track): DownloadState {
-        val key = downloadKey(track)
-        _states.value[key]?.let { return it }
-        return if (isDownloaded(track)) DownloadState.Completed else DownloadState.Idle
     }
 
     fun count(): Int = dir.listFiles()
@@ -78,6 +72,12 @@ class OfflineDownloads(
         return if (files == 0) "No offline downloads" else "$files song${if (files == 1) "" else "s"} · $size"
     }
 
+    fun clearFailed(key: String) {
+        _states.update { map ->
+            if (map[key] is DownloadState.Failed) map - key else map
+        }
+    }
+
     suspend fun download(track: Track): Result<Track> {
         if (track.availability != Availability.Stream) {
             return Result.failure(IllegalStateException("Only online streams can be downloaded."))
@@ -86,11 +86,13 @@ class OfflineDownloads(
         if (!inFlight.add(key)) {
             return Result.failure(IllegalStateException("Download already in progress."))
         }
-        _states.update { it + (key to DownloadState.Downloading(0)) }
+        _states.update { it + (key to DownloadState.Downloading(0, track.title, track.artist.name)) }
+        diagnostics("stage=dl_start ref=*${track.id.takeLast(4)} provider=${track.provider}")
         return try {
             val saved = withContext(Dispatchers.IO) {
                 val stream = when (track.provider) {
-                    YouTubeProvider.NAME -> youtube.resolveStream(track.id)
+                    YouTubeProvider.NAME -> youtube.resolveStream(track.id, force = false)
+                        ?: youtube.resolveStream(track.id, force = true)
                     SpotifyProvider.NAME -> spotify.resolveStream(track)
                     else -> null
                 } ?: error("Couldn’t resolve an audio stream for this track.")
@@ -99,42 +101,22 @@ class OfflineDownloads(
                 val stem = fileStem(key)
                 val target = File(dir, "$stem.$ext")
                 val temp = File(dir, "$stem.$ext.tmp")
+                if (temp.exists()) temp.delete()
 
-                val req = Request.Builder().url(stream.url).apply {
-                    stream.headers.forEach { (k, v) -> header(k, v) }
-                }.build()
-
-                httpClient.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) error("Download failed (HTTP ${res.code}).")
-                    val body = res.body ?: error("Empty response while downloading.")
-                    val total = body.contentLength()
-                    var written = 0L
-                    var lastPct = -1
-                    body.byteStream().use { input ->
-                        temp.outputStream().use { out ->
-                            val buf = ByteArray(16 * 1024)
-                            while (true) {
-                                val read = input.read(buf)
-                                if (read < 0) break
-                                out.write(buf, 0, read)
-                                written += read
-                                if (total > 0L) {
-                                    val pct = ((written * 100L) / total).toInt().coerceIn(0, 99)
-                                    if (pct != lastPct && (pct == 0 || pct == 99 || pct - lastPct >= 4)) {
-                                        lastPct = pct
-                                        _states.update { it + (key to DownloadState.Downloading(pct)) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (written < 1024L || (total > 0L && written < total)) {
-                        temp.delete()
-                        error("Download ended early. Please retry.")
+                val totalWritten = downloadChunked(stream, temp) { written, total ->
+                    val pct = if (total > 0L) ((written * 100L) / total).toInt().coerceIn(0, 99) else 0
+                    _states.update { map ->
+                        val prev = map[key] as? DownloadState.Downloading
+                        if (prev != null && prev.progress == pct) map
+                        else map + (key to DownloadState.Downloading(pct, track.title, track.artist.name))
                     }
                 }
+                if (totalWritten < 1024L) {
+                    temp.delete()
+                    error("Downloaded file was empty. Please retry.")
+                }
 
-                // Remove any previous format file for the same track before committing.
+                // Clean any previous format file for the same track before committing.
                 AUDIO_EXTENSIONS.forEach { oldExt ->
                     val old = File(dir, "$stem.$oldExt")
                     if (old != target && old.exists()) old.delete()
@@ -156,6 +138,7 @@ class OfflineDownloads(
                     duration = track.durationMs,
                     artwork = artUri,
                 )
+                diagnostics("stage=dl_done ref=*${track.id.takeLast(4)} bytes=$totalWritten ext=$ext")
                 Track(
                     id = uriString,
                     provider = local.library.name,
@@ -171,17 +154,108 @@ class OfflineDownloads(
             _states.update { it + (key to DownloadState.Completed) }
             Result.success(saved)
         } catch (cancel: CancellationException) {
+            val stem = fileStem(key)
+            AUDIO_EXTENSIONS.forEach { File(dir, "$stem.$it.tmp").delete() }
             _states.update { it - key }
             throw cancel
         } catch (error: Exception) {
             val stem = fileStem(key)
             AUDIO_EXTENSIONS.forEach { File(dir, "$stem.$it.tmp").delete() }
-            val msg = error.message ?: "Download failed."
-            _states.update { it + (key to DownloadState.Failed(msg)) }
+            val msg = error.message?.takeIf { it.isNotBlank() } ?: "Download failed."
+            diagnostics("stage=dl_err ref=*${track.id.takeLast(4)} err=${error::class.simpleName}")
+            _states.update { it + (key to DownloadState.Failed(msg, track.title)) }
             Result.failure(error)
         } finally {
             inFlight.remove(key)
         }
+    }
+
+    /**
+     * Downloads [stream] using `Range: bytes=start-end` chunks to avoid CDN throttling.
+     * Falls back cleanly to single-response streaming if the server returns `200 OK` instead of `206`.
+     */
+    private suspend fun downloadChunked(
+        stream: ResolvedStream,
+        temp: File,
+        onProgress: (written: Long, total: Long) -> Unit,
+    ): Long {
+        var offset = 0L
+        var total = -1L
+        var attempts = 0
+        RandomAccessFile(temp, "rw").use { raf ->
+            raf.setLength(0L)
+            while (total <= 0L || offset < total) {
+                val end = if (total > 0L) minOf(offset + CHUNK_BYTES - 1L, total - 1L) else (offset + CHUNK_BYTES - 1L)
+                val req = Request.Builder()
+                    .url(stream.url)
+                    .apply { stream.headers.forEach { (k, v) -> header(k, v) } }
+                    .header("Range", "bytes=$offset-$end")
+                    .build()
+
+                val outcome = try {
+                    httpClient.newCall(req).execute().use { res ->
+                        when (res.code) {
+                            206 -> {
+                                val rangeTotal = parseContentRangeTotal(res.header("Content-Range"))
+                                if (rangeTotal > 0L) total = rangeTotal
+                                val body = res.body ?: throw IOException("Empty chunk body")
+                                raf.seek(offset)
+                                val buf = ByteArray(16 * 1024)
+                                var chunkRead = 0L
+                                body.byteStream().use { input ->
+                                    while (true) {
+                                        val read = input.read(buf)
+                                        if (read < 0) break
+                                        raf.write(buf, 0, read)
+                                        chunkRead += read
+                                    }
+                                }
+                                if (chunkRead == 0L) throw IOException("Empty chunk stream")
+                                offset += chunkRead
+                                onProgress(offset, total)
+                                attempts = 0
+                                if (total <= 0L && chunkRead < CHUNK_BYTES) true else false
+                            }
+                            200 -> {
+                                if (offset > 0L) throw IOException("Unexpected 200 during range download")
+                                val body = res.body ?: throw IOException("Empty response body")
+                                val length = body.contentLength()
+                                if (length > 0L) total = length
+                                raf.seek(0L)
+                                val buf = ByteArray(16 * 1024)
+                                var readTotal = 0L
+                                body.byteStream().use { input ->
+                                    while (true) {
+                                        val read = input.read(buf)
+                                        if (read < 0) break
+                                        raf.write(buf, 0, read)
+                                        readTotal += read
+                                        onProgress(readTotal, total)
+                                    }
+                                }
+                                offset = readTotal
+                                if (total > 0L && readTotal < total) throw IOException("Response ended early")
+                                true
+                            }
+                            416 -> {
+                                // Requested past EOF: treat as finished when we already received bytes.
+                                if (offset > 0L) true else throw IOException("HTTP 416 before any bytes received")
+                            }
+                            else -> throw IOException("Download failed (HTTP ${res.code}).")
+                        }
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (err: IOException) {
+                    attempts++
+                    if (attempts >= MAX_CHUNK_RETRIES) throw err
+                    delay(400L * attempts)
+                    false
+                }
+                if (outcome) break
+            }
+        }
+        return offset
     }
 
     /** Removes a downloaded track from disk and `aura.db` (`local_file`). */
@@ -261,6 +335,8 @@ class OfflineDownloads(
     }
 
     companion object {
+        const val CHUNK_BYTES = 512L * 1024L
+        const val MAX_CHUNK_RETRIES = 3
         val AUDIO_EXTENSIONS = listOf("m4a", "webm", "ogg", "flac", "mp3", "wav")
     }
 }

@@ -245,6 +245,7 @@ class MainActivity : ComponentActivity() {
                 isTrackDownloaded = model::isTrackDownloaded,
                 onDownloadTrack = model::downloadTrack,
                 onRemoveDownload = model::removeDownload,
+                onClearDownloadError = model::clearDownloadError,
                 listenBrainzUser = lbUser,
                 listenBrainzBusy = lbBusy,
                 listenBrainzError = lbError,
@@ -409,6 +410,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun isTrackDownloaded(track: Track): Boolean = downloader.isDownloaded(track)
+
+    fun clearDownloadError(key: String) = downloader.clearFailed(key)
 
     fun downloadTrack(track: Track) {
         message.value = "Downloading “${track.title}”…"

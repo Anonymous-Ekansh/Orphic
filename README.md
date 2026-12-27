@@ -13,7 +13,7 @@
 
   <p>
     <a href="https://github.com/Anonymous-Ekansh/Orphic/releases/latest">
-      <img alt="Download v0.6.0 APK" src="https://img.shields.io/badge/Download-v0.6.0%20APK-b6ff3b?labelColor=101014&style=for-the-badge" />
+      <img alt="Download v0.7.0 APK" src="https://img.shields.io/badge/Download-v0.7.0%20APK-b6ff3b?labelColor=101014&style=for-the-badge" />
     </a>
     &nbsp;
     <a href="https://github.com/Anonymous-Ekansh/Orphic/stargazers">
@@ -26,7 +26,8 @@
     <img alt="Kotlin Multiplatform" src="https://img.shields.io/badge/Kotlin-Multiplatform-1c1c24?style=flat-square" />
     <img alt="Compose Multiplatform" src="https://img.shields.io/badge/UI-Compose%20Multiplatform-1c1c24?style=flat-square" />
     <img alt="No Ads" src="https://img.shields.io/badge/Ads-None-1c1c24?style=flat-square" />
-    <img alt="Offline Tests" src="https://img.shields.io/badge/Tests-101%20passing-b6ff3b?labelColor=1c1c24&style=flat-square" />
+    <img alt="License GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-1c1c24?style=flat-square" />
+    <img alt="Offline Tests" src="https://img.shields.io/badge/Tests-103%20passing-b6ff3b?labelColor=1c1c24&style=flat-square" />
   </p>
 
   <p>
@@ -48,7 +49,12 @@ Orphic pairs a minimalist, retro-pixel identity (**Pixelify Sans** and **Outfit*
 
 - **No mandatory account.** Open the app and start listening immediately.
 - **No ads and no paid backend.** Runs on-device against public catalogues and your own files.
-- **Privacy by default.** Library, play history, and preferences stay local. Optional service credentials are encrypted separately with **Android Keystore AES-256-GCM** and excluded from backups and diagnostic logs.
+- **Privacy by default.** Library, play history, downloads, and preferences stay local. Optional service credentials are encrypted separately with **Android Keystore AES-256-GCM** and excluded from backups and diagnostic logs.
+
+## Privacy
+
+- Search queries go only to the selected catalogue providers (YouTube / Spotify), and lyric lookups go to LRCLIB.
+- First-launch listener count sync via Firebase is **optional** (toggleable before continuing): when enabled, only your entered name, optional nickname, anonymous install ID, app version, and last-open timestamp are written. Your music library and play history are never uploaded.
 
 ---
 
@@ -195,5 +201,6 @@ If you find Orphic useful, consider starring the repository on GitHub so more li
 
 ## Credits & License
 
+- Released under the [GNU General Public License v3.0](LICENSE).
 - Bundled typography under SIL OFL: [Pixelify Sans](core/designsystem/licenses/pixelifysans.txt) and [Outfit](core/designsystem/licenses/outfit.txt).
 - Built with Kotlin Multiplatform, Compose Multiplatform, AndroidX Media3, SQLDelight, Ktor, Coil 3, Koin, and [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor).

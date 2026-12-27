@@ -769,6 +769,66 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                     }
                     Spacer(Modifier.height(12.dp))
                 }
+                if (section == "Local") {
+                    val activeDownloads = a.downloadStates.entries.mapNotNull { (key, st) ->
+                        when (st) {
+                            is DownloadState.Downloading -> Triple(key, st, true)
+                            is DownloadState.Failed -> Triple(key, st, false)
+                            else -> null
+                        }
+                    }
+                    if (activeDownloads.isNotEmpty()) {
+                        items(activeDownloads, key = { "dl:${it.first}" }) { (key, st, isRunning) ->
+                            when (st) {
+                                is DownloadState.Downloading -> Column(
+                                    Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                                        .surfacePanel(SegmentPos.Single)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Symbol(Glyph.Download, tint = p.limeInk, size = 18.dp)
+                                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                            Text(
+                                                st.title.ifBlank { "Downloading track" },
+                                                color = p.ink,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (st.artist.isNotBlank()) {
+                                                Text(st.artist, color = p.sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                        Caption(if (st.progress > 0) "${st.progress}%" else "Starting", p.limeInk, tabular = true)
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    if (st.progress > 0) {
+                                        LinearProgressIndicator(
+                                            progress = { st.progress / 100f },
+                                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(EdgePill),
+                                            color = p.limeInk,
+                                            trackColor = p.ink.copy(alpha = 0.14f),
+                                        )
+                                    } else {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(EdgePill),
+                                            color = p.limeInk,
+                                            trackColor = p.ink.copy(alpha = 0.14f),
+                                        )
+                                    }
+                                }
+                                is DownloadState.Failed -> Box(Modifier.padding(bottom = 8.dp)) {
+                                    Notice(
+                                        "${st.title.ifBlank { "Download" }}: ${st.message}",
+                                        "Dismiss",
+                                    ) { a.clearDownloadError(key) }
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+                }
                 if (grouped && group == null) {
                     if (groups.isEmpty()) item { Empty(Glyph.Library, "No saved " + section.lowercase(), "Import music or save songs with " + section.dropLast(1).lowercase() + " information.") }
                     if (section == "Albums") {

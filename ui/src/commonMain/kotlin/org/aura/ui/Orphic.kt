@@ -43,8 +43,10 @@ internal class Actions(
     val shareText: (String) -> Unit,
     val shareLyricCard: (Track, String) -> Unit,
     val downloadState: (Track) -> DownloadState = { DownloadState.Idle },
+    val downloadStates: Map<String, DownloadState> = emptyMap(),
     val downloadTrack: (Track) -> Unit = {},
     val removeDownload: (Track) -> Unit = {},
+    val clearDownloadError: (String) -> Unit = {},
     val options: (Track, String?) -> Unit,
 )
 
@@ -132,6 +134,7 @@ fun Orphic(
     isTrackDownloaded: (Track) -> Boolean = { it.isDownloadedLocal() },
     onDownloadTrack: (Track) -> Unit = {},
     onRemoveDownload: (Track) -> Unit = {},
+    onClearDownloadError: (String) -> Unit = {},
     listenBrainzUser: String? = null,
     listenBrainzBusy: Boolean = false,
     listenBrainzError: String? = null,
@@ -179,8 +182,10 @@ fun Orphic(
             downloadState = { track ->
                 downloadStates[downloadKey(track)] ?: if (isTrackDownloaded(track)) DownloadState.Completed else DownloadState.Idle
             },
+            downloadStates = downloadStates,
             downloadTrack = onDownloadTrack,
             removeDownload = onRemoveDownload,
+            clearDownloadError = onClearDownloadError,
         ) { track, from ->
             origin = from
             options = track

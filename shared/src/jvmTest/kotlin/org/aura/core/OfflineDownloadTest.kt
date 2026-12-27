@@ -24,4 +24,11 @@ class OfflineDownloadTest {
         assertTrue(downloadedTrack.isDownloadedLocal())
         assertEquals("Device:file:///data/user/0/org.aura.player/files/downloads/abc.m4a", downloadKey(downloadedTrack))
     }
+
+    @Test fun contentRangeTotalParsesValidAndRejectsInvalid() {
+        assertEquals(3_456_789L, parseContentRangeTotal("bytes 0-524287/3456789"))
+        assertEquals(-1L, parseContentRangeTotal("bytes 0-100/*"))
+        assertEquals(-1L, parseContentRangeTotal(null))
+        assertEquals(-1L, parseContentRangeTotal("bytes 0-100/"))
+    }
 }
