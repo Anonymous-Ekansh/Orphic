@@ -1016,7 +1016,16 @@ private class QueuePreview(tracks: List<Track>) {
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
-@Composable internal fun Settings(darkTheme: Boolean, motion: Boolean, current: Track?, signal: AudioSignal, preferences: () -> Unit, back: () -> Unit) {
+@Composable internal fun Settings(
+    darkTheme: Boolean,
+    motion: Boolean,
+    current: Track?,
+    signal: AudioSignal,
+    authState: AuthState = AuthState.SignedOut,
+    preferences: () -> Unit,
+    openAccount: () -> Unit = {},
+    back: () -> Unit,
+) {
     val p = O
     val a = LocalActions.current
     val s = a.saved
@@ -1300,9 +1309,23 @@ private class QueuePreview(tracks: List<Track>) {
             else -> Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
                 Caption("Personalise")
                 Spacer(Modifier.height(7.dp))
+                val accountValue = when (authState) {
+                    is AuthState.SignedIn -> authState.profile.name
+                    AuthState.Verifying -> "Checking…"
+                    is AuthState.Failed -> "Retry"
+                    AuthState.SignedOut -> "Not connected"
+                }
+                SettingsValueRow(
+                    Glyph.Spark,
+                    "Account",
+                    "Optional encrypted YouTube Music sign-in",
+                    value = accountValue,
+                    pos = SegmentPos.First,
+                    onClick = openAccount,
+                )
                 SettingsValueRow(Glyph.Heart, "Music preferences", "Home picks and listening history",
-                    value = s.discoveryStyle, pos = SegmentPos.First, onClick = preferences)
-                SettingsValueRow(Glyph.Spark, "Appearance", "Theme, motion and lyrics", pos = SegmentPos.Last) { category = "Appearance" }
+                    value = s.discoveryStyle, pos = SegmentPos.Middle, onClick = preferences)
+                SettingsValueRow(Glyph.Sun, "Appearance", "Theme, motion and lyrics", pos = SegmentPos.Last) { category = "Appearance" }
                 Spacer(Modifier.height(18.dp))
                 Caption("Listening")
                 Spacer(Modifier.height(7.dp))

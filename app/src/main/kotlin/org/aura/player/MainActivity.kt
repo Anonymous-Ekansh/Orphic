@@ -1,15 +1,19 @@
 package org.aura.player
 
+import android.Manifest
 import android.animation.ValueAnimator
+import android.app.Activity
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.ContentObserver
 import android.media.audiofx.AudioEffect
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -23,8 +27,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -68,7 +75,18 @@ class MainActivity : ComponentActivity() {
             val logExporter = rememberLauncherForActivityResult(CreateDocument("text/plain")) { uri ->
                 if (uri != null) model.exportDiagnostics(uri)
             }
+            val notificationPrompt = rememberLauncherForActivityResult(RequestPermission()) { _ ->
+                model.refreshPermissions()
+            }
+            val signInLauncher = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
+                if (result.resultCode == Activity.RESULT_OK) {
+                    model.reloadAuth()
+                    model.message.value = "YouTube Music account connected."
+                }
+            }
             val playback by model.engine.state.collectAsStateWithLifecycle()
+            val permissions by model.permissions.collectAsStateWithLifecycle()
+            val authState by model.authState.collectAsStateWithLifecycle()
             val home by model.discovery.feed.collectAsStateWithLifecycle()
             val results by model.results.feed.collectAsStateWithLifecycle()
             val library by model.library.collectAsStateWithLifecycle()
@@ -122,6 +140,17 @@ class MainActivity : ComponentActivity() {
                     }
                     runCatching { startActivity(Intent.createChooser(intent, "Share lyric")) }
                 },
+                permissions = permissions,
+                requestPermission = { key ->
+                    if (key == PermissionKey.Notifications && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notificationPrompt.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                },
+                authState = authState,
+                startSignIn = {
+                    signInLauncher.launch(Intent(this@MainActivity, AuthSignInActivity::class.java))
+                },
+                signOut = model::signOut,
             )
             OrphicOpening(ready = profileReady, animate = motionAllowed && listening.motionMode == MotionMode.System,
                 freshLaunch = freshLaunch, windowReady = windowReady)
@@ -156,6 +185,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.refresh()
+        model.refreshPermissions()
     }
 }
 
@@ -165,10 +195,70 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val lyricsClient by inject<LyricsClient>()
     private val lyricsCache by inject<LyricsDiskCache>()
     private val youtube by inject<YouTubeProvider>()
+    private val authStore by inject<AuthStore>()
     val sources = catalogue.providers.map { it.name }
     val engine = AndroidEngine(app, viewModelScope, catalogue.providers)
     val discovery = Browser()
     val results = Browser()
+
+    val permissions = MutableStateFlow(readPermissions(app))
+    val authState = MutableStateFlow<AuthState>(AuthState.SignedOut)
+
+    fun refreshPermissions() {
+        permissions.value = readPermissions(getApplication())
+    }
+
+    fun reloadAuth() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { authStore.load() }
+            authState.value = loaded?.let { AuthState.SignedIn(it.profile) } ?: AuthState.SignedOut
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { authStore.clear() }
+            runCatching { AuthSignInActivity.clearSignInCookies() }
+            authState.value = AuthState.SignedOut
+            message.value = "Signed out and cleared local session."
+        }
+    }
+
+    private fun readPermissions(context: Context): List<PermissionEntry> {
+        val notificationState = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            PermissionState.System
+        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            PermissionState.Granted
+        } else {
+            PermissionState.NeedsPrompt
+        }
+        return listOf(
+            PermissionEntry(
+                key = PermissionKey.Notifications,
+                title = "Playback notifications",
+                summary = "Show lock-screen and shade controls while audio plays.",
+                state = notificationState,
+            ),
+            PermissionEntry(
+                key = PermissionKey.LocalFiles,
+                title = "Local audio files",
+                summary = "Granted per file using Android’s picker. Orphic never scans all storage.",
+                state = PermissionState.System,
+            ),
+            PermissionEntry(
+                key = PermissionKey.BackgroundPlayback,
+                title = "Background playback",
+                summary = "Keep music playing when you lock your screen or switch apps.",
+                state = PermissionState.System,
+            ),
+            PermissionEntry(
+                key = PermissionKey.Network,
+                title = "Internet access",
+                summary = "Load catalogue metadata, synced lyrics and online streams.",
+                state = PermissionState.System,
+            ),
+        )
+    }
 
     // The primary catalogue starts in discovery until the first explicit search.
     val feed get() = if (results.started) results.feed else discovery.feed
@@ -339,6 +429,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         discovery.search("")
         observeNowPlaying()
+        reloadAuth()
     }
 
     private fun observeNowPlaying() {

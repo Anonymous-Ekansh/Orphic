@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:name=".AuraApp" android:label="Orphic"
         android:icon="@mipmap/orphic" android:roundIcon="@mipmap/orphic" android:allowBackup="false"
         android:usesCleartextTraffic="false" android:supportsRtl="true"
@@ -15,6 +16,9 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <activity android:name=".AuthSignInActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Orphic"/>
         <service android:name=".PlaybackService" android:exported="false"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>

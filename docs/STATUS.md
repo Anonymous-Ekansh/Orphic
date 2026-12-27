@@ -33,6 +33,32 @@ Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b)
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-27 (4-step onboarding flow & optional encrypted authentication)
+
+- **Shared KMP contracts & persistence (`shared`):**
+  - `Onboarding.kt`: platform-independent `OnboardingStep` (`Welcome`, `Permissions`, `Personalise`, `Account`), `PermissionKey`, `PermissionState`, and `PermissionEntry`.
+  - `Auth.kt`: non-secret `AccountProfile` (safe for UI, with `maskedEmail()`), secret `AuthSession` (never passed to UI or written to `listening.json`), `AuthState`, `SecretCipher`, and pure-Kotlin `CookieTools` (cookie merging/formatting, SAPISID-family detection, `dataSyncId` normalization, strict HTTPS Google/YouTube sign-in host allowlist).
+  - `AuthStore.kt`: dedicated atomic encrypted credential store (`auth_session.bin`) completely decoupled from `listening.json` backups, with fail-closed corruption recovery.
+  - `InnerTubeAuth.kt`: original SHA-1 `SAPISIDHASH` header builder (`AuthSigning`), `AccountMenuParser`, and `InnerTubeAuthClient` verifying captured sessions against `/youtubei/v1/account/account_menu` with redacted diagnostics (no cookies, tokens, Authorization headers, or raw JSON logged).
+  - `AuthTest.kt`: 8 deterministic unit tests covering cookie merging, host allowlist, email masking, SHA-1 signing, `account_menu` parsing, encrypted store round-trip/corruption recovery, and mock-engine verification/redaction.
+- **Compose Multiplatform UI (`ui`):**
+  - Upgraded `Welcome.kt` to an original 4-step segmented-glass onboarding flow preserving Orphic's identity (`Pixelify Sans`, `Outfit`, palette, lime accents):
+    1. **Welcome:** cover fan, gesture guide, and **Restore from backup** shortcut.
+    2. **Permissions:** live-checked `Notifications` (Android 13+ prompt) plus honest `System` explanations for SAF per-file local audio access, background playback, and network (no microphone, contacts, or full-storage scan requests).
+    3. **Personalise:** live Theme mode selector (`System` / `Dark` / `AMOLED` / `Light`), Home sound style grid, and local-only `Remember plays` toggle.
+    4. **Account (optional):** YouTube Music sign-in/out status card with privacy summary and masked email display; works fully signed out.
+  - Added `Account` row in `Settings` (`Library.kt`) and deep-entry `editingStep` routing (`Orphic.kt`) to revisit `Personalise` or `Account` directly.
+- **Android integration (`app`):**
+  - `KeystoreCipher.kt`: hardware-backed (where supported) Android Keystore AES-256-GCM implementation of `SecretCipher` (`orphic_auth_v1`, randomized 12-byte IV).
+  - `AuthSignInActivity.kt`: isolated lightweight Android-view WebView sign-in activity (Compose stays strictly in `:ui`). No `@JavascriptInterface` native bridge; read-only `evaluateJavascript` extracts `VISITOR_DATA`/`DATASYNC_ID` on `youtube.com`, file/content access and mixed content disabled, HTTPS host allowlist enforced, cookies cleared on sign-out.
+  - Added `POST_NOTIFICATIONS` permission and non-exported `AuthSignInActivity` to `AndroidManifest.xml`; registered `AuthStore` and `InnerTubeAuthClient` in `AuraApp.kt`; wired live permission refresh and auth lifecycle into `MainActivity.kt`.
+  - Anonymous playback resolver (`VISIONOS@0.1` + fallback ladder) remains untouched; credentials are stored for opt-in future personalized features without altering playback reliability.
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) → **BUILD SUCCESSFUL** (**59/59 deterministic tests passed**, 0 failed, 0 skipped).
+  - Installed cleanly in-place onto **`7b9a9637` (`CPH2723`)** (`install -r`, `Success`, `429 ms`, zero `AndroidRuntime` crashes; user data preserved).
+  - APK SHA-256: `9af34da9a1167e9746fade0a9c53bc537ecc041c9e94d0547bf40e471f0c2efc`.
+  - Note: Fresh-install onboarding and live Google WebView sign-in were not executed destructively on the user's primary phone to preserve data; test interactively on a secondary profile/emulator or via **Settings → Account**.
+
 ### Results on 2026-12-27 (YDS-inspired UI polish preserving Orphic identity)
 
 - Studied YumaPlayer's `YDS.md` (v2.3), `COMPONENT_GUIDE.md`, and core components while keeping Orphic's exact brand identity (`Pixelify Sans` + `Outfit`, pixel note/wordmark, `PixelMark`s, pixel `Landscape` scenes, `#0b0c0e` / `#000000` AMOLED / `#f6f6f4` Light + `#B6FF3B` Lime, no pixel snow, no copied code/assets/fonts).

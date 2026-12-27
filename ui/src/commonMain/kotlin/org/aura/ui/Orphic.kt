@@ -89,12 +89,17 @@ fun Orphic(
     exportDiagnostics: () -> Unit = {},
     clearLyricsCache: () -> Unit = {},
     shareText: (String) -> Unit = {},
+    permissions: List<PermissionEntry> = emptyList(),
+    requestPermission: (PermissionKey) -> Unit = {},
+    authState: AuthState = AuthState.SignedOut,
+    startSignIn: () -> Unit = {},
+    signOut: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var reselect by remember { mutableIntStateOf(0) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
-    var preferences by rememberSaveable { mutableStateOf(false) }
+    var editingStep by rememberSaveable { mutableStateOf<OnboardingStep?>(null) }
     var replay by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var options by remember { mutableStateOf<Track?>(null) }
@@ -147,8 +152,17 @@ fun Orphic(
             LocalBottomPadding provides bottomClearance,
             LocalMarquee provides listening.marqueeEnabled,
         ) {
-            if (!listening.setupComplete || preferences) {
-                Welcome(preferences, message, dismiss) { preferences = false }
+            if (!listening.setupComplete || editingStep != null) {
+                Welcome(
+                    editingStep = editingStep,
+                    permissions = permissions,
+                    requestPermission = requestPermission,
+                    authState = authState,
+                    startSignIn = startSignIn,
+                    signOut = signOut,
+                    error = message,
+                    dismiss = dismiss,
+                ) { editingStep = null }
                 return@CompositionLocalProvider
             }
             Box(Modifier.fillMaxSize().background(p.bg)) {
@@ -188,7 +202,15 @@ fun Orphic(
                                     },
                                     label = "destination",
                                 ) { page ->
-                                    if (page == null) Settings(darkTheme, effectiveMotion, state.current, state.signal, { preferences = true }) { settings = false }
+                                    if (page == null) Settings(
+                                        darkTheme = darkTheme,
+                                        motion = effectiveMotion,
+                                        current = state.current,
+                                        signal = state.signal,
+                                        authState = authState,
+                                        preferences = { editingStep = OnboardingStep.Personalise },
+                                        openAccount = { editingStep = OnboardingStep.Account },
+                                    ) { settings = false }
                                     else screens.SaveableStateProvider(page.name) {
                                         when (page) {
                                             Tab.Home, Tab.Search -> {
@@ -197,7 +219,7 @@ fun Orphic(
                                                     page == Tab.Home, browser.feed, sources, selectSource, selectFilter,
                                                     search, browser.more, browser.open, browser.back,
                                                     state.current, { settings = true }, browser.retry, picks, retryPicks,
-                                                    reselect, { replay = true }, { preferences = true },
+                                                    reselect, { replay = true }, { editingStep = OnboardingStep.Personalise },
                                                 )
                                             }
                                             Tab.Library -> Library(library, state.current, add, more, { settings = true }, { queue = true }, reselect)
