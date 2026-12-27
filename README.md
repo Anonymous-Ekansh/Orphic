@@ -13,7 +13,7 @@
 
   <p>
     <a href="https://github.com/Anonymous-Ekansh/Orphic/releases/latest">
-      <img alt="Download v0.7.0 APK" src="https://img.shields.io/badge/Download-v0.7.0%20APK-b6ff3b?labelColor=101014&style=for-the-badge" />
+      <img alt="Download v0.7.0 APK" src="docs/brand/badges/download.svg" />
     </a>
     &nbsp;
     <a href="https://github.com/Anonymous-Ekansh/Orphic/stargazers">
@@ -22,12 +22,12 @@
   </p>
 
   <p>
-    <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(SDK%2035)-1c1c24?style=flat-square" />
-    <img alt="Kotlin Multiplatform" src="https://img.shields.io/badge/Kotlin-Multiplatform-1c1c24?style=flat-square" />
-    <img alt="Compose Multiplatform" src="https://img.shields.io/badge/UI-Compose%20Multiplatform-1c1c24?style=flat-square" />
-    <img alt="No Ads" src="https://img.shields.io/badge/Ads-None-1c1c24?style=flat-square" />
-    <img alt="License GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-1c1c24?style=flat-square" />
-    <img alt="Offline Tests" src="https://img.shields.io/badge/Tests-103%20passing-b6ff3b?labelColor=1c1c24&style=flat-square" />
+    <img alt="Android 8.0+" src="docs/brand/badges/android.svg" />
+    <img alt="Kotlin Multiplatform" src="docs/brand/badges/kotlin.svg" />
+    <img alt="Compose Multiplatform" src="docs/brand/badges/compose.svg" />
+    <img alt="No Ads" src="docs/brand/badges/ads.svg" />
+    <img alt="License GPL-3.0" src="docs/brand/badges/license.svg" />
+    <img alt="Offline Tests" src="docs/brand/badges/tests.svg" />
   </p>
 
   <p>
