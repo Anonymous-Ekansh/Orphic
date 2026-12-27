@@ -244,3 +244,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Fresh launches wait for window focus and profile readiness before a staggered wordmark, expanding pixel field and note animation. Tap the Home logo to replay. Rotation, battery saver and reduced motion skip it. Debug assembly only, no tests.
 
 - Home and Search have independent requests, pagination, filters and collection history. Empty Search opens its browse surface without issuing a duplicate Home request. Debug APK assembled without tests.
+
+- Shared pixel artwork uses small cached image buffers for mood scenes and a common grid for destination marks. Debug assembly succeeded.
