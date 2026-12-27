@@ -287,23 +287,22 @@ object WidgetArtRenderer {
         return bmp
     }
 
-    /** Renders the Twin-Harmonic Ribbon (dual counter-phasing waves + diamond head) matching the app. */
+    /** Renders the silky Twin-Harmonic Ribbon with quadratic midpoint Bézier smoothing & soft glowing diamond. */
     fun renderProgressBar(width: Int, height: Int, fraction: Float, accentArgb: Int, phase: Int = 0, playing: Boolean = false): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val safe = fraction.coerceIn(0f, 1f)
-        val pad = height * 0.45f
+        val pad = height * 0.52f
         val span = (width - pad * 2f).coerceAtLeast(1f)
         val endX = pad + span * safe
         val cy = height / 2f
         val litColor = readableAccent(accentArgb)
-        val amp = (height * if (playing) 0.34f else 0.08f)
-        val angle = phase * (Math.PI * 2.0 / 5.0)
+        val amp = height * if (playing) 0.30f else 0.06f
+        val angle = phase * (Math.PI * 2.0 / 6.0)
 
-        // Subtle unplayed track
         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(72, 234, 246, 255)
-            strokeWidth = (height * 0.16f).coerceAtLeast(2.5f)
+            color = Color.argb(68, 234, 246, 255)
+            strokeWidth = (height * 0.14f).coerceAtLeast(2.4f)
             strokeCap = Paint.Cap.ROUND
             style = Paint.Style.STROKE
         }
@@ -311,62 +310,67 @@ object WidgetArtRenderer {
             canvas.drawLine(endX, cy, pad + span, cy, trackPaint)
         }
 
+        fun smoothWave(length: Float, freq: Double, phaseShift: Double, squared: Boolean): Path {
+            val samples = (length / 4f).toInt().coerceIn(8, 160)
+            val dx = length / samples
+            val path = Path()
+            fun env(t: Float): Float {
+                val s = kotlin.math.sin(t * Math.PI).toFloat()
+                return if (squared) s * s else 0.15f * s + 0.85f * s * s
+            }
+            var prevX = pad
+            var prevY = cy + kotlin.math.sin(phaseShift).toFloat() * amp * env(0f)
+            path.moveTo(prevX, prevY)
+            for (i in 1..samples) {
+                val x = i * dx
+                val t = (x / length).coerceIn(0f, 1f)
+                val cx = pad + x
+                val y = cy + kotlin.math.sin(x * freq + phaseShift).toFloat() * amp * env(t)
+                path.quadTo(prevX, prevY, (prevX + cx) * 0.5f, (prevY + y) * 0.5f)
+                prevX = cx
+                prevY = y
+            }
+            path.lineTo(pad + length, cy)
+            return path
+        }
+
         val playedLen = endX - pad
         if (playedLen > 3f) {
-            val primaryPath = Path()
-            val ghostPath = Path()
-            val step = 3f
-            var x = 0f
-            while (x <= playedLen) {
-                val t = (x / playedLen).coerceIn(0f, 1f)
-                val sinEnv = kotlin.math.sin(t * Math.PI).toFloat()
-                val pEnv = 0.25f + 0.75f * sinEnv
-                val px = pad + x
-                val y1 = cy + kotlin.math.sin(x * 0.046 - angle * 1.4).toFloat() * amp * pEnv
-                val y2 = cy + kotlin.math.sin(x * 0.046 + angle).toFloat() * amp * sinEnv
-                if (x == 0f) {
-                    primaryPath.moveTo(px, y1)
-                    ghostPath.moveTo(px, y2)
-                } else {
-                    primaryPath.lineTo(px, y1)
-                    ghostPath.lineTo(px, y2)
-                }
-                x += step
-            }
-            primaryPath.lineTo(endX, cy)
-            ghostPath.lineTo(endX, cy)
-
             val ghostPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(105, Color.red(litColor), Color.green(litColor), Color.blue(litColor))
-                strokeWidth = (height * 0.20f).coerceAtLeast(3f)
+                color = Color.argb(95, Color.red(litColor), Color.green(litColor), Color.blue(litColor))
+                strokeWidth = (height * 0.18f).coerceAtLeast(2.8f)
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
                 style = Paint.Style.STROKE
             }
             val primaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = litColor
-                strokeWidth = (height * 0.22f).coerceAtLeast(3.2f)
+                strokeWidth = (height * 0.21f).coerceAtLeast(3.2f)
                 strokeCap = Paint.Cap.ROUND
                 strokeJoin = Paint.Join.ROUND
                 style = Paint.Style.STROKE
             }
-            canvas.drawPath(ghostPath, ghostPaint)
-            canvas.drawPath(primaryPath, primaryPaint)
+            canvas.drawPath(smoothWave(playedLen, 0.030, angle, squared = true), ghostPaint)
+            canvas.drawPath(smoothWave(playedLen, 0.030, -angle * 1.6, squared = false), primaryPaint)
         }
 
-        // Glowing rotated diamond playhead
-        val r = (height * 0.28f).coerceAtLeast(4f)
-        val glowR = r * 1.42f
-        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(105, Color.red(litColor), Color.green(litColor), Color.blue(litColor))
+        // Luminous soft-edged rotated diamond playhead
+        val r = (height * 0.24f).coerceAtLeast(3.6f)
+        val auraR = r * 2.1f
+        val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                endX, cy, auraR,
+                intArrayOf(Color.argb(110, Color.red(litColor), Color.green(litColor), Color.blue(litColor)), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
         }
-        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F4F8FF")
-        }
+        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F4F8FF") }
+        canvas.drawCircle(endX, cy, auraR, auraPaint)
         canvas.save()
         canvas.rotate(45f, endX, cy)
-        canvas.drawRect(endX - glowR, cy - glowR, endX + glowR, cy + glowR, glowPaint)
-        canvas.drawRect(endX - r, cy - r, endX + r, cy + r, headPaint)
+        val corner = r * 0.28f
+        canvas.drawRoundRect(RectF(endX - r, cy - r, endX + r, cy + r), corner, corner, headPaint)
         canvas.restore()
         return bmp
     }

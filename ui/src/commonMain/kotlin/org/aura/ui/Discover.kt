@@ -153,11 +153,15 @@ private val SuggestedArtists = listOf(
     "Billie Eilish", "Bad Bunny", "Tame Impala", "Pritam",
 )
 
+private const val SuggestionsTabLabel = "Suggestions"
+
 @Composable
 private fun SearchHeader(
     feed: Feed, search: (String) -> Unit, selectFilter: (SearchFilter) -> Unit,
     sources: () -> Unit, settings: () -> Unit, takeFocus: Boolean, focused: () -> Unit,
     trending: List<Track> = emptyList(),
+    showSuggestions: Boolean = false,
+    onSelectSuggestions: (Boolean) -> Unit = {},
 ) {
     val p = O
     val actions = LocalActions.current
@@ -228,8 +232,16 @@ private fun SearchHeader(
         }
         if (feed.source != "Device") {
             val activeFilter = feed.filter.takeIf { it in SearchBrowseFilters } ?: SearchFilter.Songs
-            BrowseTabs(SearchBrowseFilters.map { it.label }, activeFilter.label) { selected ->
-                selectFilter(SearchBrowseFilters.first { it.label == selected })
+            val tabLabels = SearchBrowseFilters.map { it.label } + SuggestionsTabLabel
+            val selectedLabel = if (showSuggestions) SuggestionsTabLabel else activeFilter.label
+            BrowseTabs(tabLabels, selectedLabel) { selected ->
+                if (selected == SuggestionsTabLabel) {
+                    focus.clearFocus()
+                    onSelectSuggestions(true)
+                } else {
+                    onSelectSuggestions(false)
+                    selectFilter(SearchBrowseFilters.first { it.label == selected })
+                }
             }
         }
         val online = feed.source ?: "YouTube and Spotify"
@@ -274,6 +286,7 @@ private fun SearchHeader(
 @Composable
 private fun SearchStart(
     filter: SearchFilter,
+    showSuggestions: Boolean,
     trending: List<Track>,
     current: Track?,
     onPlayTrending: (Track) -> Unit,
@@ -282,6 +295,26 @@ private fun SearchStart(
 ) {
     val p = O
     val a = LocalActions.current
+    if (showSuggestions) {
+        val topTrending = remember(trending) { trending.filter { it.availability == Availability.Stream }.take(15) }
+        Section("Suggestions")
+        if (topTrending.isEmpty()) {
+            Empty(Glyph.Bars, "No suggestions yet", "Connect to browse trending tracks.")
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                topTrending.forEachIndexed { idx, track ->
+                    TrackRow(
+                        track,
+                        track.sameAs(current),
+                        { onPlayTrending(track) },
+                        pos = segmentPos(idx, topTrending.size),
+                        status = if (idx < 5) "#${idx + 1} Trending" else null,
+                    )
+                }
+            }
+        }
+        return
+    }
     val history = a.saved.searchHistory
     var expanded by rememberSaveable { mutableStateOf(false) }
     if (history.isNotEmpty()) {
@@ -311,21 +344,6 @@ private fun SearchStart(
         }
         if (history.size > 3) TextButton({ expanded = !expanded }) {
             Text(if (expanded) "Show less" else "All recent searches", color = p.limeInk)
-        }
-    }
-    val topTrending = remember(trending) { trending.filter { it.availability == Availability.Stream }.take(5) }
-    if (filter == SearchFilter.Songs && topTrending.isNotEmpty()) {
-        Section("Suggestions")
-        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-            topTrending.forEachIndexed { idx, track ->
-                TrackRow(
-                    track,
-                    track.sameAs(current),
-                    { onPlayTrending(track) },
-                    pos = segmentPos(idx, topTrending.size),
-                    status = if (idx < 3) "#${idx + 1} Trending" else null,
-                )
-            }
         }
     }
     if (filter == SearchFilter.Songs || filter == SearchFilter.Albums) {
@@ -406,6 +424,10 @@ private fun SearchStart(
     val p = O
     val focus = LocalFocusManager.current
     var sourcePicker by remember { mutableStateOf(false) }
+    var showSuggestions by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(feed.query, feed.source) {
+        if (feed.query.isNotBlank() || feed.source == "Device") showSuggestions = false
+    }
     if (sourcePicker) {
         OptionSheet("Search in", listOf(null to "All sources") + sources.map { it to it }, feed.source,
             onSelect = selectSource, onDismiss = { sourcePicker = false })
@@ -494,9 +516,24 @@ private fun SearchStart(
     val margin = if (landing) 0.dp else Gut
     Column(Modifier.fillMaxSize()) {
         if (!home && title == null) {
-            SearchHeader(feed, search, selectFilter, { sourcePicker = true }, settings, focusPending, {
-                focusPending = false
-            }, trending = trending)
+            SearchHeader(
+                feed,
+                { q ->
+                    if (q.isNotBlank()) showSuggestions = false
+                    search(q)
+                },
+                { f ->
+                    showSuggestions = false
+                    selectFilter(f)
+                },
+                { sourcePicker = true },
+                settings,
+                focusPending,
+                { focusPending = false },
+                trending = trending,
+                showSuggestions = showSuggestions,
+                onSelectSuggestions = { showSuggestions = it },
+            )
         }
         LazyColumn(
             state = scroll,
@@ -524,6 +561,7 @@ private fun SearchStart(
             } else if (feed.query.isBlank() && feed.source != "Device") item(key = "browse") {
                 SearchStart(
                     filter = feed.filter.takeIf { it in SearchBrowseFilters } ?: SearchFilter.Songs,
+                    showSuggestions = showSuggestions,
                     trending = trending,
                     current = current,
                     onPlayTrending = { track ->
@@ -547,8 +585,13 @@ private fun SearchStart(
                         .padding(vertical = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    PixelPulse(true, Modifier.size(26.dp))
-                    Heading(if (landing) "Tuning in…" else "Loading…", 20, Modifier.padding(top = 10.dp))
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = p.limeInk,
+                        trackColor = p.ink.copy(alpha = 0.14f),
+                        strokeWidth = 2.5.dp,
+                    )
+                    Heading(if (landing) "Tuning in…" else "Loading…", 20, Modifier.padding(top = 12.dp))
                     Label(if (feed.source == "Device") "Checking local files" else "Checking music sources",
                         p.sub, Modifier.padding(top = 4.dp))
                 }

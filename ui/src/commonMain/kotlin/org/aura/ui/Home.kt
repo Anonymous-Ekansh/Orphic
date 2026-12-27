@@ -54,7 +54,6 @@ internal fun Spotlight(
                     Modifier.pressScale(onClickLabel = "Replay opening", onClick = replay) else Modifier),
                     contentAlignment = Alignment.Center) { Brand() }
                 Spacer(Modifier.weight(1f))
-                if (loading) PixelPulse(true, Modifier.padding(end = 10.dp))
                 Box(
                     Modifier
                         .size(40.dp)

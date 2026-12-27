@@ -1027,8 +1027,6 @@ private class QueuePreview(tracks: List<Track>) {
                             TrackTitle(track, true, Modifier.weight(1f).padding(horizontal = 8.dp))
                         }
                         else Row(verticalAlignment = Alignment.CenterVertically) {
-                            PixelPulse(state.playing && !state.buffering)
-                            Spacer(Modifier.width(10.dp))
                             Label(clock(state.elapsed) + "  /  " + if (state.duration > 0) clock(state.duration) else "–:––",
                                 tabular = true)
                         }

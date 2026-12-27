@@ -137,32 +137,6 @@ private fun DrawScope.drawPulse(t: Float) {
     }
 }
 
-// A state indicator, deliberately independent of audio samples. Updates only its canvas.
-@Composable
-internal fun PixelPulse(playing: Boolean, modifier: Modifier = Modifier, tint: Color = O.limeInk) {
-    val running = playing && LocalMotion.current
-    var frame by remember { mutableIntStateOf(0) }
-    LaunchedEffect(running) {
-        while (running) {
-            delay(120)
-            frame = (frame + 1) % 8
-        }
-    }
-    Canvas(modifier.size(18.dp)) {
-        val step = size.minDimension / 5f
-        for (col in 0..4) {
-            val count = when {
-                !playing -> 1
-                !running -> 5 - abs(2 - col) * 2
-                else -> 1 + (4 - abs((frame + col * 3) % 8 - 4))
-            }
-            repeat(count) { row ->
-                drawRect(tint, Offset((col + .12f) * step, (4.12f - row) * step), Size(step * .76f, step * .76f))
-            }
-        }
-    }
-}
-
 // A short echo of the launch glints, only on a deliberate favourite action.
 @Composable
 internal fun PixelGlints(event: Int, tint: Color, modifier: Modifier) {

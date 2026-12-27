@@ -299,7 +299,7 @@ internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
             Tool(Glyph.Next, "Next", p.ink, 21.dp, enabled = hasNext) { engine.jump(state.index + 1) }
         }
         Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 5.dp).fillMaxWidth()
-            .height(12.dp)) {
+            .height(14.dp)) {
             if (state.buffering) {
                 TwinHarmonicBar(
                     fraction = 0f,
@@ -309,9 +309,10 @@ internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
                     running = motion,
                     buffering = true,
                     expanded = false,
-                    maxAmp = 3.6.dp,
+                    maxAmp = 3.2.dp,
                     strokeWidth = 2.dp,
-                    thumbSize = 3.dp,
+                    thumbSize = 3.2.dp,
+                    waveFreq = 0.042f,
                     showThumb = false,
                 )
             } else if (state.duration > 0) {
@@ -326,9 +327,10 @@ internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
                     running = motion && state.playing && !state.buffering,
                     buffering = false,
                     expanded = false,
-                    maxAmp = 3.4.dp,
-                    strokeWidth = 2.1.dp,
+                    maxAmp = 3.0.dp,
+                    strokeWidth = 2.0.dp,
                     thumbSize = 3.2.dp,
+                    waveFreq = 0.042f,
                 )
             }
         }
@@ -409,18 +411,18 @@ private fun OrphicSeekBar(
             running = LocalMotion.current && running && !dragging,
             buffering = false,
             expanded = dragging,
-            maxAmp = (6.8f + 1.4f * stretch).dp,
-            strokeWidth = (3.1f + 0.7f * stretch).dp,
-            thumbSize = (5.2f + 2.2f * stretch).dp,
+            maxAmp = (5.6f + 1.2f * stretch).dp,
+            strokeWidth = (2.8f + 0.6f * stretch).dp,
+            thumbSize = (4.8f + 2.0f * stretch).dp,
+            waveFreq = 0.032f,
             showThumb = enabled,
         )
     }
 }
 
 /**
- * Twin-Harmonic Ribbon progress indicator shared across Now Playing, Lyrics mode, and MiniPlayer.
- * Draws two counter-phasing sine waves converging at a glowing rotated diamond thumb;
- * settles gracefully flat when paused or when reduced motion is active.
+ * Silky Twin-Harmonic Ribbon progress indicator rendered with quadratic midpoint Bézier smoothing.
+ * Two slow counter-phasing waves taper organically from the start cap into a glowing diamond thumb.
  */
 @Composable
 private fun TwinHarmonicBar(
@@ -434,12 +436,13 @@ private fun TwinHarmonicBar(
     maxAmp: Dp,
     strokeWidth: Dp,
     thumbSize: Dp,
+    waveFreq: Float = 0.032f,
     showThumb: Boolean = true,
 ) {
     val motion = LocalMotion.current
     val ampFactor by animateFloatAsState(
-        targetValue = if (running || buffering) 1f else if (motion) 0.14f else 0.35f,
-        animationSpec = tween(if (motion) 320 else 0),
+        targetValue = if (running || buffering) 1f else if (motion) 0.12f else 0.30f,
+        animationSpec = tween(if (motion) 420 else 0),
         label = "harmonicAmp",
     )
     val phase = if (running || buffering) {
@@ -448,45 +451,49 @@ private fun TwinHarmonicBar(
             initialValue = 0f,
             targetValue = (kotlin.math.PI * 2.0).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = if (buffering) 1300 else 2400, easing = LinearEasing),
+                animation = tween(durationMillis = if (buffering) 2200 else 4400, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
             label = "harmonicAngle",
         ).value
     } else 0f
     val safeFraction = fraction.coerceIn(0f, 1f)
-    val ghostColor = color.copy(alpha = 0.34f)
+    val ghostColor = color.copy(alpha = 0.32f)
 
     Canvas(Modifier.fillMaxSize()) {
-        val pad = (thumbSize.toPx() * 1.4f).coerceAtLeast(4f)
+        val pad = (thumbSize.toPx() * 1.6f).coerceAtLeast(5f)
         val span = (size.width - pad * 2f).coerceAtLeast(1f)
         val cy = center.y
         val amp = maxAmp.toPx() * ampFactor
         val primaryStroke = Stroke(strokeWidth.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val ghostStroke = Stroke((strokeWidth.toPx() * 0.92f).coerceAtLeast(1.5f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val ghostStroke = Stroke((strokeWidth.toPx() * 0.88f).coerceAtLeast(1.4f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        fun smoothPath(length: Float, freq: Float, phaseShift: Float, envFn: (Float) -> Float): Path {
+            val samples = (length / 4f).toInt().coerceIn(8, 180)
+            val dx = length / samples
+            val path = Path()
+            var prevX = pad
+            var prevY = cy + kotlin.math.sin(-phaseShift).toFloat() * amp * envFn(0f)
+            path.moveTo(prevX, prevY)
+            for (i in 1..samples) {
+                val x = i * dx
+                val t = (x / length).coerceIn(0f, 1f)
+                val cx = pad + x
+                val y = cy + kotlin.math.sin(x * freq + phaseShift).toFloat() * amp * envFn(t)
+                val midX = (prevX + cx) * 0.5f
+                val midY = (prevY + y) * 0.5f
+                path.quadraticTo(prevX, prevY, midX, midY)
+                prevX = cx
+                prevY = y
+            }
+            path.lineTo(pad + length, cy)
+            return path
+        }
 
         if (buffering) {
-            // Flowing dual-wave shimmer across the full track while buffering
-            val p1 = Path()
-            val p2 = Path()
-            val step = 3f
-            var x = 0f
-            while (x <= span) {
-                val t = x / span
-                val env = kotlin.math.sin(t * kotlin.math.PI).toFloat()
-                val y1 = cy + kotlin.math.sin(x * 0.048f - phase * 2f).toFloat() * amp * env
-                val y2 = cy + kotlin.math.sin(x * 0.048f + phase * 1.5f).toFloat() * amp * env
-                if (x == 0f) {
-                    p1.moveTo(pad + x, y1)
-                    p2.moveTo(pad + x, y2)
-                } else {
-                    p1.lineTo(pad + x, y1)
-                    p2.lineTo(pad + x, y2)
-                }
-                x += step
-            }
-            drawPath(p2, ghostColor, style = ghostStroke)
-            drawPath(p1, color.copy(alpha = 0.8f), style = primaryStroke)
+            val env: (Float) -> Float = { t -> kotlin.math.sin(t * kotlin.math.PI).toFloat() }
+            drawPath(smoothPath(span, waveFreq, phase, env), ghostColor, style = ghostStroke)
+            drawPath(smoothPath(span, waveFreq, -phase * 2f, env), color.copy(alpha = 0.78f), style = primaryStroke)
             return@Canvas
         }
 
@@ -498,54 +505,46 @@ private fun TwinHarmonicBar(
                 color = trackColor,
                 start = Offset(endX, cy),
                 end = Offset(pad + span, cy),
-                strokeWidth = (strokeWidth.toPx() * 0.78f).coerceAtLeast(2f),
+                strokeWidth = (strokeWidth.toPx() * 0.72f).coerceAtLeast(1.8f),
                 cap = StrokeCap.Round,
             )
         }
 
-        // Played dual counter-phasing harmonic waves
+        // Smoothly tapered dual counter-phasing waves
         val playedLen = endX - pad
-        if (playedLen > 2f) {
-            val primary = Path()
-            val secondary = Path()
-            val step = 3f
-            var x = 0f
-            while (x <= playedLen) {
-                val t = (x / playedLen).coerceIn(0f, 1f)
-                val sinEnv = kotlin.math.sin(t * kotlin.math.PI).toFloat()
-                val pEnv = 0.25f + 0.75f * sinEnv
-                val px = pad + x
-                val y1 = cy + kotlin.math.sin(x * 0.052f - phase * 2f).toFloat() * amp * pEnv
-                val y2 = cy + kotlin.math.sin(x * 0.052f + phase).toFloat() * amp * sinEnv
-                if (x == 0f) {
-                    primary.moveTo(px, y1)
-                    secondary.moveTo(px, y2)
-                } else {
-                    primary.lineTo(px, y1)
-                    secondary.lineTo(px, y2)
-                }
-                x += step
+        if (playedLen > 3f) {
+            val taperGhost: (Float) -> Float = { t ->
+                val s = kotlin.math.sin(t * kotlin.math.PI).toFloat()
+                s * s
             }
-            primary.lineTo(endX, cy)
-            secondary.lineTo(endX, cy)
-            drawPath(secondary, ghostColor, style = ghostStroke)
-            drawPath(primary, color, style = primaryStroke)
+            val taperPrimary: (Float) -> Float = { t ->
+                val s = kotlin.math.sin(t * kotlin.math.PI).toFloat()
+                0.15f * s + 0.85f * s * s
+            }
+            drawPath(smoothPath(playedLen, waveFreq, phase, taperGhost), ghostColor, style = ghostStroke)
+            drawPath(smoothPath(playedLen, waveFreq, -phase * 2f, taperPrimary), color, style = primaryStroke)
         }
 
-        // Glowing rotated diamond thumb
+        // Luminous soft-edged rotated diamond thumb
         if (showThumb) {
             val r = thumbSize.toPx()
-            val glowR = r * (if (expanded) 1.65f else 1.38f)
+            val auraR = r * (if (expanded) 2.5f else 2.0f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0f to color.copy(alpha = if (expanded) 0.45f else 0.30f),
+                    1f to Color.Transparent,
+                    center = Offset(endX, cy),
+                    radius = auraR,
+                ),
+                radius = auraR,
+                center = Offset(endX, cy),
+            )
             rotate(degrees = 45f, pivot = Offset(endX, cy)) {
-                drawRect(
-                    color = color.copy(alpha = if (expanded) 0.42f else 0.28f),
-                    topLeft = Offset(endX - glowR, cy - glowR),
-                    size = Size(glowR * 2f, glowR * 2f),
-                )
-                drawRect(
+                drawRoundRect(
                     color = thumbColor,
                     topLeft = Offset(endX - r, cy - r),
                     size = Size(r * 2f, r * 2f),
+                    cornerRadius = CornerRadius(r * 0.28f, r * 0.28f),
                 )
             }
         }
@@ -739,16 +738,20 @@ private fun TwinHarmonicBar(
                         Alignment.CenterVertically,
                     ) {
                         Tool(Glyph.Down, "Collapse", action = collapse)
-                        Column(Modifier.weight(1f).pressScale(onClickLabel = "Playback controls") { tools = true },
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                PixelPulse(state.playing, Modifier.size(14.dp))
-                                Caption(if (state.buffering) "Buffering" else if (state.playing) "Now playing" else "Paused", p.ink)
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            Modifier.weight(1f).pressScale(onClickLabel = "Playback controls") { tools = true },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Caption(
+                                if (state.buffering) "Buffering" else if (state.playing) "Now playing" else "Paused",
+                                p.sub,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 Label(track.provider, p.ink)
-                                Spacer(Modifier.width(6.dp))
-                                Symbol(Glyph.Down, "Playback controls", p.sub, 13.dp)
+                                Symbol(Glyph.Down, "Playback controls", p.sub, 12.dp)
                             }
                         }
                         Tool(Glyph.More, "Track options") { actions.options(track, null) }
@@ -1134,8 +1137,6 @@ private fun LyricsPanel(
                                 .clip(EdgePill).background(p.lime).clickable { following = true }
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                PixelPulse(playing, Modifier.size(16.dp), p.onLime)
-                                Spacer(Modifier.width(8.dp))
                                 Text("Follow", color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             }
                         }
