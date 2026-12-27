@@ -106,8 +106,8 @@ class Batch4Test {
             ).jsonObject)
             val release = assertIs<UpdateStatus.Available>(parse("v0.6.0", "orphic-v0.6.0-android.apk"))
             assertEquals("New fixes", release.notes)
-            assertEquals("https://github.com/Anonymous-Ekansh/AURA/releases/download/v0.6.0/orphic-v0.6.0-android.apk", release.url)
-            assertEquals("https://github.com/Anonymous-Ekansh/AURA/releases/tag/v0.6.0",
+            assertEquals("https://github.com/Anonymous-Ekansh/Orphic/releases/download/v0.6.0/orphic-v0.6.0-android.apk", release.url)
+            assertEquals("https://github.com/Anonymous-Ekansh/Orphic/releases/tag/v0.6.0",
                 assertIs<UpdateStatus.Available>(parse("v0.6.0", "../other.apk")).url)
             assertIs<UpdateStatus.Unavailable>(parse("v0.6.0-beta", "app.apk"))
             assertIs<UpdateStatus.UpToDate>(parse("v0.5.0", "app.apk"))

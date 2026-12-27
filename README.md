@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Anonymous-Ekansh/AURA/releases/latest">
+  <a href="https://github.com/Anonymous-Ekansh/Orphic/releases/latest">
     <img alt="Download APK" src="https://img.shields.io/badge/Download-v0.5.0%20APK-b6ff3b?labelColor=111216&style=for-the-badge" />
   </a>
 </p>

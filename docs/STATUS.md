@@ -62,7 +62,7 @@ Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b)
   - `EqPreset` + `EqSheet`: 5-band equalizer (`60 Hz`, `230 Hz`, `910 Hz`, `3.6 kHz`, `14 kHz`), bass boost slider, and 7 presets attached safely to ExoPlayer's `audioSessionId` via `CMD_EQ_UPDATE`.
   - Bounded 256 MB Media3 `SimpleCache` (`LeastRecentlyUsedCacheEvictor`, `cacheDir/media_cache`) with toggle and **Clear audio cache** in Settings (placed inside `ResolvingDataSource` so live playback permissions are always checked first).
   - `ListenBrainzClient` + `ScrobbleAuthStore` (encrypted token in `scrobble_session.bin` via Android Keystore — separate from `listening.json` and backups, respects `pauseHistory`).
-  - `UpdateChecker`: user-triggered GitHub Releases check (`Anonymous-Ekansh/AURA`) in the Settings About card (no background polling or telemetry).
+  - `UpdateChecker`: user-triggered GitHub Releases check (`Anonymous-Ekansh/Orphic`) in the Settings About card (no background polling or telemetry).
 - **Batch 5 — Home-screen playback widget:**
   - `OrphicWidgetProvider`: 4×1 frosted `RemoteViews` widget (`widget_orphic.xml`, `orphic_widget_info.xml`, vector transport icons) updated live from `PlaybackService` with safe `PendingIntent` broadcast dispatch (`ACTION_PREV`, `ACTION_TOGGLE`, `ACTION_NEXT`).
 - **Verification:**

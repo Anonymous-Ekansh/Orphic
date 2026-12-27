@@ -17,7 +17,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class UpdateChecker(
     private val http: HttpClient,
-    private val repoSlug: String = "Anonymous-Ekansh/AURA",
+    private val repoSlug: String = "Anonymous-Ekansh/Orphic",
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
