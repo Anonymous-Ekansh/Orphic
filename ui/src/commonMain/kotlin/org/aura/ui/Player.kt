@@ -14,6 +14,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -292,20 +296,33 @@ internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
             }
             Tool(Glyph.Next, "Next", p.ink, 21.dp, enabled = hasNext) { engine.jump(state.index + 1) }
         }
-        Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 5.dp).fillMaxWidth()
-            .height(3.dp).clip(EdgePill).background(p.hairline)) {
+        Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 6.dp).fillMaxWidth()
+            .height(6.dp)) {
             if (state.buffering) {
-                if (motion) LinearProgressIndicator(Modifier.fillMaxSize(), color = p.limeInk, trackColor = p.raised)
-                else Box(Modifier.fillMaxSize().background(p.limeInk))
+                PixelProgressBar(
+                    fraction = 0f,
+                    color = p.limeInk,
+                    trackColor = p.ink.copy(alpha = 0.14f),
+                    headColor = p.ink,
+                    running = motion,
+                    buffering = true,
+                    expanded = false,
+                    blockPx = 4.dp,
+                )
             } else if (state.duration > 0) {
                 val progress by key(track.provider, track.id) {
                     playbackProgress(state.elapsed, state.duration, state.playing && !state.buffering)
                 }
-                Canvas(Modifier.fillMaxSize()) {
-                    val end = size.width * progress
-                    drawRect(p.limeInk, size = Size(end, size.height))
-                    if (end > size.height) drawRect(p.ink, Offset(end - size.height, 0f), Size(size.height, size.height))
-                }
+                PixelProgressBar(
+                    fraction = progress,
+                    color = p.limeInk,
+                    trackColor = p.ink.copy(alpha = 0.14f),
+                    headColor = p.ink,
+                    running = motion && state.playing && !state.buffering,
+                    buffering = false,
+                    expanded = false,
+                    blockPx = 4.dp,
+                )
             }
         }
     }
@@ -377,14 +394,111 @@ private fun OrphicSeekBar(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val h = (5f + 5f * stretch).dp.toPx()
-            val radius = CornerRadius(h / 2)
-            val top = Offset(0f, center.y - h / 2)
-            drawRoundRect(p.ink.copy(alpha = .17f), top, Size(size.width, h), radius)
-            val end = size.width * if (dragging) currentFraction else progress
-            if (end > 0f) drawRoundRect(barColor, top, Size(end, h), radius)
-            if (enabled) drawCircle(p.ink, (5f + stretch * 4).dp.toPx(), Offset(end, center.y))
+        PixelProgressBar(
+            fraction = if (dragging) currentFraction else progress,
+            color = barColor,
+            trackColor = p.ink.copy(alpha = 0.16f),
+            headColor = if (enabled) p.ink else p.sub,
+            running = LocalMotion.current && running && !dragging,
+            buffering = false,
+            expanded = dragging,
+            blockPx = (5f + 2f * stretch).dp,
+            showHead = enabled,
+        )
+    }
+}
+
+/**
+ * Retro 8-bit segmented pixel progress bar shared by Now Playing, Lyrics mode, and MiniPlayer.
+ * Animates a subtle pixel height wave across active blocks and a stepped pixel playhead while playing.
+ */
+@Composable
+private fun PixelProgressBar(
+    fraction: Float,
+    color: Color,
+    trackColor: Color,
+    headColor: Color,
+    running: Boolean,
+    buffering: Boolean,
+    expanded: Boolean,
+    blockPx: Dp,
+    showHead: Boolean = true,
+) {
+    val phase = if (running) {
+        val transition = rememberInfiniteTransition(label = "pixelProgress")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 8f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (buffering) 900 else 1600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "pixelPhase",
+        ).value
+    } else 0f
+    val step = phase.toInt()
+    val safeFraction = fraction.coerceIn(0f, 1f)
+
+    Canvas(Modifier.fillMaxSize()) {
+        val cell = blockPx.toPx().coerceAtLeast(3f)
+        val gap = (cell * 0.42f).coerceAtLeast(2f)
+        val stride = cell + gap
+        val count = (size.width / stride).toInt().coerceAtLeast(6)
+        val usedWidth = count * stride - gap
+        val startX = (size.width - usedWidth) / 2f
+        val activeCount = if (buffering) -1 else (safeFraction * count).toInt().coerceIn(0, count)
+        val centerY = center.y
+
+        for (i in 0 until count) {
+            val x = startX + i * stride
+            if (buffering) {
+                // Hopping 8-bit loader across the bar while buffering
+                val dist = ((i - step * (count / 8f)) % count + count) % count
+                val isLit = dist < 3f || kotlin.math.abs(dist - count) < 1f
+                val h = if (isLit) cell * 1.45f else cell * 0.72f
+                drawRect(
+                    color = if (isLit) color else trackColor,
+                    topLeft = Offset(x, centerY - h / 2f),
+                    size = Size(cell, h),
+                )
+            } else {
+                val played = i < activeCount
+                val nearHead = activeCount in 1..count && i == (activeCount - 1)
+                val wave = if (running && played) {
+                    val waveSlot = (i + step) % 6
+                    when {
+                        waveSlot == 0 -> 1.38f
+                        waveSlot == 1 -> 1.18f
+                        waveSlot == 5 -> 1.12f
+                        else -> 0.96f
+                    }
+                } else 1f
+                val h = if (played) cell * wave else cell * 0.68f
+                val alpha = if (played && running && nearHead) 1f else if (played) 0.95f else 1f
+                drawRect(
+                    color = (if (played) color else trackColor).copy(alpha = alpha),
+                    topLeft = Offset(x, centerY - h / 2f),
+                    size = Size(cell, h),
+                )
+            }
+        }
+
+        // Chunky stepped 8-bit pixel playhead cursor
+        if (!buffering && showHead) {
+            val headIdx = (safeFraction * (count - 1)).toInt().coerceIn(0, count - 1)
+            val headX = startX + headIdx * stride + cell / 2f
+            val unit = (if (expanded) cell * 0.72f else cell * 0.55f).coerceAtLeast(2.5f)
+            val bob = if (running && step % 2 == 1) -unit * 0.35f else 0f
+            val cy = centerY + bob
+            // Outer pixel glow ring
+            drawRect(
+                color = color.copy(alpha = if (expanded) 0.55f else 0.36f),
+                topLeft = Offset(headX - unit * 1.5f, cy - unit * 1.5f),
+                size = Size(unit * 3f, unit * 3f),
+            )
+            // Stepped pixel cross/diamond head
+            drawRect(headColor, Offset(headX - unit, cy - unit * 0.5f), Size(unit * 2f, unit))
+            drawRect(headColor, Offset(headX - unit * 0.5f, cy - unit), Size(unit, unit * 2f))
         }
     }
 }

@@ -64,6 +64,7 @@ class OrphicWidgetProvider : AppWidgetProvider() {
         @Volatile private var cachedBarCover: Bitmap? = null
         @Volatile private var cachedHeroCover: Bitmap? = null
         @Volatile private var cachedCoverKey: String = ""
+        @Volatile private var pixelPhase: Int = 0
 
         fun hasAnyWidget(context: Context): Boolean {
             val manager = AppWidgetManager.getInstance(context)
@@ -149,6 +150,7 @@ class OrphicWidgetProvider : AppWidgetProvider() {
             }
             val brandBadge = WidgetArtRenderer.renderBrandBadge(context, accent, snapshot.playing)
             val readable = WidgetArtRenderer.readableAccent(accent)
+            val phase = if (snapshot.playing) (pixelPhase++ % 5) else 0
             val fraction = if (snapshot.durationMs > 0L) {
                 (snapshot.elapsedMs.toFloat() / snapshot.durationMs).coerceIn(0f, 1f)
             } else 0f
@@ -177,7 +179,7 @@ class OrphicWidgetProvider : AppWidgetProvider() {
                     cachedBarBackdropKey = barKey
                 }
                 val barPlayBtn = WidgetArtRenderer.renderPlayButton(128, snapshot.playing, accent)
-                val barProgress = WidgetArtRenderer.renderProgressBar(480, 10, fraction, accent)
+                val barProgress = WidgetArtRenderer.renderProgressBar(480, 18, fraction, accent, phase, snapshot.playing)
                 val views = RemoteViews(context.packageName, R.layout.widget_orphic).apply {
                     setImageViewBitmap(R.id.widget_backdrop, cachedBarBackdrop)
                     setImageViewBitmap(R.id.widget_art, cachedBarCover)
@@ -211,7 +213,7 @@ class OrphicWidgetProvider : AppWidgetProvider() {
                     cachedHeroBackdropKey = heroKey
                 }
                 val heroPlayBtn = WidgetArtRenderer.renderPlayButton(140, snapshot.playing, accent)
-                val heroProgress = WidgetArtRenderer.renderProgressBar(480, 12, fraction, accent)
+                val heroProgress = WidgetArtRenderer.renderProgressBar(480, 22, fraction, accent, phase, snapshot.playing)
                 val views = RemoteViews(context.packageName, R.layout.widget_orphic_hero).apply {
                     setImageViewBitmap(R.id.hero_backdrop, cachedHeroBackdrop)
                     setImageViewBitmap(R.id.hero_art, cachedHeroCover)

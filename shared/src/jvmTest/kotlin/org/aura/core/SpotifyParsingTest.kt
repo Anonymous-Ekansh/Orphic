@@ -116,5 +116,10 @@ class SpotifyParsingTest {
         assertNull(matchScore("Kesariya", "Arijit Singh", 269000, "Kesariya", "Arijit Singh", 90000))
         assertNull(matchScore("Kesariya", "Arijit Singh", 269000, "Shape of You", "Ed Sheeran", 269000))
         assertNotNull(matchScore("KALYANI", "ARJN, Shreya Ghoshal", 269000, "KALYANI (with Shreya Ghoshal) OFFICIAL MUSIC VIDEO", "ARJN", 269000))
+        assertNotNull(matchScore("Apna Bana Le - From \"Bhediya\"", "Sachin-Jigar, Arijit Singh", 261000, "Apna Bana Le", "Arijit Singh - Topic", 261000))
+        assertNotNull(matchScore("Chaleya", "Anirudh Ravichander, Arijit Singh", 200000, "Chaleya", "Pritam & Arijit Singh", 201000))
+        assertNotNull(matchScore("Tum Hi Ho", "Arijit Singh", 262000, "Tum Hi Ho | Arijit Singh | Aashiqui 2", "T-Series", 262000))
+        assertNull(matchScore("Tum Hi Ho", "Arijit Singh", 262000, "Tum Hi Ho | Arijit Singh (Lofi)", "T-Series", 262000))
+        assertNull(matchScore("Tum Hi Ho", "Arijit Singh", 262000, "Tum Hi Ho | Arijit Singh | Aashiqui 2", "T-Series", 120000))
     }
 }

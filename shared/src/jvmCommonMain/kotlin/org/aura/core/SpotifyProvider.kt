@@ -298,11 +298,20 @@ internal fun versionTokens(value: String): Set<String> = value.lowercase()
     .filter { it in VERSION_WORDS }
     .toSet()
 
+private val TITLE_SUFFIX_REGEX = Regex(
+    "\\s+-\\s+(from\\b.*|original motion picture.*|motion picture.*|single|remaster(?:ed)?\\b.*|bonus track.*|soundtrack.*|audio\\b.*|lyric(?:al|s)?\\b.*)$",
+    RegexOption.IGNORE_CASE,
+)
+
+internal fun stripTitleSuffix(value: String): String =
+    value.replace(TITLE_SUFFIX_REGEX, "").trim().ifBlank { value.trim() }
+
 internal fun normalizeTitle(value: String): String {
-    val base = value.lowercase()
+    val stripped = stripTitleSuffix(value)
+    val base = stripped.lowercase()
         .replace(Regex("\\([^)]*\\)|\\[[^\\]]*\\]"), " ")
         .replace(
-            Regex("\\b(feat|ft|featuring|with|from|official|video|lyrical|lyrics|audio|full|music|remastered|remaster|version|song)\\b"),
+            Regex("\\b(feat|ft|featuring|with|from|official|video|lyrical|lyrics|audio|full|music|remastered|remaster|version|song|hd|4k)\\b"),
             " ",
         )
         .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
@@ -312,6 +321,16 @@ internal fun normalizeTitle(value: String): String {
     if (versions.isEmpty()) return base
     return (base.split(' ').filter(String::isNotEmpty).toSet() + versions).joinToString(" ")
 }
+
+private val ARTIST_SPLIT_REGEX = Regex("\\s*(?:,|&|•|·|\\||/|\\b(?:feat\\.?|ft\\.?|featuring|and|with|x)\\b)\\s*", RegexOption.IGNORE_CASE)
+private val ARTIST_NOISE_REGEX = Regex("\\s*(?:-\\s*topic|\\bvevo\\b|\\bofficial\\b|\\bmusic\\b)$", RegexOption.IGNORE_CASE)
+
+internal fun splitArtists(raw: String): Set<String> = raw
+    .split(ARTIST_SPLIT_REGEX)
+    .map { it.replace(ARTIST_NOISE_REGEX, "").trim() }
+    .map(::normalizeTitle)
+    .filter { it.isNotBlank() }
+    .toSet()
 
 /** Score a YouTube candidate against a Spotify track. Null means the candidate is a different recording. */
 internal fun matchScore(
@@ -335,15 +354,23 @@ internal fun matchScore(
     if (coverage < 0.5) return null
     val titleScore = 0.65 * coverage + 0.35 * jaccard
 
-    // Require an independently credited artist, including one member of a collaboration.
-    val wanted = spotifyArtist.split(',').map(::normalizeTitle).filter { it.isNotBlank() }.toSet()
-    val offered = candidateArtist.split(',').map(::normalizeTitle).toSet()
-    val common = wanted.intersect(offered)
-    if (common.isEmpty()) return null
-    val artistScore = common.size.toDouble() / wanted.size
-
     val diff = if (durationMs > 0 && candidateDurationMs > 0) abs(durationMs - candidateDurationMs) else null
     if (diff != null && diff > 25_000L) return null
+
+    // Require an independently credited artist (supports &, •, ft., x, "- Topic", and official
+    // label uploads that put the credited artist inside the title alongside matching duration).
+    val wanted = splitArtists(spotifyArtist)
+    if (wanted.isEmpty()) return null
+    val offered = splitArtists(candidateArtist)
+    val common = wanted.intersect(offered)
+    val candidateTitleNorm = normalizeTitle(candidateTitle)
+    val titleArtistMatch = common.isEmpty() &&
+        (diff == null || diff <= 15_000L) &&
+        coverage >= 0.75 &&
+        wanted.any { it.length >= 4 && candidateTitleNorm.contains(it) }
+    if (common.isEmpty() && !titleArtistMatch) return null
+    val artistScore = if (common.isNotEmpty()) common.size.toDouble() / wanted.size else 0.7
+
     val durationScore = if (diff != null) (1.0 - diff / 25_000.0).coerceIn(0.0, 1.0) else 0.5
     return titleScore * 0.65 + artistScore * 0.2 + durationScore * 0.15
 }
@@ -686,15 +713,7 @@ class SpotifyProvider(
         }
     }
 
-    private suspend fun findVideo(track: Track): String? {
-        val candidates = try {
-            youtube.browse("${track.title} ${track.artist.name}", 0, SearchFilter.Songs).tracks
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (error: Exception) {
-            failures[track.id] = classifyFailure(error)
-            return null
-        }
+    private suspend fun pickBestVideo(track: Track, candidates: List<Track>): String? {
         var best: Pair<String, Double>? = null
         for (candidate in candidates) {
             val score = matchScore(
@@ -703,9 +722,37 @@ class SpotifyProvider(
             ) ?: continue
             if (best == null || score > best.second) best = candidate.id to score
         }
-        val chosen = best?.takeIf { it.second >= 0.55 }?.first
-        if (chosen == null) failures[track.id] = StreamFailure.NoMatch
-        return chosen
+        return best?.takeIf { it.second >= 0.55 }?.first
+    }
+
+    private suspend fun findVideo(track: Track): String? {
+        val primaryArtist = track.artist.name.split(ARTIST_SPLIT_REGEX).firstOrNull()?.trim().orEmpty()
+        val cleanTitle = stripTitleSuffix(track.title)
+        val primaryQuery = listOf(cleanTitle, primaryArtist).filter(String::isNotBlank).joinToString(" ")
+        val candidates = try {
+            youtube.browse(primaryQuery, 0, SearchFilter.Songs).tracks
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            failures[track.id] = classifyFailure(error)
+            return null
+        }
+        pickBestVideo(track, candidates)?.let { return it }
+
+        // Retry once with a stripped query (e.g. without punctuation/parenthetical tags) only when pass 1 missed.
+        val normalizedQuery = listOf(normalizeTitle(track.title), primaryArtist).filter(String::isNotBlank).joinToString(" ")
+        if (normalizedQuery.isNotBlank() && !normalizedQuery.equals(primaryQuery, ignoreCase = true)) {
+            val retryCandidates = try {
+                youtube.browse(normalizedQuery, 0, SearchFilter.Songs).tracks
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                emptyList()
+            }
+            pickBestVideo(track, retryCandidates)?.let { return it }
+        }
+        failures[track.id] = StreamFailure.NoMatch
+        return null
     }
 
     suspend fun resolveStream(track: Track): ResolvedStream? {

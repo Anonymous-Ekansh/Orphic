@@ -287,21 +287,49 @@ object WidgetArtRenderer {
         return bmp
     }
 
-    /** Renders a crisp mini progress track tinted with the readable track accent. */
-    fun renderProgressBar(width: Int, height: Int, fraction: Float, accentArgb: Int): Bitmap {
+    /** Renders a retro 8-bit segmented pixel progress bar tinted with the readable track accent. */
+    fun renderProgressBar(width: Int, height: Int, fraction: Float, accentArgb: Int, phase: Int = 0, playing: Boolean = false): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val radius = height / 2f
-        val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(66, 234, 246, 255) }
-        canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height.toFloat()), radius, radius, trackPaint)
         val safe = fraction.coerceIn(0f, 1f)
-        if (safe > 0f) {
-            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = readableAccent(accentArgb)
-            }
-            val end = (width * safe).coerceAtLeast(height.toFloat())
-            canvas.drawRoundRect(RectF(0f, 0f, end, height.toFloat()), radius, radius, fillPaint)
+        val cell = (height * 0.54f).coerceAtLeast(4f)
+        val gap = (cell * 0.48f).coerceAtLeast(3f)
+        val stride = cell + gap
+        val count = (width / stride).toInt().coerceAtLeast(10)
+        val usedWidth = count * stride - gap
+        val startX = (width - usedWidth) / 2f
+        val activeCount = (safe * count).toInt().coerceIn(0, count)
+        val centerY = height / 2f
+
+        val litColor = readableAccent(accentArgb)
+        val trackPaint = Paint().apply { color = Color.argb(66, 234, 246, 255) }
+        val litPaint = Paint().apply { color = litColor }
+        val headPaint = Paint().apply { color = Color.parseColor("#F4F8FF") }
+        val glowPaint = Paint().apply {
+            color = Color.argb(120, Color.red(litColor), Color.green(litColor), Color.blue(litColor))
         }
+
+        for (i in 0 until count) {
+            val x = startX + i * stride
+            val played = i < activeCount
+            val wave = if (playing && played) {
+                val slot = (i + phase) % 5
+                when (slot) {
+                    0 -> 1.32f
+                    1 -> 1.12f
+                    else -> 0.92f
+                }
+            } else 1f
+            val h = (if (played) cell * wave else cell * 0.66f).coerceAtMost(height.toFloat())
+            canvas.drawRect(x, centerY - h / 2f, x + cell, centerY + h / 2f, if (played) litPaint else trackPaint)
+        }
+
+        // Chunky pixel playhead square
+        val headIdx = (safe * (count - 1)).toInt().coerceIn(0, count - 1)
+        val headX = startX + headIdx * stride + cell / 2f
+        val r = (height * 0.44f).coerceAtLeast(3f)
+        canvas.drawRect(headX - r - 2f, (centerY - r - 2f).coerceAtLeast(0f), headX + r + 2f, (centerY + r + 2f).coerceAtMost(height.toFloat()), glowPaint)
+        canvas.drawRect(headX - r, (centerY - r).coerceAtLeast(0f), headX + r, (centerY + r).coerceAtMost(height.toFloat()), headPaint)
         return bmp
     }
 
