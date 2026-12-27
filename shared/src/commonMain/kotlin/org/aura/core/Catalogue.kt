@@ -71,7 +71,7 @@ class Catalogue(
             val batch = interleave(ordered.map { it.tracks }, query.trim())
             val collections = mixCollections(ordered.map { it.collections })
             val tracks = (prior?.tracks.orEmpty() + batch).distinctBy { it.provider to it.id }
-            val allCollections = (prior?.collections.orEmpty() + collections).distinctBy { it.provider to it.url }
+            val allCollections = dedupeCollections(prior?.collections.orEmpty() + collections)
             val next = pages.mapNotNull { (name, page) -> page.next?.let { name to it } }.toMap()
             val notice = ordered.mapNotNull { it.notice }.distinct().joinToString(" ").ifBlank { null }
             return Feed(query, filter, null, tracks, allCollections, next, notice, loading, source)
@@ -103,7 +103,7 @@ class Catalogue(
             Page(notice = provider.notice(error))
         }
         val tracks = (prior?.tracks.orEmpty() + page.tracks).distinctBy { it.provider to it.id }
-        val collections = (prior?.collections.orEmpty() + page.collections).distinctBy { it.provider to it.url }
+        val collections = dedupeCollections(prior?.collections.orEmpty() + page.collections)
         val next = page.next?.takeIf { it > offset }?.let { mapOf(provider.name to it) } ?: emptyMap()
         Feed(
             query = previous?.query.orEmpty(),
@@ -148,9 +148,64 @@ class Catalogue(
         }
     }
 
+    /** Resolves an artist name to the single best matching artist collection across providers. */
+    suspend fun findArtist(name: String): MusicCollection? {
+        val target = normalizeArtistName(name)
+        if (target.isEmpty()) return null
+        val feed = load(name.trim(), filter = SearchFilter.Artists)
+        val candidates = feed.collections.filter { it.kind == CollectionKind.Artist }
+        return candidates.maxByOrNull { item ->
+            val key = normalizeArtistName(item.title)
+            val matchRank = when {
+                key == target -> 4
+                key.startsWith(target) -> 2
+                key.contains(target) -> 1
+                else -> 0
+            }
+            val artRank = if (!item.artwork.isNullOrBlank()) 2 else 0
+            // Prefer Spotify metadata (clean square photos + top tracks) when tied.
+            val providerRank = if (item.provider == "Spotify") 1 else 0
+            matchRank * 10 + artRank + providerRank
+        }?.takeIf { normalizeArtistName(it.title).contains(target) || target.contains(normalizeArtistName(it.title)) }
+    }
+
     private fun mixCollections(lists: List<List<MusicCollection>>): List<MusicCollection> = buildList {
         for (i in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
             for (items in lists) items.getOrNull(i)?.let { add(it) }
         }
+    }
+
+    private fun normalizeArtistName(raw: String): String =
+        raw.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    /**
+     * Deduplicates artist cards across providers (so "Arijit Singh" appears once instead of twice),
+     * preferring entries with artwork while keeping non-artist collections keyed by provider + URL.
+     */
+    internal fun dedupeCollections(items: List<MusicCollection>): List<MusicCollection> {
+        val byProviderUrl = items.distinctBy { it.provider to it.url }
+        val bestArtistIndex = HashMap<String, Int>()
+        val result = ArrayList<MusicCollection>(byProviderUrl.size)
+        for (item in byProviderUrl) {
+            if (item.kind != CollectionKind.Artist) {
+                result += item
+                continue
+            }
+            val key = normalizeArtistName(item.title)
+            val existingIdx = bestArtistIndex[key]
+            if (existingIdx == null) {
+                bestArtistIndex[key] = result.size
+                result += item
+            } else {
+                val existing = result[existingIdx]
+                val betterArt = existing.artwork.isNullOrBlank() && !item.artwork.isNullOrBlank()
+                val sameArtPreferSpotify = (existing.artwork.isNullOrBlank() == item.artwork.isNullOrBlank()) &&
+                    existing.provider != "Spotify" && item.provider == "Spotify"
+                if (betterArt || sameArtPreferSpotify) {
+                    result[existingIdx] = item
+                }
+            }
+        }
+        return result
     }
 }

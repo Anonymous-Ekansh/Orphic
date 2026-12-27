@@ -770,11 +770,57 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         private val collectionParents = ArrayDeque<Feed>()
         private val opened get() = feed.value.collection
 
-        fun page(snapshot: Feed) = BrowsePage(snapshot, ::moreResults, ::openCollection, ::closeCollection, ::retry)
+        fun page(snapshot: Feed) = BrowsePage(snapshot, ::moreResults, ::openCollection, ::closeCollection, ::retry, ::openArtistByName)
 
         private fun retry() {
             val item = opened
-            if (item == null) search(feed.value.query) else openCollection(item)
+            when {
+                item == null -> search(feed.value.query)
+                item.url.isBlank() && item.kind == CollectionKind.Artist -> openArtistByName(item.title)
+                else -> openCollection(item)
+            }
+        }
+
+        /** Resolves an artist by name and opens their dedicated artist page directly. */
+        fun openArtistByName(name: String) {
+            val clean = name.trim()
+            if (clean.isEmpty()) return
+            searching?.cancel()
+            val current = feed.value
+            val placeholder = MusicCollection(
+                id = "",
+                provider = "",
+                kind = CollectionKind.Artist,
+                title = clean,
+                subtitle = "Artist",
+                artwork = null,
+                url = "",
+            )
+            if (current.heading == null || current.collection != placeholder) {
+                collectionParents.addLast(current)
+            }
+            feed.value = current.copy(
+                heading = clean,
+                collection = placeholder,
+                tracks = emptyList(),
+                collections = emptyList(),
+                next = emptyMap(),
+                notice = null,
+                loading = true,
+            )
+            searching = viewModelScope.launch {
+                val found = withContext(Dispatchers.IO) { catalogue.findArtist(clean) }
+                if (found == null) {
+                    feed.value = feed.value.copy(
+                        loading = false,
+                        notice = "Couldn’t find an artist page for “$clean”.",
+                    )
+                    return@launch
+                }
+                feed.value = feed.value.copy(collection = found, heading = found.title, loading = true, notice = null)
+                val page = withContext(Dispatchers.IO) { catalogue.open(found, null) }
+                feed.value = page.copy(query = current.query, filter = current.filter, source = current.source)
+            }
         }
 
         fun search(query: String) = find(query, null, feed.value.source, feed.value.filter)

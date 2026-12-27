@@ -33,6 +33,20 @@ Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b)
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-27 (Direct artist navigation & cross-provider artist deduplication)
+
+- **`Catalogue.kt`:**
+  - Added `dedupeCollections(...)`: deduplicates `CollectionKind.Artist` entries across providers by normalized name (`trim`, lowercase, collapsed whitespace), keeping entries with artwork and preferring Spotify metadata when tied, while keeping albums/playlists keyed by `(provider, url)`.
+  - Added `findArtist(name)` resolving the best exact/prefix artist collection across providers.
+- **`MainActivity.kt`, `Orphic.kt`, `Discover.kt`:**
+  - Added `Browser.openArtistByName(name)` (wired through `BrowsePage.openArtist`) so tapping an artist in **Try an artist** (Search) or **Artists to explore** (Home) opens their dedicated artist page immediately with their full song list instead of triggering a text search. Pressing Back returns cleanly to the exact origin screen (Home or Search Artists).
+  - Avoided empty `" · ARTIST"` separator while the placeholder artist header resolves.
+- **`CatalogueTest.kt`:** Added `artistCollectionsDeduplicateAcrossProvidersPreferringArtworkAndSpotify` verifying deduplication, non-artist preservation, and `findArtist`.
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) → **BUILD SUCCESSFUL** (**69/69 deterministic tests passed**, 0 failed, 0 skipped).
+  - Installed in-place onto **`7b9a9637` (`CPH2723`)** (`install -r` → `Success`, COLD launch `529 ms`, user data preserved).
+  - APK SHA-256: `e119c3fca0fd2f0c12f1370344622341a51c81098c427c179d4dabdb687ff1e7`.
+
 ### Results on 2026-12-27 (Home & Search redesign, Pixelify Sans headers, expanded moods & artists)
 
 - **Typography (`Design.kt`, `Library.kt`, `Discover.kt`):**

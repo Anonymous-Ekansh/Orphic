@@ -138,4 +138,35 @@ class CatalogueTest {
         assertTrue(feed.tracks.isEmpty())
         assertTrue(yt.browsed.isEmpty())
     }
+
+    @Test fun artistCollectionsDeduplicateAcrossProvidersPreferringArtworkAndSpotify() = runBlocking {
+        val ytArijitNoArt = MusicCollection("yt1", "YouTube", CollectionKind.Artist, "Arijit Singh", "YouTube", null, "yt://a1")
+        val spArijit = MusicCollection("sp1", "Spotify", CollectionKind.Artist, "  arijit   singh ", "Spotify", "https://img/a", "sp://a1")
+        val ytAtif = MusicCollection("yt2", "YouTube", CollectionKind.Artist, "Atif Aslam", "YouTube", "https://img/b", "yt://a2")
+        val spAtif = MusicCollection("sp2", "Spotify", CollectionKind.Artist, "Atif Aslam", "Spotify", "https://img/b2", "sp://a2")
+        val ytAlbum = MusicCollection("al1", "YouTube", CollectionKind.Album, "Greatest Hits", url = "yt://al1")
+        val spAlbum = MusicCollection("al2", "Spotify", CollectionKind.Album, "Greatest Hits", url = "sp://al2")
+
+        val yt = Fake("YouTube", setOf(Capability.Collections)) { _, _, filter ->
+            if (filter == SearchFilter.Artists) Page(collections = listOf(ytArijitNoArt, ytAtif))
+            else Page(collections = listOf(ytAlbum))
+        }
+        val sp = Fake("Spotify", setOf(Capability.Collections)) { _, _, filter ->
+            if (filter == SearchFilter.Artists) Page(collections = listOf(spArijit, spAtif))
+            else Page(collections = listOf(spAlbum))
+        }
+        val catalogue = Catalogue(listOf(yt, sp))
+        val artists = catalogue.load("Arijit", filter = SearchFilter.Artists)
+        assertEquals(2, artists.collections.size)
+        assertEquals("sp1", artists.collections.first().id)
+        assertEquals("sp2", artists.collections.last().id)
+
+        val albums = catalogue.load("Greatest Hits", filter = SearchFilter.Albums)
+        assertEquals(2, albums.collections.size) // Non-artist collections stay distinct.
+
+        val matched = catalogue.findArtist("Arijit Singh")
+        assertNotNull(matched)
+        assertEquals("Spotify", matched.provider)
+        assertEquals("sp1", matched.id)
+    }
 }

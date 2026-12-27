@@ -53,6 +53,7 @@ class BrowsePage(
     val open: (MusicCollection) -> Unit,
     val back: () -> Unit,
     val retry: () -> Unit,
+    val openArtist: (String) -> Unit = {},
 )
 
 @Composable
@@ -242,6 +243,7 @@ fun Orphic(
                                                         search(query)
                                                         navigate(Tab.Search)
                                                     },
+                                                    onOpenArtist = browser.openArtist,
                                                 )
                                             }
                                             Tab.Library -> Library(

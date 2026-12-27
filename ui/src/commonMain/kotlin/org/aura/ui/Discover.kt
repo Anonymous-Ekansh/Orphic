@@ -243,6 +243,7 @@ private fun SearchStart(
     trending: List<Track>,
     current: Track?,
     onPlayTrending: (Track) -> Unit,
+    onOpenArtist: (String) -> Unit,
     run: (String) -> Unit,
 ) {
     val p = O
@@ -333,6 +334,7 @@ private fun SearchStart(
     }
     Section(if (filter == SearchFilter.Artists) "Try an artist" else "Explore genres")
     val ideas = if (filter == SearchFilter.Artists) SuggestedArtists else DiscoveryStyles
+    val onSelectIdea: (String) -> Unit = if (filter == SearchFilter.Artists) onOpenArtist else run
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ideas.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -341,7 +343,7 @@ private fun SearchStart(
                         Modifier
                             .weight(1f)
                             .heightIn(min = 50.dp)
-                            .pressScale(target = 0.965f) { run(query) }
+                            .pressScale(target = 0.965f) { onSelectIdea(query) }
                             .surfacePanel(SegmentPos.Single, shape = RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -364,6 +366,7 @@ private fun SearchStart(
     picks: Feed, retryPicks: () -> Unit, reselect: Int, replay: () -> Unit, preferences: () -> Unit,
     trending: List<Track> = emptyList(),
     onQuickSearch: (String) -> Unit = {},
+    onOpenArtist: (String) -> Unit = {},
 ) {
     val p = O
     val focus = LocalFocusManager.current
@@ -471,7 +474,7 @@ private fun SearchStart(
                 val collection = feed.collection
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Tool(Glyph.Back, "Back", action = closeCollection)
-                    Caption(listOfNotNull(collection?.provider, collection?.kind?.label).joinToString(" · "))
+                    Caption(listOfNotNull(collection?.provider?.takeIf { it.isNotBlank() }, collection?.kind?.label).joinToString(" · "))
                 }
                 val count = if (feed.next.isEmpty()) plural(feed.tracks.size, "track") else "${feed.tracks.size}+ tracks"
                 CollectionHero(title, collection?.artwork ?: feed.tracks.firstOrNull()?.artwork,
@@ -491,6 +494,10 @@ private fun SearchStart(
                     onPlayTrending = { track ->
                         focus.clearFocus()
                         a.engine.play(Playlist("Top trending", trending), track)
+                    },
+                    onOpenArtist = { artistName ->
+                        focus.clearFocus()
+                        onOpenArtist(artistName)
                     },
                 ) { query ->
                     focus.clearFocus()
@@ -564,7 +571,7 @@ private fun SearchStart(
                     QuickPicks(quick, current, ::play)
                 }
                 if (feed.tracks.isNotEmpty()) item(key = "artistsExplore") {
-                    ArtistSpotlightRow(feed.tracks + a.saved.favourites, onQuickSearch)
+                    ArtistSpotlightRow(feed.tracks + a.saved.favourites, onOpenArtist)
                 }
                 if (feed.collections.isNotEmpty()) item(key = "collections") {
                     Column {
