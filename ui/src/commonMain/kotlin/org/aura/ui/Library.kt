@@ -2,6 +2,9 @@ package org.aura.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -665,18 +668,78 @@ import kotlinx.coroutines.launch
     }
 }
 
+// During a drag the engine queue stays untouched. Indices in the preview always
+// refer to the original list, including when the same song occurs more than once.
+private class QueuePreview(tracks: List<Track>) {
+    private val original = tracks.indices.toList()
+    val keys = buildList {
+        val counts = mutableMapOf<Pair<String, String>, Int>()
+        for (track in tracks) {
+            val id = track.provider to track.id
+            val n = counts.getOrElse(id) { 0 }
+            add(track.provider + ":" + track.id + ":" + n)
+            counts[id] = n + 1
+        }
+    }
+    var order by mutableStateOf(original)
+        private set
+    var source by mutableIntStateOf(-1)
+        private set
+    var top by mutableFloatStateOf(0f)
+        private set
+    var height = 0
+        private set
+
+    fun begin(index: Int, info: LazyListLayoutInfo) {
+        val row = info.visibleItemsInfo.firstOrNull { it.key == keys[index] } ?: return
+        top = row.offset.toFloat()
+        height = row.size
+        source = index
+    }
+
+    fun shift(dy: Float) { top += dy }
+
+    fun update(info: LazyListLayoutInfo): Boolean {
+        if (source < 0) return false
+        val position = order.indexOf(source)
+        val center = top + height * .5f
+        val target = info.visibleItemsInfo.firstOrNull {
+            val mid = it.offset + it.size * .5f
+            (it.index == position - 1 && center < mid) || (it.index == position + 1 && center > mid)
+        } ?: return false
+        order = order.toMutableList().apply { add(target.index, removeAt(position)) }
+        return true
+    }
+
+    fun edgeSpeed(info: LazyListLayoutInfo, band: Float): Float {
+        val lower = top + height - info.viewportEndOffset + band
+        val upper = top - info.viewportStartOffset - band
+        return when {
+            lower > 0 -> (lower / band).coerceAtMost(1f)
+            upper < 0 -> (upper / band).coerceAtLeast(-1f)
+            else -> 0f
+        }
+    }
+
+    fun finish(engine: AudioEngine? = null) {
+        val from = source
+        val to = order.indexOf(from)
+        source = -1
+        order = original
+        if (from >= 0 && to >= 0 && from != to) engine?.move(from, to)
+    }
+}
+
 @Composable internal fun Queue(state: Playback, engine: AudioEngine) {
     val p = O
     val a = LocalActions.current
     val bottomPad = LocalBottomPadding.current
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val rowStepPx = with(density) { 72.dp.toPx() }
+    val preview = remember(state.queue) { QueuePreview(state.queue) }
     var confirmClear by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveName by remember { mutableStateOf("") }
-    var draggedIndex by remember { mutableStateOf<Int?>(null) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
 
     if (confirmClear) {
         AlertDialog(
@@ -740,8 +803,24 @@ import kotlinx.coroutines.launch
     val motion = LocalMotion.current
     val compact = LocalWindowInfo.current.containerSize.height / density.density < 510
     val now by rememberUpdatedState(state.index)
-    val currentVisible by remember(rows) {
-        derivedStateOf { rows.layoutInfo.visibleItemsInfo.any { it.index == now } }
+    val currentVisible by remember(rows, preview) {
+        derivedStateOf {
+            rows.layoutInfo.visibleItemsInfo.any { it.key == preview.keys.getOrNull(now) }
+        }
+    }
+    LaunchedEffect(preview, preview.source, rows) {
+        if (preview.source < 0) return@LaunchedEffect
+        val band = with(density) { 42.dp.toPx() }
+        val maxSpeed = with(density) { 540.dp.toPx() }
+        var last = withFrameNanos { it }
+        while (preview.source >= 0) {
+            val frame = withFrameNanos { it }
+            val seconds = ((frame - last) / 1_000_000_000f).coerceAtMost(.04f)
+            last = frame
+            val speed = preview.edgeSpeed(rows.layoutInfo, band)
+            if (speed != 0f) rows.scrollBy(speed * seconds * maxSpeed)
+            if (preview.update(rows.layoutInfo)) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
     }
     Column(Modifier.padding(horizontal = Gut)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -781,8 +860,12 @@ import kotlinx.coroutines.launch
                             Cover(track, Modifier.size(40.dp), EdgeSmall)
                             TrackTitle(track, true, Modifier.weight(1f).padding(horizontal = 8.dp))
                         }
-                        else Label(clock(state.elapsed) + "  /  " + if (state.duration > 0) clock(state.duration) else "–:––",
-                            tabular = true)
+                        else Row(verticalAlignment = Alignment.CenterVertically) {
+                            PixelPulse(state.playing && !state.buffering)
+                            Spacer(Modifier.width(10.dp))
+                            Label(clock(state.elapsed) + "  /  " + if (state.duration > 0) clock(state.duration) else "–:––",
+                                tabular = true)
+                        }
                     }
                     Tool(Glyph.Previous, "Previous or restart", enabled = state.seekable || state.index > 0) {
                         if (state.index > 0 && (state.elapsed <= 3000 || !state.seekable)) engine.jump(state.index - 1)
@@ -790,8 +873,7 @@ import kotlinx.coroutines.launch
                     }
                     Box(Modifier.size(48.dp).clip(EdgePill).background(p.ink)
                         .pressScale(onClick = engine::toggle), contentAlignment = Alignment.Center) {
-                        Symbol(if (state.playing) Glyph.Pause else Glyph.Play,
-                            if (state.playing) "Pause" else "Play", p.bg, 23.dp)
+                        PlaybackGlyph(state.playing, p.bg, 23.dp)
                     }
                     Tool(Glyph.Next, "Next", enabled = state.index < state.queue.lastIndex) { engine.jump(state.index + 1) }
                 }
@@ -800,98 +882,63 @@ import kotlinx.coroutines.launch
         }
         Spacer(Modifier.height(6.dp))
         if (state.queue.isEmpty()) Empty(Glyph.Queue, "Nothing queued", "Play a song or add one from its menu.")
+        if (state.queue.isNotEmpty()) {
+            HorizontalDivider(color = p.hairline)
+            Spacer(Modifier.height(8.dp))
+        }
         LazyColumn(state = rows, contentPadding = PaddingValues(bottom = bottomPad)) {
-            itemsIndexed(state.queue) { i, t ->
-                val sectionPos = when {
-                    i == state.index -> SegmentPos.Single
-                    i < state.index -> segmentPos(i, state.index)
-                    else -> segmentPos(i - state.index - 1, (state.queue.size - state.index - 1).coerceAtLeast(1))
-                }
-                if (i == state.index) {
-                    Spacer(Modifier.height(4.dp))
-                    Caption("Now playing", p.limeInk)
-                    Spacer(Modifier.height(8.dp))
-                } else if (i == state.index + 1) {
-                    Spacer(Modifier.height(16.dp))
-                    Caption("Up next")
-                    Spacer(Modifier.height(8.dp))
-                }
-                val isDragged = draggedIndex == i
+            items(preview.order, key = { preview.keys[it] }) { i ->
+                val t = state.queue[i]
+                val dragging = preview.source == i
+                val identity = preview.keys[i]
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .zIndex(if (isDragged) 2f else 0f)
+                    Modifier.fillMaxWidth()
+                        .then(if (motion && !dragging) Modifier.animateItem(
+                            fadeInSpec = tween(160), placementSpec = spring(.92f, 465f), fadeOutSpec = tween(135),
+                        ) else Modifier)
+                        .zIndex(if (dragging) 2f else 0f)
                         .graphicsLayer {
-                            if (isDragged) {
+                            if (dragging) {
+                                val row = rows.layoutInfo.visibleItemsInfo.firstOrNull { it.key == identity }
+                                translationY = preview.top - (row?.offset ?: 0)
                                 shape = Edge
                                 shadowElevation = 8.dp.toPx()
-                                translationY = dragOffset
                                 if (motion) { scaleX = 1.015f; scaleY = 1.015f }
                             }
-                        }.background(if (isDragged) p.raised else Color.Transparent, Edge),
+                        }
+                        .background(if (dragging) p.raised else Color.Transparent, Edge)
+                        .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (state.queue.size > 1) {
-                        val currentRowIndex by rememberUpdatedState(i)
                         val moves = buildList {
                             if (i > 0) add(CustomAccessibilityAction("Move up") { engine.move(i, i - 1); true })
                             if (i < state.queue.lastIndex) add(CustomAccessibilityAction("Move down") { engine.move(i, i + 1); true })
                         }
                         Box(
-                            Modifier
-                                .size(40.dp, 56.dp)
+                            Modifier.size(42.dp, 56.dp)
                                 .semantics {
-                                    contentDescription = "Drag to reorder ${t.title}"
-                                    if (moves.isNotEmpty()) customActions = moves
+                                    contentDescription = "Drag to reorder " + t.title
+                                    customActions = moves
                                 }
-                                .pointerInput(state.queue.size) {
+                                .pointerInput(preview, i) {
                                     detectVerticalDragGestures(
-                                        onDragStart = {
-                                            draggedIndex = currentRowIndex
-                                            dragOffset = 0f
-                                        },
-                                        onDragEnd = {
-                                            draggedIndex = null
-                                            dragOffset = 0f
-                                        },
-                                        onDragCancel = {
-                                            draggedIndex = null
-                                            dragOffset = 0f
-                                        },
-                                        onVerticalDrag = { change, amount ->
-                                            change.consume()
-                                            val active = draggedIndex ?: return@detectVerticalDragGestures
-                                            dragOffset += amount
-                                            val visible = rows.layoutInfo.visibleItemsInfo
-                                            val here = visible.firstOrNull { it.index == active }
-                                            val above = visible.firstOrNull { it.index == active - 1 }
-                                            val stepDown = here?.size?.toFloat() ?: rowStepPx
-                                            val stepUp = above?.size?.toFloat() ?: rowStepPx
-                                            if (dragOffset > stepDown * 0.6f && active < state.queue.lastIndex) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                engine.move(active, active + 1)
-                                                draggedIndex = active + 1
-                                                dragOffset -= stepDown
-                                            } else if (dragOffset < -stepUp * 0.6f && active > 0) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                engine.move(active, active - 1)
-                                                draggedIndex = active - 1
-                                                dragOffset += stepUp
-                                            }
-                                        },
-                                    )
+                                        onDragStart = { preview.begin(i, rows.layoutInfo) },
+                                        onDragEnd = { preview.finish(engine) },
+                                        onDragCancel = { preview.finish() },
+                                    ) { change, amount ->
+                                        change.consume()
+                                        preview.shift(amount)
+                                    }
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Symbol(Glyph.Drag, tint = if (isDragged) p.limeInk else p.sub.copy(alpha = 0.6f), size = 18.dp)
+                            Symbol(Glyph.Drag, tint = if (dragging) p.limeInk else p.sub.copy(alpha = .68f), size = 18.dp)
                         }
                     }
                     Box(Modifier.weight(1f)) {
-                        TrackRow(t, i == state.index, { engine.jump(i) }, pos = sectionPos, remove = { engine.remove(i) })
+                        TrackRow(t, i == state.index, { engine.jump(i) }, remove = { engine.remove(i) })
                     }
-                }
-                if (i != state.index && i != state.index - 1 && i < state.queue.lastIndex) {
-                    Spacer(Modifier.height(SegmentGap))
                 }
             }
         }

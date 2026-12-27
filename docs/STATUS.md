@@ -236,3 +236,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Mini-player keeps controls in stable positions and supports long-press for the queue. Shared cover uses a damped spring. Title and transport transitions respect motion settings. Debug assembly only.
 
 - Synced lyric cues use supplied timestamps and playback speed within each 500 ms sample interval. Scrolling follows nearby rows and snaps across long seeks. Manual scrolling retains an explicit return to sync.
+
+- Queue slots now shift under a lifted cover row. Dragging near the edges scrolls the list, cancelling discards the preview and accessibility moves remain available. Debug assembly only.
