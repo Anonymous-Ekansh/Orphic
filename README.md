@@ -1,12 +1,32 @@
 <div align="center">
 
-  <img src="app/src/main/res/drawable-nodpi/orphic_note.png" width="88" height="88" alt="Orphic Icon" />
+  <a href="https://github.com/Anonymous-Ekansh/Orphic">
+    <img src="docs/brand/hero.png" width="840" alt="orphic. — fall under the sound" />
+  </a>
 
-  <h1>orphic.</h1>
+  <br /><br />
 
   <p>
-    <strong>Fall under the sound.</strong><br />
-    A free, ad-free, privacy-first Android music player built with Kotlin Multiplatform, Compose Multiplatform, and Media3.
+    <strong>A free, ad-free, privacy-first Android music player</strong><br />
+    built with Kotlin Multiplatform, Compose Multiplatform, and Media3.
+  </p>
+
+  <p>
+    <a href="https://github.com/Anonymous-Ekansh/Orphic/releases/latest">
+      <img alt="Download v0.6.0 APK" src="https://img.shields.io/badge/Download-v0.6.0%20APK-b6ff3b?labelColor=101014&style=for-the-badge" />
+    </a>
+    &nbsp;
+    <a href="https://github.com/Anonymous-Ekansh/Orphic/stargazers">
+      <img alt="GitHub Stars" src="https://img.shields.io/github/stars/Anonymous-Ekansh/Orphic?style=for-the-badge&color=b6ff3b&labelColor=101014" />
+    </a>
+  </p>
+
+  <p>
+    <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(SDK%2035)-1c1c24?style=flat-square" />
+    <img alt="Kotlin Multiplatform" src="https://img.shields.io/badge/Kotlin-Multiplatform-1c1c24?style=flat-square" />
+    <img alt="Compose Multiplatform" src="https://img.shields.io/badge/UI-Compose%20Multiplatform-1c1c24?style=flat-square" />
+    <img alt="No Ads" src="https://img.shields.io/badge/Ads-None-1c1c24?style=flat-square" />
+    <img alt="Offline Tests" src="https://img.shields.io/badge/Tests-101%20passing-b6ff3b?labelColor=1c1c24&style=flat-square" />
   </p>
 
   <p>
@@ -18,29 +38,15 @@
     <a href="#support">Support</a>
   </p>
 
-  <p>
-    <a href="https://github.com/Anonymous-Ekansh/Orphic/releases/latest">
-      <img alt="Latest Release" src="https://img.shields.io/badge/Download-v0.6.0%20APK-b6ff3b?labelColor=0b0c0e&style=for-the-badge" />
-    </a>
-  </p>
-
-  <p>
-    <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(SDK%2035)-181a20?style=flat-square" />
-    <img alt="Kotlin Multiplatform" src="https://img.shields.io/badge/Kotlin-Multiplatform-181a20?style=flat-square" />
-    <img alt="Compose Multiplatform" src="https://img.shields.io/badge/UI-Compose%20Multiplatform-181a20?style=flat-square" />
-    <img alt="No Ads" src="https://img.shields.io/badge/Ads-None-181a20?style=flat-square" />
-    <img alt="Offline Tests" src="https://img.shields.io/badge/Tests-101%20passing-b6ff3b?labelColor=181a20&style=flat-square" />
-  </p>
-
 </div>
 
 ---
 
 ## About
 
-Orphic pairs a minimalist, retro-pixel identity (**Pixelify Sans** and **Outfit** across Dark, AMOLED, and Light surfaces) with modern music discovery, smooth glassmorphic controls, synced lyrics, video mode, and local library management.
+Orphic pairs a minimalist, retro-pixel identity (**Pixelify Sans** and **Outfit** on obsidian `#050508`, pure black AMOLED, and crisp Light surfaces with restrained `#B6FF3B` lime accents) with modern music discovery, glassmorphic controls, synced lyrics, video mode, and local library management.
 
-- **No mandatory account.** Open the app and start listening.
+- **No mandatory account.** Open the app and start listening immediately.
 - **No ads and no paid backend.** Runs on-device against public catalogues and your own files.
 - **Privacy by default.** Library, play history, and preferences stay local. Optional service credentials are encrypted separately with **Android Keystore AES-256-GCM** and excluded from backups and diagnostic logs.
 
@@ -57,7 +63,7 @@ Orphic pairs a minimalist, retro-pixel identity (**Pixelify Sans** and **Outfit*
       </td>
       <td width="33%" align="center">
         <img src="docs/screenshots/now_playing.png" alt="Now Playing" width="100%" /><br />
-        <sub><b>Now Playing &amp; Video Toggle</b></sub>
+        <sub><b>Now Playing &amp; Video Mode</b></sub>
       </td>
       <td width="33%" align="center">
         <img src="docs/screenshots/mood.png" alt="Mood Station" width="100%" /><br />
@@ -127,7 +133,7 @@ app/                Android entry point, Media3 service, VideoDeck, EQ, ArtworkL
 ui/                 Compose Multiplatform screens, design system, Mood Stations & Twin-Harmonic Ribbon
 shared/             KMP domain models, recommendation engine, providers, SQLDelight & atomic stores
 core/designsystem/  Brand assets & SIL OFL font licenses
-docs/               STATUS.md & README screenshots
+docs/               STATUS.md, brand banner & README screenshots
 ```
 
 | Local File | Contents |
@@ -166,7 +172,8 @@ See [docs/STATUS.md](docs/STATUS.md) for recent milestones, verification results
 
 ## Support
 
-Questions, bug reports, or feedback:
+If you find Orphic useful, consider starring the repository on GitHub so more listeners can discover it.
+
 - **Email:** [helloworldiamekansh@gmail.com](mailto:helloworldiamekansh@gmail.com) (also in **Settings → Support → Contact us**)
 - **Issues:** [github.com/Anonymous-Ekansh/Orphic/issues](https://github.com/Anonymous-Ekansh/Orphic/issues)
 
