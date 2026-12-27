@@ -310,7 +310,7 @@ import kotlinx.coroutines.launch
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
-@Composable internal fun Library(page: Page, current: Track?, add: () -> Unit, more: () -> Unit, settings: () -> Unit, queue: () -> Unit) {
+@Composable internal fun Library(page: Page, current: Track?, add: () -> Unit, more: () -> Unit, settings: () -> Unit, queue: () -> Unit, reselect: Int) {
     val p = O
     val a = LocalActions.current
     val bottomPad = LocalBottomPadding.current
@@ -444,9 +444,21 @@ import kotlinx.coroutines.launch
         else -> page.tracks
     }
     val tracks = remember(rawTracks, a.saved.librarySort) { rawTracks.sortedByMode(a.saved.librarySort) }
+    val overview = rememberLazyListState()
+    val motion = LocalMotion.current
+    var lastTap by remember { mutableIntStateOf(reselect) }
+    LaunchedEffect(reselect) {
+        if (lastTap == reselect) return@LaunchedEffect
+        lastTap = reselect
+        opened = null
+        group = null
+        section = "Overview"
+        if (motion && overview.firstVisibleItemIndex < 7) overview.animateScrollToItem(0) else overview.scrollToItem(0)
+    }
     key(section, opened, group) {
         LazyColumn(
             Modifier.fillMaxSize(),
+            state = if (section == "Overview") overview else rememberLazyListState(),
             contentPadding = PaddingValues(start = Gut, end = Gut, top = 12.dp, bottom = bottomPad),
         ) {
             item {

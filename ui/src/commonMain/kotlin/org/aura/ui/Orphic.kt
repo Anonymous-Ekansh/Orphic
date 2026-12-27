@@ -87,6 +87,7 @@ fun Orphic(
     shareText: (String) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var reselect by remember { mutableIntStateOf(0) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
     var preferences by rememberSaveable { mutableStateOf(false) }
@@ -191,9 +192,9 @@ fun Orphic(
                                             Tab.Home, Tab.Search -> Discover(
                                                 page == Tab.Home, feed, sources, selectSource, selectFilter,
                                                 search, moreResults, openCollection, closeCollection,
-                                                state.current, { settings = true }, retry, picks, retryPicks,
+                                                state.current, { settings = true }, retry, picks, retryPicks, reselect,
                                             )
-                                            Tab.Library -> Library(library, state.current, add, more, { settings = true }, { queue = true })
+                                            Tab.Library -> Library(library, state.current, add, more, { settings = true }, { queue = true }, reselect)
                                         }
                                     }
                                 }
@@ -219,7 +220,12 @@ fun Orphic(
                                             if (hasMini && !settings) Spacer(Modifier.height(8.dp))
                                             if (!settings) NavigationStrip(
                                                 selected = tab,
-                                                onSelect = ::navigate,
+                                                onSelect = { target ->
+                                                    if (target == tab) reselect++
+                                                    if (target == Tab.Search && tab == target && feed.heading != null) {
+                                                        closeCollection()
+                                                    } else navigate(target)
+                                                },
                                             )
                                         }
                                     }

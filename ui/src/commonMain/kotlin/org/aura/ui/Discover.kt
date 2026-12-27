@@ -16,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
@@ -201,7 +203,7 @@ import org.aura.core.*
     selectFilter: (SearchFilter) -> Unit, search: (String) -> Unit, more: () -> Unit,
     openCollection: (MusicCollection) -> Unit, closeCollection: () -> Unit,
     current: Track?, settings: () -> Unit, refresh: () -> Unit,
-    picks: Feed, retryPicks: () -> Unit,
+    picks: Feed, retryPicks: () -> Unit, reselect: Int,
 ) {
     val p = O
     val focus = LocalFocusManager.current
@@ -216,6 +218,15 @@ import org.aura.core.*
     val bottomPad = LocalBottomPadding.current
     val title = feed.heading
     val landing = home && title == null
+    var focusPending by remember { mutableStateOf(false) }
+    var lastTap by remember { mutableIntStateOf(reselect) }
+    val motion = LocalMotion.current
+    LaunchedEffect(reselect) {
+        if (lastTap == reselect) return@LaunchedEffect
+        lastTap = reselect
+        if (motion && scroll.firstVisibleItemIndex < 7) scroll.animateScrollToItem(0) else scroll.scrollToItem(0)
+        focusPending = !home && title == null
+    }
     fun play(track: Track) {
         focus.clearFocus()
         if (!home && feed.query.isNotBlank()) a.change { it.rememberedSearch(feed.query) }
@@ -288,8 +299,13 @@ import org.aura.core.*
                     }
                     Tool(Glyph.Gear, "Settings", action = settings)
                 }
+                val searchFocus = remember { FocusRequester() }
+                if (focusPending) LaunchedEffect(Unit) {
+                    searchFocus.requestFocus()
+                    focusPending = false
+                }
                 OutlinedTextField(
-                    feed.query, search, Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    feed.query, search, Modifier.fillMaxWidth().padding(bottom = 10.dp).focusRequester(searchFocus),
                     singleLine = true, shape = EdgeCover,
                     placeholder = { Text("Songs, artists, albums", color = p.sub, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Symbol(Glyph.Search, "Search", p.sub, 20.dp) },
@@ -422,6 +438,24 @@ import org.aura.core.*
             }
         }
         if (landing) {
+            if (recent.isNotEmpty()) item {
+                Box(Modifier.padding(horizontal = Gut)) { Section("Keep listening") }
+                val pairs = remember(recent) { recent.chunked(2) }
+                LazyRow(contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    items(pairs) { pair ->
+                        Column(Modifier.width(242.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            pair.forEach { t ->
+                                Row(Modifier.fillMaxWidth().pressScale(onClickLabel = "Play " + t.title) {
+                                    a.engine.play(Playlist("Recent", recent), t)
+                                }, verticalAlignment = Alignment.CenterVertically) {
+                                    Cover(t, Modifier.size(50.dp), EdgeSmall)
+                                    TrackTitle(t, t.sameAs(current), Modifier.weight(1f).padding(start = 12.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (a.saved.discoveryQuery() != null && picks.query == a.saved.discoveryQuery()) item {
                 Column(Modifier.padding(horizontal = Gut)) {
                     Section("Picked for you")
@@ -433,12 +467,6 @@ import org.aura.core.*
                         picks.loading -> Label("Finding tracks…")
                         else -> Notice(picks.notice ?: "No playable picks right now.", "Retry", retryPicks)
                     }
-                }
-            }
-            if (recent.isNotEmpty()) item {
-                Column(Modifier.padding(horizontal = Gut)) {
-                    Section("Keep listening")
-                    Shelf(recent, current) { a.engine.play(Playlist("Recent", recent), it) }
                 }
             }
             if (feed.collections.isNotEmpty()) item {
@@ -506,13 +534,11 @@ import org.aura.core.*
         feed.notice?.let { notice ->
             item {
                 if (landing) Spacer(Modifier.height(14.dp))
-                Box(Modifier.padding(horizontal = if (landing) Gut else 0.dp)) { Notice(notice, "Retry") {
-                    when {
-                        title != null -> refresh()
-                        landing -> refresh()
-                        else -> search(feed.query)
+                Box(Modifier.padding(horizontal = if (landing) Gut else 0.dp)) {
+                    Notice(notice, "Retry") {
+                        if (title != null || landing) refresh() else search(feed.query)
                     }
-                } }
+                }
                 Spacer(Modifier.height(8.dp))
             }
         }
