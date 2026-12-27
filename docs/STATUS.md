@@ -33,6 +33,16 @@ Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b)
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-27 (YDS-inspired UI polish preserving Orphic identity)
+
+- Studied YumaPlayer's `YDS.md` (v2.3), `COMPONENT_GUIDE.md`, and core components while keeping Orphic's exact brand identity (`Pixelify Sans` + `Outfit`, pixel note/wordmark, `PixelMark`s, pixel `Landscape` scenes, `#0b0c0e` / `#000000` AMOLED / `#f6f6f4` Light + `#B6FF3B` Lime, no pixel snow, no copied code/assets/fonts).
+- **Commit `c57a7f4`:**
+  - `Design.kt`: position-aware `0.7.dp` vertical specular rim lighting on `surfacePanel()` (no runtime blur on list rows, soft `Middle` joint seams), richer `dockSurface()` lighting, monochrome matte squircle `IconBadge`s (lime reserved for active/checked toggles), `70.dp` minimum settings rows with `pressScale` before `surfacePanel`, and `28.dp` top-glowing `OptionSheet` modals.
+  - `Home.kt`: glass-framed header icon buttons (`Tune` / `Gear`), specular `Spotlight` card with horizontal legibility scrim behind blurred covers, and segmented glass `Quick picks` cards (avoiding double border on active rows).
+  - `Discover.kt`: segmented `Recent searches`, 2-column glass genre/artist pills with chevrons, `Landscape` mood cards with bottom scrim & hairline rim, and segmented `CollectionRow` items.
+  - `Player.kt`, `Orphic.kt`, `Library.kt`: subtle swipe grabber pills on `MiniPlayer` & `NowPlaying`, `28.dp` top-glowing `Playback` tools, `Signal path`, and `Queue` sheets, lime-tinted active pill on `NavigationStrip`, subtle active glass `TrackRow`, and a framed `About` brand card in Settings.
+- **Verification:** `./gradlew :shared:jvmTest :app:assembleDebug` → **51/51 deterministic tests passed** (0 failed, 0 skipped). Installed cleanly on **`7b9a9637` (`CPH2723`)** (`install -r`, `Success`, `320 ms`). Visually checked `Library` in Light theme on `CPH2723`. APK SHA-256: `1af37adee3dc3a31dd88b740894ec929e2814a72e03cc057a3790c884de7bf13`.
+
 ### Results on 2026-12-26 (Phase 2 Batch 2B — Appearance, Audio, Lyrics & Library Maturity)
 
 Shipped as 5 focused, independently verified local commits on `main` (never pushed):
