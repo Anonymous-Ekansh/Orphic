@@ -598,35 +598,39 @@ private fun SearchStart(
                     }
                 }
             } else {
+                val isArtistPage = title != null && feed.collection?.kind == CollectionKind.Artist
                 if (title == null && (feed.tracks.isNotEmpty() || feed.collections.isNotEmpty())) item {
                     Section(if (feed.source == "Device") "On device" else if (feed.query.isBlank()) "Discover" else feed.filter.label)
                 }
-                if (feed.collections.isNotEmpty() && (feed.query.isNotBlank() || title != null)) {
-                    items(feed.collections.chunked(columns)) { chunk ->
-                        Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            chunk.forEach { collection ->
-                                val artist = collection.kind == CollectionKind.Artist
-                                Column(Modifier.weight(1f).pressScale { open(collection) }) {
-                                    Sleeve(collection.artwork, collection.title, Modifier.fillMaxWidth().aspectRatio(1f),
-                                        if (artist) RoundedCornerShape(50) else EdgeCover)
-                                    Text(collection.title, Modifier.padding(top = 8.dp), color = p.ink,
-                                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Label(listOfNotNull(collection.provider, collection.subtitle.takeIf {
-                                        it.isNotBlank() && it != collection.provider
-                                    }).joinToString(" · "))
+                if (!isArtistPage) {
+                    if (feed.collections.isNotEmpty() && (feed.query.isNotBlank() || title != null)) {
+                        items(feed.collections.chunked(columns)) { chunk ->
+                            Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                chunk.forEach { collection ->
+                                    val artist = collection.kind == CollectionKind.Artist
+                                    Column(Modifier.weight(1f).pressScale { open(collection) }) {
+                                        Sleeve(collection.artwork, collection.title, Modifier.fillMaxWidth().aspectRatio(1f),
+                                            if (artist) RoundedCornerShape(50) else EdgeCover)
+                                        Text(collection.title, Modifier.padding(top = 8.dp), color = p.ink,
+                                            fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Label(listOfNotNull(collection.provider, collection.subtitle.takeIf {
+                                            it.isNotBlank() && it != collection.provider
+                                        }).joinToString(" · "))
+                                    }
                                 }
+                                repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }
                             }
-                            repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }
                         }
-                    }
-                } else {
-                    itemsIndexed(feed.collections, key = { _, c -> "c:" + c.provider + c.url }) { idx, c ->
-                        CollectionRow(c, segmentPos(idx, feed.collections.size)) { open(c) }
-                        if (idx < feed.collections.lastIndex) Spacer(Modifier.height(SegmentGap))
+                    } else {
+                        itemsIndexed(feed.collections, key = { _, c -> "c:" + c.provider + c.url }) { idx, c ->
+                            CollectionRow(c, segmentPos(idx, feed.collections.size)) { open(c) }
+                            if (idx < feed.collections.lastIndex) Spacer(Modifier.height(SegmentGap))
+                        }
                     }
                 }
             }
+            val isArtistPage = title != null && feed.collection?.kind == CollectionKind.Artist
             val hasSaved = recent.isNotEmpty() || a.saved.favourites.isNotEmpty() || personal.isNotEmpty()
             if ((!landing || !hasSaved) && (landing || title != null || feed.query.isNotBlank() || feed.source != null) &&
                 !feed.loading && feed.notice == null && feed.tracks.isEmpty() && feed.collections.isEmpty()) item {
@@ -650,12 +654,34 @@ private fun SearchStart(
             }
             val rows = if (landing) remaining.drop(quick.size).take(5) else remaining.drop(quick.size)
             if (landing && rows.isNotEmpty()) item { Box(Modifier.padding(horizontal = Gut)) { Section("In rotation") } }
+            else if (isArtistPage && rows.isNotEmpty()) item { Section("Top songs") }
             itemsIndexed(rows, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
                 Box(Modifier.then(if (motion) Modifier.animateItem(fadeInSpec = tween(160),
                     fadeOutSpec = null) else Modifier).padding(horizontal = if (landing) Gut else 0.dp)) {
                     TrackRow(t, t.sameAs(current), { play(t) }, pos = segmentPos(idx, rows.size))
                 }
                 if (idx < rows.lastIndex) Spacer(Modifier.height(SegmentGap))
+            }
+            if (isArtistPage && feed.collections.isNotEmpty()) {
+                item { Section("Related artists") }
+                items(feed.collections.chunked(columns)) { chunk ->
+                    Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        chunk.forEach { collection ->
+                            val artist = collection.kind == CollectionKind.Artist
+                            Column(Modifier.weight(1f).pressScale { open(collection) }) {
+                                Sleeve(collection.artwork, collection.title, Modifier.fillMaxWidth().aspectRatio(1f),
+                                    if (artist) RoundedCornerShape(50) else EdgeCover)
+                                Text(collection.title, Modifier.padding(top = 8.dp), color = p.ink,
+                                    fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 19.sp,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Label(listOfNotNull(collection.provider, collection.subtitle.takeIf {
+                                    it.isNotBlank() && it != collection.provider
+                                }).joinToString(" · "))
+                            }
+                        }
+                        repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
             }
             if (!landing && feed.next.isNotEmpty()) item {
                 Box(Modifier.fillMaxWidth().padding(top = 14.dp), contentAlignment = Alignment.Center) {
