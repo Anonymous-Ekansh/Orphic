@@ -176,28 +176,24 @@ data class Listening(
     )
 }
 
-val DiscoveryStyles = listOf("Pop", "Hip-hop", "Indie", "Bollywood", "Electronic", "Rock",
-    "R&B", "K-pop", "Jazz", "Lo-fi", "Classical", "Punjabi")
+val DiscoveryStyles = listOf("Pop", "Hip-hop", "Indie", "Electronic", "Rock",
+    "R&B", "K-pop", "Jazz", "Lo-fi", "Classical", "Bollywood", "Punjabi")
 
 /** Never forward arbitrary text from a backup or listening history to providers. */
 fun Listening.discoveryQuery(): String? = discoveryStyle?.takeIf { setupComplete && it in DiscoveryStyles }
     ?.let { "$it music" }
 
 /** Rank real provider results locally, preserving the provider item and playback entitlement. */
-fun Listening.picksFrom(candidates: List<Track>): List<Track> {
-    val liked = favourites.map { it.artist.name.trim().lowercase() }.toSet()
-    val history = if (pauseHistory) emptyList() else recent
-    val heard = history.map { it.artist.name.trim().lowercase() }.toSet()
-    return candidates.filter { it.availability == Availability.Stream }
-        .distinctBy { it.provider to it.id }
-        .sortedByDescending { track ->
-            val artist = track.artist.name.trim().lowercase()
-            when {
-                history.any(track::sameAs) -> -1
-                artist.isBlank() -> 0
-                artist in liked -> 2
-                artist in heard -> 1
-                else -> 0
-            }
-        }.take(12)
-}
+fun Listening.picksFrom(
+    candidates: List<Track>,
+    topArtists: List<RankedArtist> = emptyList(),
+    topTracks: List<RankedTrack> = emptyList(),
+    forgotten: List<Track> = emptyList(),
+): List<Track> = RecommendationEngine.rank(
+    candidates = candidates,
+    listening = this,
+    topArtists = topArtists,
+    topTracks = topTracks,
+    forgotten = forgotten,
+    limit = 12,
+)

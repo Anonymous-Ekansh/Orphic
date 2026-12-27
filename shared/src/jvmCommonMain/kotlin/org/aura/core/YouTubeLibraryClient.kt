@@ -220,7 +220,7 @@ class YouTubeLibraryClient(
                     put("clientName", YtClients.WEB_REMIX.name)
                     put("clientVersion", YtClients.WEB_REMIX.version)
                     put("hl", "en")
-                    put("gl", "IN")
+                    put("gl", "US")
                     session.visitorData?.let { put("visitorData", it) }
                 }
             }

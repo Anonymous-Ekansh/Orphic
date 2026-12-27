@@ -818,10 +818,10 @@ class SpotifyProvider(
     companion object {
         const val NAME = "Spotify"
         val DISCOVERY_PLAYLISTS = listOf(
-            "37i9dQZF1DX0XUfTFmNBRM", // Hot Hits Hindi
-            "37i9dQZEVXbLZ52XmnySJg", // Top 50 - India
             "37i9dQZF1DXcBWIGoYBM5M", // Today's Top Hits
             "37i9dQZEVXbMDoHDwVN2tF", // Top 50 - Global
+            "37i9dQZEVXbLiRSasKsNU9", // Viral 50 - Global
+            "37i9dQZF1DX0XUsuxWHRQd", // RapCaviar
         )
     }
 }

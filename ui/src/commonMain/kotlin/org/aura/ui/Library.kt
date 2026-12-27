@@ -1148,6 +1148,7 @@ private class QueuePreview(tracks: List<Track>) {
     installedVersion: String,
     updateLabel: String = "Check for updates",
     onCheckUpdates: () -> Unit = {},
+    contactUs: () -> Unit = {},
     back: () -> Unit,
 ) {
     val p = O
@@ -1509,6 +1510,17 @@ private class QueuePreview(tracks: List<Track>) {
                 Spacer(Modifier.height(7.dp))
                 SettingsValueRow(Glyph.Volume, "Playback & audio", "Quality, equalizer and sleep timer", pos = SegmentPos.First) { category = "Playback & audio" }
                 SettingsValueRow(Glyph.Library, "Library & privacy", "History, backups and diagnostics", pos = SegmentPos.Last) { category = "Library & privacy" }
+                Spacer(Modifier.height(18.dp))
+                Caption("Support")
+                Spacer(Modifier.height(7.dp))
+                SettingsValueRow(
+                    icon = Glyph.Mail,
+                    title = "Contact us",
+                    subtitle = RecommendationEngine.SUPPORT_EMAIL,
+                    value = "Email",
+                    pos = SegmentPos.Single,
+                    onClick = contactUs,
+                )
             }
         }
         if (category == null) Column(

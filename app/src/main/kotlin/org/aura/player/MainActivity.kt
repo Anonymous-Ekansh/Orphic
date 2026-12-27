@@ -243,6 +243,17 @@ class MainActivity : ComponentActivity() {
                 updateLabel = updateLabel,
                 installedVersion = model.version,
                 onCheckUpdates = { model.checkUpdates() },
+                contactUs = {
+                    val email = RecommendationEngine.SUPPORT_EMAIL
+                    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$email")).apply {
+                        putExtra(Intent.EXTRA_SUBJECT, "Orphic feedback (v${model.version})")
+                    }
+                    runCatching { startActivity(intent) }.onFailure {
+                        val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Orphic contact", email))
+                        model.message.value = "Email copied: $email"
+                    }
+                },
                 update = update,
                 dismissUpdate = model::dismissUpdate,
                 downloadUpdate = { release ->
@@ -946,14 +957,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun refreshMixes() {
         mixesJob?.cancel()
-        val seedArtist = (listening.value.recent + listening.value.favourites)
-            .map { it.artist.name.substringBefore(",").trim() }
-            .firstOrNull { it.length in 2..28 && !it.equals("YouTube", true) && !it.equals("Spotify", true) }
-        val queries = buildList {
-            if (seedArtist != null) add("$seedArtist official remix")
-            add("official Bollywood mashup")
-            add("official music remix")
-        }
+        val stats = allStats.value
+        val queries = RecommendationEngine.remixQueries(
+            listening = listening.value,
+            topArtists = stats.topArtists,
+            topTracks = stats.topTracks,
+        )
         mixes.value = Feed(queries.first(), loading = true)
         mixesJob = viewModelScope.launch {
             val found = LinkedHashMap<String, Track>()
@@ -974,11 +983,31 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun refreshPicks() {
         picksJob?.cancel()
-        val query = listening.value.discoveryQuery()
-        picks.value = Feed(query.orEmpty(), loading = query != null)
-        if (query == null) return
+        val stats = allStats.value
+        val queries = RecommendationEngine.personalizedSeedQueries(
+            listening = listening.value,
+            topArtists = stats.topArtists,
+            topTracks = stats.topTracks,
+        )
+        val primary = queries.firstOrNull().orEmpty()
+        picks.value = Feed(primary, loading = queries.isNotEmpty())
+        if (queries.isEmpty()) return
         picksJob = viewModelScope.launch {
-            picks.value = withContext(Dispatchers.IO) { catalogue.load(query) }
+            val loaded = coroutineScope {
+                queries.map { query ->
+                    async(Dispatchers.IO) {
+                        withTimeoutOrNull(12_000) { catalogue.load(query) } ?: Feed(query)
+                    }
+                }.awaitAll()
+            }
+            val merged = buildList {
+                val lists = loaded.map { it.tracks }
+                for (i in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
+                    for (list in lists) list.getOrNull(i)?.let(this::add)
+                }
+            }.distinctBy { it.provider to it.id }
+            val notice = loaded.mapNotNull { it.notice }.distinct().joinToString(" ").ifBlank { null }
+            picks.value = Feed(primary, tracks = merged, notice = notice.takeIf { merged.isEmpty() }, loading = false)
         }
     }
 
@@ -1026,7 +1055,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     if (updated != previous) {
                         withContext(Dispatchers.IO) { store.write(updated) }
                         listening.value = updated
-                        if (updated.discoveryQuery() != previous.discoveryQuery()) refreshPicks()
+                        if (updated.discoveryQuery() != previous.discoveryQuery() || updated.pauseHistory != previous.pauseHistory) {
+                            refreshPicks()
+                        }
                         if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
                         if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
                         if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
@@ -1113,6 +1144,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 try {
                     val loaded = ready.await()
                     listening.value = loaded
+                    val now = System.currentTimeMillis()
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            monthStats.value = historyStore.stats(now - HistoryStore.THIRTY_DAYS_MS, now)
+                            allStats.value = historyStore.stats(0L, now)
+                        }
+                    }
                     refreshPicks()
                     refreshMixes()
                     engine.setSpeed(loaded.playbackSpeed)

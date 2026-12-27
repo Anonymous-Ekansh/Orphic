@@ -32,7 +32,7 @@ internal data class YtClient(
         put("clientName", name)
         put("clientVersion", version)
         put("hl", "en")
-        put("gl", "IN")
+        put("gl", "US")
         put("visitorData", visitor)
         osName?.let { put("osName", it) }
         osVersion?.let { put("osVersion", it) }

@@ -133,7 +133,7 @@ class InnerTubeAuthClient(
                     put("clientName", YtClients.WEB_REMIX.name)
                     put("clientVersion", YtClients.WEB_REMIX.version)
                     put("hl", "en")
-                    put("gl", "IN")
+                    put("gl", "US")
                     if (cleanVisitor != null) put("visitorData", cleanVisitor)
                 }
             }

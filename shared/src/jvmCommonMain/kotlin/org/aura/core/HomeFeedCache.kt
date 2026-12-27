@@ -22,6 +22,7 @@ private data class CachedCollection(
 @Serializable
 private data class CachedHomeSnapshot(
     val savedAtMs: Long,
+    val version: Int = 1,
     val tracks: List<Track> = emptyList(),
     val collections: List<CachedCollection> = emptyList(),
 )
@@ -37,6 +38,10 @@ class HomeFeedCache(private val file: File) {
         if (!file.exists()) return null
         return try {
             val snap = json.decodeFromString(CachedHomeSnapshot.serializer(), file.readText())
+            if (snap.version < CURRENT_VERSION) {
+                runCatching { file.delete() }
+                return null
+            }
             if (snap.tracks.isEmpty() && snap.collections.isEmpty()) return null
             val collections = snap.collections.mapNotNull { c ->
                 val kind = runCatching { CollectionKind.valueOf(c.kind) }.getOrNull() ?: return@mapNotNull null
@@ -53,6 +58,7 @@ class HomeFeedCache(private val file: File) {
         if (feed.tracks.isEmpty() && feed.collections.isEmpty()) return
         val snap = CachedHomeSnapshot(
             savedAtMs = nowMs,
+            version = CURRENT_VERSION,
             tracks = feed.tracks.filter { it.availability != Availability.Local }.take(MAX_TRACKS),
             collections = feed.collections.take(MAX_COLLECTIONS).map { c ->
                 CachedCollection(c.id, c.provider, c.kind.name, c.title, c.subtitle, c.artwork, c.url, c.trackCount)
@@ -75,6 +81,7 @@ class HomeFeedCache(private val file: File) {
     }
 
     private companion object {
+        const val CURRENT_VERSION = 2
         const val MAX_TRACKS = 40
         const val MAX_COLLECTIONS = 16
     }

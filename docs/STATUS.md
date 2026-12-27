@@ -1,5 +1,12 @@
 # Orphic status
 
+## Global recommendations & Contact us (2026-12-27)
+
+- **Settings Support (`Design.kt`, `Library.kt`, `Orphic.kt`, `MainActivity.kt`):** Added a **Support → Contact us** row on the root Settings screen showing `helloworldiamekansh@gmail.com` with a new vector `Glyph.Mail` icon. Tapping opens `mailto:helloworldiamekansh@gmail.com` with subject `Orphic feedback (vX.Y.Z)` and falls back to copying the email to the clipboard if no mail client is installed.
+- **Region-neutral cold start (`YouTubeProvider.kt`, `SpotifyProvider.kt`, `InnerTube.kt`, `InnerTubeAuth.kt`, `YouTubeLibraryClient.kt`, `Discover.kt`, `Listening.kt`):** Replaced hardcoded `IN` / Hindi / Bollywood cold-start defaults with global multi-genre playlists (`Today's Top Hits`, `Top 50 - Global`, `Viral 50 - Global`, `RapCaviar`), global discovery/remix queries, neutral `gl=US` / `Localization("en", "US")`, and a balanced global **SuggestedArtists** roster. Optional `Bollywood` and `Punjabi` choices remain available in `DiscoveryStyles` (ordered after global styles).
+- **On-device recommendation engine (`Recommendations.kt`):** Added a deterministic KMP taste profiler and ranker combining explicit favourites, SQLDelight play counts/duration, recency decay, forgotten-favourite rediscovery, and lightweight search-history hints while strictly respecting `pauseHistory` and `Availability.Stream`. Includes cross-provider normalized `(title, primaryArtist)` deduplication, spam-tag down-ranking (`slowed`, `reverb`, `nightcore`, `8d audio`, `ringtone`, etc.), artist diversity reranking, distinct-artist Spotlight selection, and taste-aware `refreshPicks()` / `refreshMixes()` seeding. Bumped `HomeFeedCache` snapshot schema to `v2` so legacy v1 cold-start caches automatically refresh.
+- **Verification:** `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) passed with 91/91 deterministic tests (including 7 new tests in `RecommendationsTest`).
+
 ## Launch updates
 
 - Each new main activity model checks the latest stable GitHub release against the version compiled into the installed build. A dismissible banner offers notes and **Update Now**. The browser opens the matching APK, or the release page if there is no unambiguous APK. Android handles installation.

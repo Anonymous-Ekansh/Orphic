@@ -158,7 +158,7 @@ class YouTubeProvider(
     @Volatile var audioQuality: AudioQuality = AudioQuality.High
 
     init {
-        NewPipe.init(KtorDownloader(client), Localization("en", "IN"))
+        NewPipe.init(KtorDownloader(client), Localization("en", "US"))
         service = NewPipe.getService(0) as YoutubeService
     }
 
@@ -266,7 +266,7 @@ class YouTubeProvider(
     private suspend fun discoveryLocked(): Page {
         discovery?.takeIf { now() - it.first < DISCOVERY_TTL_MS }?.let { return Page(tracks = it.second) }
         var firstError: Throwable? = null
-        // Search the mainstream Hindi and English pools together instead of one after another.
+        // Search balanced global multi-genre pools together instead of one after another.
         val batches = coroutineScope {
             DISCOVERY_QUERIES.map { query ->
                 async(Dispatchers.IO) {
@@ -572,9 +572,6 @@ class YouTubeProvider(
 
     companion object {
         const val NAME = "YouTube"
-        val DISCOVERY_QUERIES = listOf(
-            "trending hindi songs 2026",
-            "trending english songs 2026",
-        )
+        val DISCOVERY_QUERIES = RecommendationEngine.GLOBAL_DISCOVERY_QUERIES
     }
 }

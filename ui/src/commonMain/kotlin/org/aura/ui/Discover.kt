@@ -150,9 +150,9 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
 private val SearchBrowseFilters = listOf(SearchFilter.Songs, SearchFilter.Artists)
 
 private val SuggestedArtists = listOf(
-    "Arijit Singh", "The Weeknd", "Taylor Swift", "Diljit Dosanjh",
-    "SZA", "Kendrick Lamar", "Ed Sheeran", "Shreya Ghoshal",
-    "Billie Eilish", "Bad Bunny", "Tame Impala", "Pritam",
+    "The Weeknd", "Taylor Swift", "Kendrick Lamar", "SZA",
+    "Billie Eilish", "Bad Bunny", "Tame Impala", "Sabrina Carpenter",
+    "Daft Punk", "Fred again..", "Frank Ocean", "Bruno Mars",
 )
 
 private const val SuggestionsTabLabel = "Suggestions"
@@ -418,6 +418,8 @@ private fun SearchStart(
     current: Track?, settings: () -> Unit, refresh: () -> Unit,
     picks: Feed, retryPicks: () -> Unit, reselect: Int, replay: () -> Unit, preferences: () -> Unit,
     trending: List<Track> = emptyList(),
+    topArtists: List<RankedArtist> = emptyList(),
+    topTracks: List<RankedTrack> = emptyList(),
     forgotten: List<Track> = emptyList(),
     mixes: Feed = Feed(),
     onQuickSearch: (String) -> Unit = {},
@@ -472,23 +474,12 @@ private fun SearchStart(
         }
     }
     val recent = a.saved.recent
-    val personal = remember(picks.tracks, a.saved) { a.saved.picksFrom(picks.tracks) }
-    // Prefer covers with room for a readable title. Preserve provider order within each tier.
-    val features = remember(landing, feed.tracks) {
-        if (!landing) emptyList() else feed.tracks.asSequence()
-            .filter { it.availability == Availability.Stream }
-            .take(20)
-            .sortedByDescending { track ->
-                val concise = track.title.length <= 42
-                val artwork = !track.artwork.isNullOrBlank()
-                when {
-                    concise && artwork && track.durationMs in 45_000L..600_000L -> 3
-                    concise && artwork -> 2
-                    artwork -> 1
-                    else -> 0
-                }
-            }
-            .take(5).toList()
+    val personal = remember(picks.tracks, a.saved, topArtists, topTracks, forgotten) {
+        a.saved.picksFrom(picks.tracks, topArtists, topTracks, forgotten)
+    }
+    // Diverse, clean hero cards tailored to listener affinity when history exists.
+    val features = remember(landing, feed.tracks, a.saved, topArtists) {
+        if (!landing) emptyList() else RecommendationEngine.pickSpotlight(feed.tracks, a.saved, topArtists, limit = 5)
     }
     val speedDial = remember(landing, recent, a.saved.favourites, feed.tracks, features) {
         if (!landing) emptyList() else {
@@ -637,13 +628,18 @@ private fun SearchStart(
                     Box(Modifier.padding(horizontal = Gut)) { Section("Favourites") }
                     Shelf(favourites, current) { a.engine.play(Playlist("Favourites", favourites), it) }
                 }
-                if (a.saved.discoveryQuery() != null && picks.query == a.saved.discoveryQuery()) item(key = "personal") {
+                val hasTastePicks = picks.tracks.isNotEmpty() || picks.loading || picks.notice != null
+                if (hasTastePicks && picks.query.isNotBlank()) item(key = "personal") {
+                    val picksHeading = a.saved.discoveryStyle
+                        ?.takeIf { a.saved.discoveryQuery() != null }
+                        ?.let { "$it for you" }
+                        ?: "Picked for you"
                     Box(Modifier.padding(horizontal = Gut)) {
-                        Section(a.saved.discoveryStyle + " for you", "Change", preferences)
+                        Section(picksHeading, "Change", preferences)
                     }
                     when {
                         personal.isNotEmpty() -> Shelf(personal, current) {
-                            a.engine.play(Playlist("Picked for you", personal), it)
+                            a.engine.play(Playlist(picksHeading, personal), it)
                         }
                         picks.loading -> Label("Finding tracks…", modifier = Modifier.padding(horizontal = Gut))
                         else -> Box(Modifier.padding(horizontal = Gut)) {

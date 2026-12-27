@@ -139,6 +139,7 @@ fun Orphic(
     downloadUpdate: (UpdateStatus.Available) -> Unit,
     updateLabel: String = "Check for updates",
     onCheckUpdates: () -> Unit = {},
+    contactUs: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var reselect by remember { mutableIntStateOf(0) }
@@ -280,6 +281,7 @@ fun Orphic(
                                         installedVersion = installedVersion,
                                         updateLabel = updateLabel,
                                         onCheckUpdates = onCheckUpdates,
+                                        contactUs = contactUs,
                                     ) { settings = false }
                                     else screens.SaveableStateProvider(page.name) {
                                         when (page) {
@@ -291,6 +293,8 @@ fun Orphic(
                                                     state.current, { settings = true }, browser.retry, picks, retryPicks,
                                                     reselect, { replay = true }, { editingStep = OnboardingStep.Personalise },
                                                     trending = home.feed.tracks,
+                                                    topArtists = allStats.topArtists,
+                                                    topTracks = allStats.topTracks,
                                                     forgotten = allStats.forgotten,
                                                     mixes = mixes,
                                                     onQuickSearch = { query ->
