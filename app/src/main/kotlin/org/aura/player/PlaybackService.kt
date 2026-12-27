@@ -65,7 +65,6 @@ class PlaybackService : MediaSessionService() {
     private fun getStreamMeta(key: String): ResolvedStream? = synchronized(streamMeta) { streamMeta[key] }
     @Volatile private var normalizeLoudness: Boolean = false
     @Volatile private var mediaCacheEnabled: Boolean = true
-    @Volatile private var widgetNotificationEnabled: Boolean = true
     @Volatile private var eqEnabled: Boolean = false
     @Volatile private var eqBands: IntArray = intArrayOf(0, 0, 0, 0, 0)
     @Volatile private var bassBoostStrength: Int = 0
@@ -225,14 +224,9 @@ class PlaybackService : MediaSessionService() {
                 artworkUrl = meta?.artworkUri?.toString(),
             )
             OrphicWidgetProvider.updateAll(this@PlaybackService, snap)
-            if (widgetNotificationEnabled) {
-                OrphicWidgetProvider.updateWidgetNotification(this@PlaybackService, snap, true)
-            } else {
-                OrphicWidgetProvider.cancelWidgetNotification(this@PlaybackService)
-            }
             val tick = widgetTick
             if (tick != null) widgetHandler.removeCallbacks(tick)
-            if (exo.isPlaying && (OrphicWidgetProvider.hasAnyWidget(this@PlaybackService) || widgetNotificationEnabled)) {
+            if (exo.isPlaying && OrphicWidgetProvider.hasAnyWidget(this@PlaybackService)) {
                 val next = Runnable { publishWidget(exo) }
                 widgetTick = next
                 widgetHandler.postDelayed(next, 1_500L)
@@ -313,7 +307,6 @@ class PlaybackService : MediaSessionService() {
                         .add(SessionCommand(CMD_LOUDNESS_NORM, Bundle.EMPTY))
                         .add(SessionCommand(CMD_EQ_UPDATE, Bundle.EMPTY))
                         .add(SessionCommand(CMD_CACHE_ENABLED, Bundle.EMPTY))
-                        .add(SessionCommand(CMD_WIDGET_NOTIF, Bundle.EMPTY))
                         .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(commands)
@@ -340,14 +333,6 @@ class PlaybackService : MediaSessionService() {
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 } else if (controller.packageName == packageName && customCommand.customAction == CMD_CACHE_ENABLED) {
                     mediaCacheEnabled = args.getBoolean(ARG_ENABLED, true)
-                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                } else if (controller.packageName == packageName && customCommand.customAction == CMD_WIDGET_NOTIF) {
-                    widgetNotificationEnabled = args.getBoolean(ARG_ENABLED, true)
-                    if (!widgetNotificationEnabled) {
-                        OrphicWidgetProvider.cancelWidgetNotification(this@PlaybackService)
-                    } else {
-                        (session.player as? ExoPlayer)?.let(::publishWidget)
-                    }
                     Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 } else {
                     super.onCustomCommand(session, controller, customCommand, args)
@@ -383,7 +368,6 @@ class PlaybackService : MediaSessionService() {
         const val CMD_LOUDNESS_NORM = "org.aura.player.LOUDNESS_NORM"
         const val CMD_EQ_UPDATE = "org.aura.player.EQ_UPDATE"
         const val CMD_CACHE_ENABLED = "org.aura.player.CACHE_ENABLED"
-        const val CMD_WIDGET_NOTIF = "org.aura.player.WIDGET_NOTIF"
         const val ARG_ENABLED = "enabled"
         const val ARG_BANDS = "bands"
         const val ARG_BASS = "bass"
@@ -426,7 +410,6 @@ class PlaybackService : MediaSessionService() {
         widgetTick?.let { widgetHandler.removeCallbacks(it) }
         widgetTick = null
         activePlayerRef = null
-        OrphicWidgetProvider.cancelWidgetNotification(this)
         synchronized(streamMeta) { streamMeta.clear() }
         releaseEffects()
         networkCallback?.let { callback ->

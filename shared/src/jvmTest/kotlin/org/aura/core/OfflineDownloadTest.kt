@@ -24,10 +24,4 @@ class OfflineDownloadTest {
         assertTrue(downloadedTrack.isDownloadedLocal())
         assertEquals("Device:file:///data/user/0/org.aura.player/files/downloads/abc.m4a", downloadKey(downloadedTrack))
     }
-
-    @Test fun legacyProfileDefaultsWidgetNotificationOn() {
-        val store = ListeningStore(java.io.File("/tmp/unused-listening.json"))
-        val decoded = store.decode("""{"favourites":[],"playlists":[],"recent":[]}""")
-        assertTrue(decoded.widgetNotification)
-    }
 }

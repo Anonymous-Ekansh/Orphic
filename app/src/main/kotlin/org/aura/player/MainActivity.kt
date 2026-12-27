@@ -1268,9 +1268,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
                             engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
                         }
-                        if (updated.widgetNotification != previous.widgetNotification) {
-                            engine.setWidgetNotification(updated.widgetNotification)
-                        }
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -1360,7 +1357,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     engine.setLoudnessNormalization(loaded.loudnessNormalization)
                     engine.setEqualizer(loaded.eqEnabled, loaded.eqBands, loaded.bassBoost)
                     engine.setMediaCacheEnabled(loaded.mediaCacheEnabled)
-                    engine.setWidgetNotification(loaded.widgetNotification)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {

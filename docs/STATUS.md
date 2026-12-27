@@ -4,10 +4,10 @@ Current build: **v0.6.0+** (`org.aura.player`), Android-first KMP (`shared`), Co
 
 ## Recent milestones
 
-### Widget-style notification card & offline downloads
-- **Widget-style notification (`OrphicWidgetProvider.kt`, `PlaybackService.kt`, `AndroidEngine.kt`, `Library.kt`, `Listening.kt`):** Reuses the exact frosted 4×1 `R.layout.widget_orphic` card and `WidgetArtRenderer` on a silent notification channel (`orphic_widget_card`, ID `2048`) alongside system media controls (which Android 13–15 requires for lockscreen/Bluetooth `MediaSession` controls). Toggleable in **Settings → Appearance → Widget-style notification** (default on, backward-compatible).
+### Offline downloads & clean system notification
+- **Notification:** Kept the single native Android `MediaStyle` transport card (Android 13–15 / ColorOS renders custom `RemoteViews` separately from SystemUI's media card). Frosted widget styling remains on the home-screen widgets (**Orphic Glass Bar 4×1** & **Orphic Poster 4×2**).
 - **Offline downloads (`OfflineDownloads.kt`, `DeviceLibrary.kt`, `LocalAudio.kt`, `PlaybackService.kt`, `Library.kt`, `MainActivity.kt`):** Streams verified audio via OkHttp to app-private `filesDir/downloads/<sha256>.<ext>` (atomic `.tmp` rename + artwork `.art` cache), registers straight into `aura.db` `local_file` (`On device`) with **`Downloaded`** badges, adds **Download for offline** / **Remove offline download** in track options, **Offline downloads** storage management in **Settings → Library & privacy**, and enforces strict `filesDir/downloads/` canonical-path checks in `PlaybackService`.
-- **Verification:** `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) passed with **103/103** deterministic tests (including new `OfflineDownloadTest`).
+- **Verification:** `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain).
 
 ### Codebase audit & reliability hardening (`d696ef8`)
 - Unified 7 duplicated temp-file/rename persistence paths (`ListeningStore`, `ListenerProfileStore`, `AuthStore`, `SpotifyAuthStore`, `ScrobbleAuthStore`, `LyricsDiskCache`, `HomeFeedCache`) plus direct writes in `ArtworkLoader` and `LocalAudio` behind `writeAtomic` / `writeAtomicText` (`AtomicFile.kt`).

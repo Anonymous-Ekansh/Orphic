@@ -1362,16 +1362,8 @@ private class QueuePreview(tracks: List<Track>) {
                             else -> "Cast a soft reflection below the cover."
                         },
                         checked = s.ambientGlow && s.glassBlur,
-                        pos = SegmentPos.Middle,
-                        onChange = { v -> a.change { it.copy(ambientGlow = v, glassBlur = v) } },
-                    )
-                    SettingsSwitchRow(
-                        icon = Glyph.CardView,
-                        title = "Widget-style notification",
-                        subtitle = "Show the frosted Orphic card in the shade alongside system media controls.",
-                        checked = s.widgetNotification,
                         pos = SegmentPos.Last,
-                        onChange = { v -> a.change { it.copy(widgetNotification = v) } },
+                        onChange = { v -> a.change { it.copy(ambientGlow = v, glassBlur = v) } },
                     )
                     Heading("Lyrics", 19, Modifier.padding(top = 18.dp, bottom = 8.dp))
                     SettingsSwitchRow(

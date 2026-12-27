@@ -93,7 +93,6 @@ data class Listening(
     val marqueeEnabled: Boolean = true,
     val ambientGlow: Boolean = true,
     val glassBlur: Boolean = true,
-    val widgetNotification: Boolean = true,
     val inlineLyrics: Boolean = true,
     val lyricsSize: LyricsSize = LyricsSize.Medium,
     val skipSilence: Boolean = false,
