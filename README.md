@@ -87,6 +87,13 @@ Orphic pairs a minimalist, retro-pixel identity (**Pixelify Sans** and **Outfit*
   </table>
 </div>
 
+### Shareable Lyric Cards
+
+<div align="center">
+  <img src="docs/screenshots/lyrics_card.png" width="380" alt="Orphic shareable lyrics card" /><br />
+  <sub><b>Exported 1080x1350 PNG card rendered with Pixelify Sans, Outfit, and adaptive artwork tint</b></sub>
+</div>
+
 ---
 
 ## Features
