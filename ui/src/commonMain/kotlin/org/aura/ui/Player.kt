@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.animateScrollBy
+import kotlinx.coroutines.delay
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.core.Animatable
@@ -392,11 +394,9 @@ private fun OrphicSeekBar(
     val motion = LocalMotion.current
     val glow = supportsBlur && motion && s.ambientGlow && s.glassBlur && s.themeMode != ThemeMode.Amoled
 
-    val activeLyricLine = remember(lyrics, state.elapsed) {
-        if (lyrics != null && lyrics.synced && lyrics.lines.isNotEmpty()) {
-            lyrics.lines.lastOrNull { it.timeMs?.let { t -> t <= state.elapsed } == true }?.text
-        } else null
-    }
+    val activeIndex = timedLine(lyrics, displayTime, s.playbackSpeed,
+        state.playing && !state.buffering && previewMs == null && (showLyrics || s.inlineLyrics))
+    val activeLyricLine = lyrics?.lines?.getOrNull(activeIndex)?.text
 
     if (tools) {
         ModalBottomSheet(onDismissRequest = { tools = false }, containerColor = p.sheetBg, contentColor = p.ink) {
@@ -443,8 +443,12 @@ private fun OrphicSeekBar(
 
     Box(Modifier.fillMaxSize().background(p.bg)) {
         BackHandler(showLyrics) { showLyrics = false }
-        Crossfade(showLyrics, Modifier.fillMaxSize(), animationSpec = tween(if (LocalMotion.current) 220 else 0),
-            label = "lyricsMode") { reading ->
+        AnimatedContent(showLyrics, Modifier.fillMaxSize(), transitionSpec = {
+            val sign = if (targetState) 1 else -1
+            if (!motion) EnterTransition.None togetherWith ExitTransition.None
+            else (fadeIn(tween(190, 55)) + slideInVertically(tween(305)) { sign * it / 12 }) togetherWith
+                (fadeOut(tween(145)) + slideOutVertically(tween(230)) { -sign * it / 18 })
+        }, label = "lyricsMode") { reading ->
             if (reading) {
                 Column(Modifier.fillMaxSize().padding(horizontal = Gut)) {
                     Row(Modifier.padding(vertical = 8.dp)
@@ -459,7 +463,8 @@ private fun OrphicSeekBar(
                         TrackTitle(track, false, Modifier.weight(1f).padding(horizontal = 12.dp), marquee = true)
                         Tool(Glyph.More, "Track options") { actions.options(track, null) }
                     }
-                    LyricsPanel(lyrics, lyricsLoading, displayTime, s.lyricsSize,
+                    LyricsPanel(lyrics, lyricsLoading, activeIndex, previewMs != null,
+                        state.seekable && state.duration > 0, state.playing && !state.buffering, s.lyricsSize,
                         Modifier.weight(1f).fillMaxWidth(), { time ->
                             if (state.seekable && state.duration > 0) engine.seek(time)
                         }) { line ->
@@ -481,12 +486,12 @@ private fun OrphicSeekBar(
                         Tool(Glyph.Queue, "Queue", action = queue)
                     }
                 }
-                return@Crossfade
+                return@AnimatedContent
             }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 592.dp && maxWidth > maxHeight
                 val smallTransport = maxWidth < 330.dp || wide
-                val extra = (if (s.inlineLyrics && activeLyricLine != null) 22 else 0) +
+                val extra = (if (s.inlineLyrics) 22 else 0) +
                     (if (track.album != null) 18 else 0)
                 val reserve = (384 + extra + (fontScale - 1f).coerceAtLeast(0f) * 105).dp
                 val side = if (wide) minOf(maxHeight - 88.dp, maxWidth * .43f).coerceAtLeast(100.dp)
@@ -752,12 +757,40 @@ private fun OrphicSeekBar(
     }
 }
 
+// A line may begin between the engine's half-second position updates. Predict only
+// inside that interval. Any seek, pause or new sample cancels the pending change.
+@Composable
+private fun timedLine(lyrics: Lyrics?, elapsed: Long, speed: Float, advancing: Boolean): Int {
+    if (lyrics == null || !lyrics.synced) return -1
+    val lines = lyrics.lines
+    val anchor = remember(lines, elapsed) {
+        lines.indexOfLast { line -> line.timeMs?.let { it <= elapsed } == true }
+    }
+    var index by remember(lines, elapsed, speed, advancing) { mutableIntStateOf(anchor) }
+    LaunchedEffect(lines, elapsed, speed, advancing) {
+        if (!advancing || speed <= 0) return@LaunchedEffect
+        var waited = 0L
+        for (i in anchor + 1 until lines.size) {
+            val timestamp = lines[i].timeMs ?: continue
+            val due = ((timestamp - elapsed) / speed).toLong()
+            if (due > 500L) break
+            if (due > waited) delay(due - waited)
+            waited = due
+            index = i
+        }
+    }
+    return index
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LyricsPanel(
     lyrics: Lyrics?,
     loading: Boolean,
-    elapsed: Long,
+    current: Int,
+    scrubbing: Boolean,
+    seekable: Boolean,
+    playing: Boolean,
     size: LyricsSize,
     modifier: Modifier,
     onSeekLine: (Long) -> Unit,
@@ -771,18 +804,24 @@ private fun LyricsPanel(
                 val dragging by list.interactionSource.collectIsDraggedAsState()
                 var following by remember(lyrics) { mutableStateOf(true) }
                 LaunchedEffect(dragging) { if (dragging) following = false }
-                val current = remember(lyrics, elapsed) {
-                    lyrics.lines.indexOfLast { it.timeMs?.let { time -> time <= elapsed } == true }
-                }
                 val motion = LocalMotion.current
-                LaunchedEffect(lyrics, current, motion, following) {
-                    if (!following) return@LaunchedEffect
+                val haptics = LocalHapticFeedback.current
+                LaunchedEffect(lyrics, current, motion, following, scrubbing) {
+                    if (!following || dragging) return@LaunchedEffect
                     val target = current.coerceAtLeast(0)
-                    if (motion && abs(list.firstVisibleItemIndex - target) <= 5) list.animateScrollToItem(target)
-                    else list.scrollToItem(target)
+                    val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+                    if (!motion || scrubbing || row == null) {
+                        list.scrollToItem(target)
+                    } else if (row.offset != 0) {
+                        val here = lyrics.lines[target].timeMs
+                        val next = lyrics.lines.getOrNull(target + 1)?.timeMs
+                        val duration = if (next != null && here != null)
+                            ((next - here) / 3).coerceIn(110L, 345L).toInt() else 310
+                        list.animateScrollBy(row.offset.toFloat(), tween(duration))
+                    }
                 }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val inset = maxHeight * 0.37f
+                    val inset = maxHeight * .34f
                     LazyColumn(state = list, modifier = Modifier.fillMaxSize()
                         .drawWithCache {
                             val edge = if (following) 1f else (1f - 55.dp.toPx() / this.size.height.coerceAtLeast(1f)).coerceIn(.6f, 1f)
@@ -795,7 +834,7 @@ private fun LyricsPanel(
                                 drawRect(fade)
                             }
                         },
-                        contentPadding = PaddingValues(top = inset, bottom = maxHeight * 0.53f),
+                        contentPadding = PaddingValues(top = inset, bottom = maxHeight * .63f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         itemsIndexed(lyrics.lines) { index, line ->
                             val active = index == current
@@ -804,7 +843,7 @@ private fun LyricsPanel(
                             val tint by animateColorAsState(
                                 if (active) p.limeInk else p.ink.copy(alpha = (.88f - dist * .13f).coerceAtLeast(.48f)),
                                 tween(if (motion) 240 else 0), label = "lyricTint")
-                            val scale by animateFloatAsState(if (active || !motion) 1f else .94f,
+                            val scale by animateFloatAsState(if (active || !motion || !following) 1f else .94f,
                                 tween(if (motion) 220 else 0), label = "lyricScale")
                             Text(
                                 line.text,
@@ -821,19 +860,30 @@ private fun LyricsPanel(
                                     }
                                     .clip(RoundedCornerShape(8.dp))
                                     .combinedClickable(
-                                        onClick = { if (time != null) { following = true; onSeekLine(time) } },
+                                        onClickLabel = if (seekable && time != null) "Seek to " + clock(time) else "Share line",
+                                        onLongClickLabel = "Share line",
+                                        onClick = {
+                                            if (seekable && time != null) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                following = true
+                                                onSeekLine(time)
+                                            } else onShareLine(line.text)
+                                        },
                                         onLongClick = { onShareLine(line.text) },
                                     )
                                     .padding(vertical = 5.dp, horizontal = 6.dp),
                             )
                         }
                     }
-                    if (!following) {
-                        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
+                    androidx.compose.animation.AnimatedVisibility(!following,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        enter = if (motion) fadeIn() + slideInVertically { it / 3 } else EnterTransition.None,
+                        exit = if (motion) fadeOut() else ExitTransition.None) {
+                        Row(Modifier.padding(bottom = 6.dp)
                             .clip(EdgePill).background(p.lime).clickable { following = true }
                             .padding(horizontal = 18.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Symbol(Glyph.Bars, tint = p.onLime, size = 16.dp)
+                            PixelPulse(playing, Modifier.size(16.dp), p.onLime)
                             Spacer(Modifier.width(8.dp))
                             Text("Follow lyrics", color = p.onLime, fontWeight = FontWeight.SemiBold)
                         }
