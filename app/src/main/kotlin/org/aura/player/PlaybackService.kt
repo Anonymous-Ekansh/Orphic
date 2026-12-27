@@ -195,17 +195,40 @@ class PlaybackService : MediaSessionService() {
                 audioSessionId = exo.audioSessionId,
             )
         }
+        fun publishWidget(exo: ExoPlayer) {
+            val item = exo.currentMediaItem
+            val meta = item?.mediaMetadata
+            OrphicWidgetProvider.updateAll(
+                this@PlaybackService,
+                OrphicWidgetProvider.Snapshot(
+                    title = meta?.title?.toString()?.takeIf { it.isNotBlank() } ?: "Orphic",
+                    artist = meta?.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Tap to listen",
+                    playing = exo.playWhenReady && exo.playbackState != Player.STATE_ENDED && exo.playerError == null,
+                    artworkUrl = meta?.artworkUri?.toString(),
+                ),
+            )
+        }
+        activePlayerRef = java.lang.ref.WeakReference(player)
         // Handle HTTP stream failures inside the service so caches and client cooldowns stay
         // accurate even when the UI activity is stopped or backgrounded.
         player.addListener(object : Player.Listener {
-            override fun onTracksChanged(tracks: Tracks) = publishSignal(player)
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = publishSignal(player)
+            override fun onTracksChanged(tracks: Tracks) {
+                publishSignal(player)
+                publishWidget(player)
+            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                publishSignal(player)
+                publishWidget(player)
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) = publishWidget(player)
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = publishWidget(player)
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 applyEffects(audioSessionId)
                 publishSignal(player)
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) publishSignal(player)
+                publishWidget(player)
             }
             override fun onPlayerError(error: PlaybackException) {
                 val item = player.currentMediaItem ?: return
@@ -320,6 +343,29 @@ class PlaybackService : MediaSessionService() {
         const val ARG_BASS = "bass"
         private val mutableSignal = MutableStateFlow(AudioSignal())
         val activeSignal = mutableSignal.asStateFlow()
+        @Volatile private var activePlayerRef: java.lang.ref.WeakReference<ExoPlayer>? = null
+
+        fun dispatchWidgetAction(action: String): Boolean {
+            val exo = activePlayerRef?.get() ?: return false
+            when (action) {
+                OrphicWidgetProvider.ACTION_TOGGLE -> {
+                    if (exo.isPlaying) exo.pause() else {
+                        if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0)
+                        if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
+                        exo.play()
+                    }
+                }
+                OrphicWidgetProvider.ACTION_PREV -> {
+                    if (exo.currentPosition > 3000L || !exo.hasPreviousMediaItem()) exo.seekTo(0)
+                    else exo.seekToPreviousMediaItem()
+                }
+                OrphicWidgetProvider.ACTION_NEXT -> {
+                    if (exo.hasNextMediaItem()) exo.seekToNextMediaItem()
+                }
+                else -> return false
+            }
+            return true
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -331,6 +377,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        activePlayerRef = null
         releaseEffects()
         networkCallback?.let { callback ->
             runCatching { connectivity?.unregisterNetworkCallback(callback) }

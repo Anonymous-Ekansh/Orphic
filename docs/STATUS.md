@@ -33,6 +33,32 @@ Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b)
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-27 (10/10 upgrade: Batches 1–5)
+
+- **Batch 1 (`44e29fb`) — Cold-start speed, playlist editing & live search hints:**
+  - `HomeFeedCache`: atomic `home_cache.json` cache (max 40 tracks / 16 collections, filters out local files, recovers cleanly from corrupt files) for instant cold-start Home rendering.
+  - Re-syncable imported playlists (`source` / `sourceId` + **Sync** button supporting YouTube Music, Spotify account, Spotify links and YouTube links), **Edit playlist** dialog (name + description), **Move up / Move down** track reordering inside playlists, swipe-right to queue on `TrackRow`, and live search autocomplete chips while typing.
+- **Batch 2 (`391183c`) — SQLDelight play history, Forgotten favourites & listening recap:**
+  - `History.sq` + non-destructive `1.sqm` schema migration (`v1 → v2`, preserving `local_file` and URIs).
+  - `HistoryStore` (min 10s play, 30-day drop-off query), **Forgotten favourites** shelf on Home, and **Your recap** stats sheet (`Last 30 days` / `All time`, top tracks, top artists, minutes listened, share recap, clear stats).
+- **Batch 3 (`9aed7dc`) — Dynamic artwork colors, refined lyrics reader & PNG lyric cards:**
+  - `ArtworkTheme`: lightweight OkHttp + 16×16 bitmap hue sampler (LRU max 32, zero extra dependencies) softly tinting the Now Playing ambient glow, seekbar and active lyric line (disabled on AMOLED).
+  - Polished `LyricsPanel`: progressive distance fade, subtle scale, active-line emphasis, quick **Share card** pill and long-press on any line.
+  - `LyricCardExporter`: renders a `1080×1350` Orphic-branded PNG poster using bundled `Pixelify Sans` and `Outfit` fonts from assets, shared via `FileProvider` (`cacheDir/shared_cards/`).
+- **Batch 4 (`84f2994`) — 5-band Equalizer, 256 MB Audio Cache, ListenBrainz & Update check:**
+  - `EqPreset` + `EqSheet`: 5-band equalizer (`60 Hz`, `230 Hz`, `910 Hz`, `3.6 kHz`, `14 kHz`), bass boost slider, and 7 presets attached safely to ExoPlayer's `audioSessionId` via `CMD_EQ_UPDATE`.
+  - Bounded 256 MB Media3 `SimpleCache` (`LeastRecentlyUsedCacheEvictor`, `cacheDir/media_cache`) with toggle and **Clear audio cache** in Settings (placed inside `ResolvingDataSource` so live playback permissions are always checked first).
+  - `ListenBrainzClient` + `ScrobbleAuthStore` (encrypted token in `scrobble_session.bin` via Android Keystore — separate from `listening.json` and backups, respects `pauseHistory`).
+  - `UpdateChecker`: user-triggered GitHub Releases check (`Anonymous-Ekansh/AURA`) in the Settings About card (no background polling or telemetry).
+- **Batch 5 — Home-screen playback widget:**
+  - `OrphicWidgetProvider`: 4×1 frosted `RemoteViews` widget (`widget_orphic.xml`, `orphic_widget_info.xml`, vector transport icons) updated live from `PlaybackService` with safe `PendingIntent` broadcast dispatch (`ACTION_PREV`, `ACTION_TOGGLE`, `ACTION_NEXT`).
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) → **BUILD SUCCESSFUL** (**78/78 deterministic tests passed**, 0 failed, 0 skipped).
+  - Cleanliness check across `app/src`, `ui/src`, `shared/src`, `README.md` → **clean**.
+  - APK SHA-256: `a3ad171bd787f1b80a575e6a8113794798607e07937c3bfcf9ca0aa8d053c1c6` (`app/build/outputs/apk/debug/app-debug.apk`).
+  - **Device install:** no Android device was attached via `adb` at completion time; APK is built and ready for `adb install -r` once reconnected.
+  - **Explicitly deferred (not stubbed):** Android Auto `MediaLibraryService`, dual-deck crossfade, and offline file downloads for remote streams.
+
 ### Results on 2026-12-27 (Direct artist navigation & cross-provider artist deduplication)
 
 - **`Catalogue.kt`:**
