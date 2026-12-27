@@ -206,3 +206,5 @@ JDK 17 and SDK 35 passed 51 deterministic JVM tests, debug assembly and the Andr
 See [design notes and research](AFTER_HOURS.md) for the visual system, artwork and references. Earlier player-style screenshots and settings notes above are historical.
 
 - After Hours player and navigation foundation. Old style keys are ignored on restore. JVM tests and debug assembly passed.
+
+- Home, welcome and collection pages now share original rooftop art or a grooved record sleeve. JVM suite and Android assembly passed.

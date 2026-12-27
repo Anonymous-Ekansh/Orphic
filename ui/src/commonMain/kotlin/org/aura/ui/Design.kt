@@ -30,6 +30,7 @@ import coil3.compose.AsyncImage
 import org.aura.core.*
 import org.aura.resources.*
 import org.jetbrains.compose.resources.Font
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.imageResource
 import kotlin.math.*
 
@@ -864,5 +865,31 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
                 }
             }
         }
+    }
+}
+
+@Composable internal fun Skyline(modifier: Modifier) {
+    Box(modifier) {
+        Image(painterResource(Res.drawable.after_hours), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = .36f), .36f to Color.Transparent,
+            .68f to Color.Transparent, 1f to O.bg
+        )))
+    }
+}
+
+@Composable internal fun RecordSleeve(url: String?, title: String, side: Dp) {
+    Box(Modifier.size(side * 1.27f, side)) {
+        Canvas(Modifier.align(Alignment.CenterEnd).size(side * .97f)) {
+            val rim = size.minDimension / 2
+            val black = Color(0xff0a0910)
+            val light = Color(0xff514e67)
+            drawCircle(Brush.sweepGradient(listOf(black, light, black, black, light, black, black)))
+            for (i in 8..22) drawCircle(Color.White.copy(alpha = if (i % 4 == 0) .18f else .07f),
+                rim * i / 22, style = Stroke(1.dp.toPx()))
+            drawCircle(LimeFill, rim * .33f)
+            drawCircle(black, rim * .055f)
+        }
+        Sleeve(url, title, Modifier.size(side), EdgeSmall)
     }
 }

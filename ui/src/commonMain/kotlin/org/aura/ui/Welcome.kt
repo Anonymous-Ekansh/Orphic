@@ -52,10 +52,10 @@ internal fun Welcome(editing: Boolean, error: String?, dismiss: () -> Unit, clos
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
                 when (step) {
                     0 -> {
-                        Sleeve(null, "Orphic night", Modifier.fillMaxWidth().heightIn(max = 278.dp).aspectRatio(1.37f), EdgeCover)
+                        Skyline(Modifier.fillMaxWidth().heightIn(max = 278.dp).aspectRatio(1.55f).clip(EdgeCover))
                         Spacer(Modifier.height(26.dp))
-                        Heading("Your first listen", 32)
-                        IntroText("Bring your own audio or find music online. Set up a personal shelf in two steps, or jump straight into Home.")
+                        Heading("Welcome to Orphic", 32)
+                        IntroText("Pick a sound for your Home shelf, or bring your own music from this device.")
                         IntroText("No account needed. You can change your choices in Settings.")
                         Spacer(Modifier.height(24.dp))
                         Caption("On the player artwork", p.limeInk)
