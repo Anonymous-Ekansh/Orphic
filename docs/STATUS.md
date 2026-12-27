@@ -228,3 +228,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Queue reorder gains elevation and haptics. Lyrics use cached edge fades and a lazy plain-text reader. Only current titles scroll and browsing screens no longer consume every playback tick. Android debug assembly succeeded.
 
 - Reselect Home to scroll up, Search to focus a new query, or Library to reopen the index. Recent tracks now sit directly below featured covers. Final debug APK assembled with no tests or device installation.
+
+- The native launch note leads into an original lime pixel pulse on cold start. The app composes underneath. Motion, power and restore preferences are respected. Debug assembly only, no tests.

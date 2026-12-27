@@ -36,16 +36,23 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.aura.core.*
 import org.aura.ui.Orphic
+import org.aura.ui.OrphicOpening
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
 class MainActivity : ComponentActivity() {
+    private companion object {
+        var firstLaunch = true
+    }
+
     private val model by viewModels<MusicModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Orphic)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
+        val coldStart = firstLaunch && savedInstanceState == null
+        firstLaunch = false
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
             val backupExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
@@ -68,7 +75,6 @@ class MainActivity : ComponentActivity() {
             val picks by model.picks.collectAsStateWithLifecycle()
             val listening by model.listening.collectAsStateWithLifecycle()
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
-            if (!profileReady) return@setContent
             val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val darkTheme = when (listening.themeMode) {
                 ThemeMode.Dark, ThemeMode.Amoled -> true
@@ -79,7 +85,7 @@ class MainActivity : ComponentActivity() {
                 val style = if (darkTheme) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
                 enableEdgeToEdge(style, style)
             }
-            Orphic(
+            if (profileReady) Orphic(
                 listening, model::change, darkTheme, motionAllowed, sleepTimer, model::setSleepTimer,
                 model::home, model::retry,
                 feed, model.sources, model::selectSource, model::selectFilter,
@@ -112,6 +118,7 @@ class MainActivity : ComponentActivity() {
                     runCatching { startActivity(Intent.createChooser(intent, "Share lyric")) }
                 },
             )
+            OrphicOpening(profileReady, motionAllowed && listening.motionMode == MotionMode.System, coldStart)
         }
     }
 
