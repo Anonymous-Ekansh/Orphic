@@ -224,3 +224,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Home galleries avoid duplicate picks. Artwork, collection detail, mood searches and setup have a new visual system. Archived the old skyline outside app resources.
 
 - Search source picker keeps provider disclosure visible. Library now includes a compact index, two-column albums and playlist mosaics based on four distinct covers. Android debug assembly succeeded.
+
+- Queue reorder gains elevation and haptics. Lyrics use cached edge fades and a lazy plain-text reader. Only current titles scroll and browsing screens no longer consume every playback tick. Android debug assembly succeeded.

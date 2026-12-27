@@ -185,7 +185,7 @@ fun Orphic(
                                     },
                                     label = "destination",
                                 ) { page ->
-                                    if (page == null) Settings(darkTheme, effectiveMotion, state, { preferences = true }) { settings = false }
+                                    if (page == null) Settings(darkTheme, effectiveMotion, state.current, state.signal, { preferences = true }) { settings = false }
                                     else screens.SaveableStateProvider(page.name) {
                                         when (page) {
                                             Tab.Home, Tab.Search -> Discover(
@@ -193,7 +193,7 @@ fun Orphic(
                                                 search, moreResults, openCollection, closeCollection,
                                                 state.current, { settings = true }, retry, picks, retryPicks,
                                             )
-                                            Tab.Library -> Library(library, state, add, more, { settings = true }, { queue = true })
+                                            Tab.Library -> Library(library, state.current, add, more, { settings = true }, { queue = true })
                                         }
                                     }
                                 }

@@ -3,7 +3,7 @@ package org.aura.ui
 import androidx.compose.animation.Crossfade
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.core.Animatable
@@ -145,7 +145,7 @@ private fun PlayerArt(track: Track, modifier: Modifier, shape: Shape = Rectangle
             PlayerArt(track, Modifier.size(46.dp).then(artwork), Edge)
             Crossfade(track, Modifier.weight(1f).padding(horizontal = 11.dp),
                 animationSpec = tween(if (motion) 190 else 0), label = "miniTitle") {
-                TrackTitle(it, false, Modifier.fillMaxWidth())
+                TrackTitle(it, false, Modifier.fillMaxWidth(), marquee = true)
             }
             if (state.index > 0) Tool(Glyph.Previous, "Previous", p.ink, 20.dp) { engine.jump(state.index - 1) }
             Box(
@@ -268,6 +268,7 @@ private fun OrphicSeekBar(
     var showSignal by remember { mutableStateOf(false) }
     var previewMs by remember(track.id, track.provider) { mutableStateOf<Long?>(null) }
     val displayTime = previewMs ?: state.elapsed
+    LaunchedEffect(showLyrics, state.seekable, state.duration) { previewMs = null }
     val motion = LocalMotion.current
     val glow = supportsBlur && motion && s.ambientGlow && s.glassBlur && s.themeMode != ThemeMode.Amoled
 
@@ -335,10 +336,10 @@ private fun OrphicSeekBar(
                         }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                         Tool(Glyph.Down, "Close lyrics") { showLyrics = false }
                         PlayerArt(track, Modifier.size(42.dp), Edge)
-                        TrackTitle(track, false, Modifier.weight(1f).padding(horizontal = 12.dp))
+                        TrackTitle(track, false, Modifier.weight(1f).padding(horizontal = 12.dp), marquee = true)
                         Tool(Glyph.More, "Track options") { actions.options(track, null) }
                     }
-                    LyricsPanel(lyrics, lyricsLoading, state.elapsed, s.lyricsSize,
+                    LyricsPanel(lyrics, lyricsLoading, displayTime, s.lyricsSize,
                         Modifier.weight(1f).fillMaxWidth(), { time ->
                             if (state.seekable && state.duration > 0) engine.seek(time)
                         }) { line ->
@@ -350,11 +351,14 @@ private fun OrphicSeekBar(
                     )
                     Row(Modifier.fillMaxWidth().padding(bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Tool(Glyph.Down, "Return to player") { showLyrics = false }
+                        Favourite(track)
                         Label(clock(displayTime), tabular = true)
-                        Tool(if (state.playing) Glyph.Pause else Glyph.Play, if (state.playing) "Pause" else "Play",
-                            p.limeInk, 28.dp, action = engine::toggle)
-                        Label(clock(state.duration), tabular = true)
+                        Box(Modifier.size(52.dp).clip(CircleShape).background(p.ink)
+                            .pressScale(target = .9f, onClick = engine::toggle), contentAlignment = Alignment.Center) {
+                            Symbol(if (state.playing) Glyph.Pause else Glyph.Play,
+                                if (state.playing) "Pause" else "Play", p.bg, 25.dp)
+                        }
+                        Label(if (state.duration > 0) clock(state.duration) else "–:––", tabular = true)
                         Tool(Glyph.Queue, "Queue", action = queue)
                     }
                 }
@@ -485,8 +489,10 @@ private fun OrphicSeekBar(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceEvenly,
                                 ) {
-                                    Tool(Glyph.Previous, "Previous or restart", p.ink, 29.dp) {
-                                        if (state.elapsed > 3000 || state.index == 0) engine.seek(0) else engine.jump(state.index - 1)
+                                    Tool(Glyph.Previous, "Previous or restart", p.ink, 29.dp,
+                                        enabled = state.seekable || state.index > 0) {
+                                        if (state.index > 0 && (!state.seekable || state.elapsed <= 3000)) engine.jump(state.index - 1)
+                                        else engine.seek(0)
                                     }
                                     Box(
                                         Modifier
@@ -666,14 +672,16 @@ private fun LyricsPanel(
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val inset = maxHeight * 0.37f
                     LazyColumn(state = list, modifier = Modifier.fillMaxSize()
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            val edge = if (following) 1f else (1f - 55.dp.toPx() / this.size.height.coerceAtLeast(1f)).coerceIn(0.6f, 1f)
-                            drawRect(Brush.verticalGradient(
-                                0f to Color.Transparent, 0.07f to Color.Black,
-                                (edge - 0.11f) to Color.Black, edge to Color.Transparent,
-                            ), blendMode = BlendMode.DstIn)
+                        .drawWithCache {
+                            val edge = if (following) 1f else (1f - 55.dp.toPx() / this.size.height.coerceAtLeast(1f)).coerceIn(.6f, 1f)
+                            val fade = Brush.verticalGradient(
+                                0f to p.bg, .07f to Color.Transparent,
+                                (edge - .11f) to Color.Transparent, edge to p.bg,
+                            )
+                            onDrawWithContent {
+                                drawContent()
+                                drawRect(fade)
+                            }
                         },
                         contentPadding = PaddingValues(top = inset, bottom = maxHeight * 0.53f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -682,9 +690,9 @@ private fun LyricsPanel(
                             val dist = if (following) abs(index - current) else 1
                             val time = line.timeMs
                             val tint by animateColorAsState(
-                                if (active) p.limeInk else p.ink.copy(alpha = (0.83f - dist * 0.15f).coerceAtLeast(0.34f)),
+                                if (active) p.limeInk else p.ink.copy(alpha = (.88f - dist * .13f).coerceAtLeast(.48f)),
                                 tween(if (motion) 240 else 0), label = "lyricTint")
-                            val scale by animateFloatAsState(if (active) 1f else 0.91f,
+                            val scale by animateFloatAsState(if (active || !motion) 1f else .94f,
                                 tween(if (motion) 220 else 0), label = "lyricScale")
                             Text(
                                 line.text,
@@ -720,8 +728,8 @@ private fun LyricsPanel(
                     }
                 }
             }
-            lyrics != null && lyrics.lines.isNotEmpty() -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                lyrics.lines.forEach {
+            lyrics != null && lyrics.lines.isNotEmpty() -> LazyColumn(Modifier.fillMaxSize()) {
+                items(lyrics.lines) {
                     Text(
                         it.text,
                         color = p.ink.copy(alpha = 0.86f),

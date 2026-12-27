@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -22,9 +23,9 @@ import androidx.compose.ui.unit.*
 import org.aura.core.*
 import kotlinx.coroutines.launch
 
-@Composable internal fun TrackTitle(track: Track, active: Boolean, modifier: Modifier) {
+@Composable internal fun TrackTitle(track: Track, active: Boolean, modifier: Modifier, marquee: Boolean = active) {
     val p = O
-    val useMarquee = LocalMarquee.current && LocalMotion.current
+    val useMarquee = marquee && LocalMarquee.current && LocalMotion.current
     val titleModifier = if (useMarquee) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
     Column(modifier) {
         Text(
@@ -123,7 +124,7 @@ import kotlinx.coroutines.launch
                 )
             }
         }
-        if (track.durationMs > 0) Label(clock(track.durationMs), p.sub, Modifier.padding(end = 2.dp), tabular = true)
+        if (track.durationMs > 0 && remove == null) Label(clock(track.durationMs), p.sub, Modifier.padding(end = 2.dp), tabular = true)
         if (remove != null) Tool(Glyph.Remove, "Remove ${track.title} from queue", p.sub, 19.dp, action = remove)
         else Tool(Glyph.More, "Options for ${track.title}", p.sub, 20.dp) { actions.options(track, playlist) }
     }
@@ -309,7 +310,7 @@ import kotlinx.coroutines.launch
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
-@Composable internal fun Library(page: Page, state: Playback, add: () -> Unit, more: () -> Unit, settings: () -> Unit, queue: () -> Unit) {
+@Composable internal fun Library(page: Page, current: Track?, add: () -> Unit, more: () -> Unit, settings: () -> Unit, queue: () -> Unit) {
     val p = O
     val a = LocalActions.current
     val bottomPad = LocalBottomPadding.current
@@ -552,7 +553,7 @@ import kotlinx.coroutines.launch
             }
             if (section == "Overview" && a.saved.recent.isNotEmpty()) {
                 items(a.saved.recent.take(5)) { track ->
-                    TrackRow(track, track.sameAs(state.current), {
+                    TrackRow(track, track.sameAs(current), {
                         a.engine.play(Playlist("Recent", a.saved.recent), track)
                     })
                 }
@@ -628,7 +629,7 @@ import kotlinx.coroutines.launch
                 itemsIndexed(tracks, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
                     TrackRow(
                         t,
-                        t.sameAs(state.current),
+                        t.sameAs(current),
                         { a.engine.play(Playlist(list?.name ?: group ?: section, tracks), t) },
                         list?.name,
                         pos = segmentPos(idx, tracks.size),
@@ -657,6 +658,7 @@ import kotlinx.coroutines.launch
     val a = LocalActions.current
     val bottomPad = LocalBottomPadding.current
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val rowStepPx = with(density) { 72.dp.toPx() }
     var confirmClear by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -732,7 +734,7 @@ import kotlinx.coroutines.launch
     Column(Modifier.padding(horizontal = Gut)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Heading("Queue", 25)
+                Heading("Queue", 28)
                 if (state.queue.isNotEmpty()) Label("Track ${state.index + 1} of ${state.queue.size}", tabular = true)
             }
             if (state.queue.isNotEmpty()) {
@@ -763,7 +765,10 @@ import kotlinx.coroutines.launch
                             if (motion) rows.animateScrollToItem(now) else rows.scrollToItem(now)
                         }
                     }) {
-                        if (!currentVisible) TrackTitle(track, true, Modifier.fillMaxWidth())
+                        if (!currentVisible) Row(verticalAlignment = Alignment.CenterVertically) {
+                            Cover(track, Modifier.size(40.dp), EdgeSmall)
+                            TrackTitle(track, true, Modifier.weight(1f).padding(horizontal = 8.dp))
+                        }
                         else Label(clock(state.elapsed) + "  /  " + if (state.duration > 0) clock(state.duration) else "–:––",
                             tabular = true)
                     }
@@ -771,10 +776,10 @@ import kotlinx.coroutines.launch
                         if (state.index > 0 && (state.elapsed <= 3000 || !state.seekable)) engine.jump(state.index - 1)
                         else engine.seek(0)
                     }
-                    Box(Modifier.size(46.dp).background(p.lime, RoundedCornerShape(50))
+                    Box(Modifier.size(48.dp).clip(EdgePill).background(p.ink)
                         .pressScale(onClick = engine::toggle), contentAlignment = Alignment.Center) {
                         Symbol(if (state.playing) Glyph.Pause else Glyph.Play,
-                            if (state.playing) "Pause" else "Play", p.onLime, 23.dp)
+                            if (state.playing) "Pause" else "Play", p.bg, 23.dp)
                     }
                     Tool(Glyph.Next, "Next", enabled = state.index < state.queue.lastIndex) { engine.jump(state.index + 1) }
                 }
@@ -806,10 +811,12 @@ import kotlinx.coroutines.launch
                         .zIndex(if (isDragged) 2f else 0f)
                         .graphicsLayer {
                             if (isDragged) {
+                                shape = Edge
+                                shadowElevation = 8.dp.toPx()
                                 translationY = dragOffset
                                 if (motion) { scaleX = 1.015f; scaleY = 1.015f }
                             }
-                        },
+                        }.background(if (isDragged) p.raised else Color.Transparent, Edge),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (state.queue.size > 1) {
@@ -820,7 +827,7 @@ import kotlinx.coroutines.launch
                         }
                         Box(
                             Modifier
-                                .size(32.dp, 52.dp)
+                                .size(40.dp, 56.dp)
                                 .semantics {
                                     contentDescription = "Drag to reorder ${t.title}"
                                     if (moves.isNotEmpty()) customActions = moves
@@ -849,10 +856,12 @@ import kotlinx.coroutines.launch
                                             val stepDown = here?.size?.toFloat() ?: rowStepPx
                                             val stepUp = above?.size?.toFloat() ?: rowStepPx
                                             if (dragOffset > stepDown * 0.6f && active < state.queue.lastIndex) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 engine.move(active, active + 1)
                                                 draggedIndex = active + 1
                                                 dragOffset -= stepDown
                                             } else if (dragOffset < -stepUp * 0.6f && active > 0) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 engine.move(active, active - 1)
                                                 draggedIndex = active - 1
                                                 dragOffset += stepUp
@@ -878,7 +887,7 @@ import kotlinx.coroutines.launch
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
-@Composable internal fun Settings(darkTheme: Boolean, motion: Boolean, state: Playback, preferences: () -> Unit, back: () -> Unit) {
+@Composable internal fun Settings(darkTheme: Boolean, motion: Boolean, current: Track?, signal: AudioSignal, preferences: () -> Unit, back: () -> Unit) {
     val p = O
     val a = LocalActions.current
     val s = a.saved
@@ -941,7 +950,7 @@ import kotlinx.coroutines.launch
         )
     }
     if (showSignal) {
-        SignalSheet(state.current, state.signal) { showSignal = false }
+        SignalSheet(current, signal) { showSignal = false }
     }
     if (pickLyricsSize) {
         OptionSheet(
@@ -1010,16 +1019,20 @@ import kotlinx.coroutines.launch
                     SettingsSwitchRow(
                         icon = Glyph.Bars,
                         title = "Scroll long titles",
-                        subtitle = "Reveal the full song name.",
+                        subtitle = "Reveal the current song’s full title.",
                         checked = s.marqueeEnabled,
-                        pos = SegmentPos.Middle,
+                        pos = if (supportsBlur) SegmentPos.Middle else SegmentPos.Last,
                         onChange = { v -> a.change { it.copy(marqueeEnabled = v) } },
                     )
-                    SettingsSwitchRow(
+                    if (supportsBlur) SettingsSwitchRow(
                         icon = Glyph.Spark,
-                        title = "Ambient glow & blur",
-                        subtitle = "Soften the background behind music.",
-                        checked = s.ambientGlow,
+                        title = "Cover glow",
+                        subtitle = when {
+                            s.themeMode == ThemeMode.Amoled -> "Paused in AMOLED mode."
+                            !motion -> "Paused while motion is reduced."
+                            else -> "Cast a soft reflection below the cover."
+                        },
+                        checked = s.ambientGlow && s.glassBlur,
                         pos = SegmentPos.Last,
                         onChange = { v -> a.change { it.copy(ambientGlow = v, glassBlur = v) } },
                     )
@@ -1101,7 +1114,7 @@ import kotlinx.coroutines.launch
                     SettingsValueRow(
                         icon = Glyph.CardView,
                         title = "Signal path",
-                        subtitle = state.signal.badge() ?: "Codec, bitrate and sample rate.",
+                        subtitle = signal.badge() ?: "Codec, bitrate and sample rate.",
                         pos = SegmentPos.Last,
                         onClick = { showSignal = true },
                     )
