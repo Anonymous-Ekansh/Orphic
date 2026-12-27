@@ -49,17 +49,23 @@ import androidx.compose.ui.unit.*
 import org.aura.core.*
 import kotlin.math.abs
 
-// Interpolate only normal playback ticks. Discontinuities and direct manipulation snap.
+// Advance at the selected speed only up to the next expected engine sample.
+// Discontinuities and direct manipulation snap to the observed position.
 @Composable
 private fun playbackProgress(position: Long, duration: Long, running: Boolean): State<Float> {
     val motion = LocalMotion.current
+    val speed = LocalActions.current.saved.playbackSpeed
     val fraction = (position.toFloat() / duration.coerceAtLeast(1)).coerceIn(0f, 1f)
     val display = remember(duration) { Animatable(fraction) }
-    LaunchedEffect(position, duration, running, motion) {
-        val advance = (fraction - display.value) * duration
-        if (motion && running && advance > 0f && advance <= 1300f) {
-            display.animateTo(fraction, tween(480, easing = LinearEasing))
-        } else display.snapTo(fraction)
+    LaunchedEffect(position, duration, running, motion, speed) {
+        if (!running || !motion || duration <= 0L) {
+            display.snapTo(fraction)
+            return@LaunchedEffect
+        }
+        if (abs(fraction - display.value) * duration > 110f) display.snapTo(fraction)
+        val advance = minOf(500, ((duration - position) / speed).toInt().coerceAtLeast(0))
+        val target = ((position + advance * speed) / duration).coerceIn(0f, 1f)
+        display.animateTo(target, tween(advance, easing = LinearEasing))
     }
     return display.asState()
 }
@@ -198,12 +204,16 @@ private fun CoverPager(state: Playback, engine: AudioEngine, artwork: Modifier, 
         HorizontalPager(pager, Modifier.fillMaxSize().then(artwork).shadow(14.dp, EdgeCover),
             pageSpacing = 10.dp, beyondViewportPageCount = if (motion) 1 else 0) { page ->
             val song = state.queue[page]
-            Cover(song, Modifier.fillMaxSize().graphicsLayer {
+            PlayerArt(song, Modifier.fillMaxSize().graphicsLayer {
                 if (motion) {
                     val distance = abs(pager.currentPage - page + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
                     scaleX = 1f - distance * .085f
                     scaleY = scaleX
                     alpha = 1f - distance * .32f
+                } else {
+                    scaleX = 1f
+                    scaleY = 1f
+                    alpha = 1f
                 }
             }, EdgeCover)
         }
@@ -285,7 +295,7 @@ internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
                 else Box(Modifier.fillMaxSize().background(p.limeInk))
             } else if (state.duration > 0) {
                 val progress by key(track.provider, track.id) {
-                    playbackProgress(state.elapsed, state.duration, state.playing)
+                    playbackProgress(state.elapsed, state.duration, state.playing && !state.buffering)
                 }
                 Canvas(Modifier.fillMaxSize()) {
                     val end = size.width * progress

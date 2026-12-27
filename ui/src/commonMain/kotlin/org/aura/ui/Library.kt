@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.*
 import org.aura.core.*
 import kotlinx.coroutines.launch
 
-@Composable internal fun TrackTitle(track: Track, active: Boolean, modifier: Modifier, marquee: Boolean = active) {
+@Composable internal fun TrackTitle(track: Track, active: Boolean, modifier: Modifier, marquee: Boolean = active, status: String? = null) {
     val p = O
     val useMarquee = marquee && LocalMarquee.current && LocalMotion.current
     val titleModifier = if (useMarquee) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
@@ -41,7 +41,8 @@ import kotlinx.coroutines.launch
             lineHeight = 19.sp,
             modifier = titleModifier,
         )
-        Label(track.artist.name, p.sub, modifier = Modifier.padding(top = 2.dp))
+        Label(if (status == null) track.artist.name else status + " · " + track.artist.name,
+            p.sub, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -82,6 +83,7 @@ import kotlinx.coroutines.launch
     playlist: String? = null,
     pos: SegmentPos = SegmentPos.Single,
     remove: (() -> Unit)? = null,
+    status: String? = null,
 ) {
     val p = O
     val actions = LocalActions.current
@@ -111,7 +113,7 @@ import kotlinx.coroutines.launch
             }
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            TrackTitle(track, active, Modifier.fillMaxWidth())
+            TrackTitle(track, active, Modifier.fillMaxWidth(), status = status)
             if (!playable) {
                 Spacer(Modifier.height(3.dp))
                 Badge("Metadata only")
@@ -137,12 +139,21 @@ import kotlinx.coroutines.launch
     val p = O
     val actions = LocalActions.current
     val liked = actions.saved.favourite(track)
-    Tool(
-        if (liked) Glyph.Saved else Glyph.Heart,
-        if (liked) "Remove favourite" else "Add favourite",
-        if (liked) p.limeInk else p.ink,
-        22.dp,
-    ) { actions.change { it.toggle(track) } }
+    var event by remember(track.provider, track.id) { mutableIntStateOf(0) }
+    val haptics = LocalHapticFeedback.current
+    Box(contentAlignment = Alignment.Center) {
+        Tool(
+            if (liked) Glyph.Saved else Glyph.Heart,
+            if (liked) "Remove favourite" else "Add favourite",
+            if (liked) p.limeInk else p.ink,
+            23.dp,
+        ) {
+            if (!liked) event++
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            actions.change { it.toggle(track) }
+        }
+        key(track.provider, track.id) { PixelGlints(event, p.limeInk, Modifier.matchParentSize()) }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -887,7 +898,8 @@ private class QueuePreview(tracks: List<Track>) {
             Spacer(Modifier.height(8.dp))
         }
         LazyColumn(state = rows, contentPadding = PaddingValues(bottom = bottomPad)) {
-            items(preview.order, key = { preview.keys[it] }) { i ->
+            val currentSlot = preview.order.indexOf(state.index)
+            itemsIndexed(preview.order, key = { _, index -> preview.keys[index] }) { slot, i ->
                 val t = state.queue[i]
                 val dragging = preview.source == i
                 val identity = preview.keys[i]
@@ -937,7 +949,13 @@ private class QueuePreview(tracks: List<Track>) {
                         }
                     }
                     Box(Modifier.weight(1f)) {
-                        TrackRow(t, i == state.index, { engine.jump(i) }, remove = { engine.remove(i) })
+                        val status = when {
+                            i == state.index -> if (state.playing) "Playing" else "Paused"
+                            slot == currentSlot + 1 && !state.shuffle -> "Up next"
+                            else -> null
+                        }
+                        TrackRow(t, i == state.index, { engine.jump(i) },
+                            remove = { engine.remove(i) }, status = status)
                     }
                 }
             }

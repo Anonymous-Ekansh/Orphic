@@ -76,7 +76,7 @@ private fun DrawScope.drawPulse(t: Float) {
     val pixel = min(4.dp.toPx(), reach / 42f)
     val origin = center - Offset(0f, 29.dp.toPx() * t.stage(.05f, .54f))
     // Two travelling crests fold towards the note, then break into small glints.
-    for (side in listOf(-1, 1)) {
+    for (side in -1..1 step 2) {
         for (i in 0..17) {
             val phase = t * 2.1f - (17 - i) * .025f
             val envelope = phase.stage(0f, .25f) * (1f - phase.stage(.43f, .93f))
@@ -97,7 +97,7 @@ private fun DrawScope.drawPulse(t: Float) {
             val unit = pixel * if (i % 3 == 1) .85f else .62f
             val tint = (if (i % 2 == 0) LimeFill else Color.White).copy(alpha = fade)
             drawRect(tint, pos, Size(unit, unit))
-            if (i % 3 == 1) for (sign in listOf(-1, 1)) {
+            if (i % 3 == 1) for (sign in -1..1 step 2) {
                 drawRect(tint, pos + Offset(sign * unit, 0f), Size(unit, unit))
                 drawRect(tint, pos + Offset(0f, sign * unit), Size(unit, unit))
             }
@@ -127,6 +127,28 @@ internal fun PixelPulse(playing: Boolean, modifier: Modifier = Modifier, tint: C
             repeat(count) { row ->
                 drawRect(tint, Offset((col + .12f) * step, (4.12f - row) * step), Size(step * .76f, step * .76f))
             }
+        }
+    }
+}
+
+// A short echo of the launch glints, only on a deliberate favourite action.
+@Composable
+internal fun PixelGlints(event: Int, tint: Color, modifier: Modifier) {
+    if (event == 0 || !LocalMotion.current) return
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(event) {
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(440, easing = LinearEasing))
+    }
+    Canvas(modifier) {
+        val t = progress.value
+        if (t >= 1f) return@Canvas
+        val unit = 3.dp.toPx() * (1f - .6f * t)
+        for (i in 0..7) {
+            val angle = (PI * (.25 * i + .12)).toFloat()
+            val distance = (9 + (if (i % 2 == 0) 16 else 12) * (1f - (1f - t).pow(3))).dp.toPx()
+            drawRect(tint.copy(alpha = 1f - t.stage(.2f, 1f)),
+                center + Offset(cos(angle), sin(angle)) * distance - Offset(unit, unit) / 2f, Size(unit, unit))
         }
     }
 }

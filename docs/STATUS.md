@@ -238,3 +238,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Synced lyric cues use supplied timestamps and playback speed within each 500 ms sample interval. Scrolling follows nearby rows and snaps across long seeks. Manual scrolling retains an explicit return to sync.
 
 - Queue slots now shift under a lifted cover row. Dragging near the edges scrolls the list, cancelling discards the preview and accessibility moves remain available. Debug assembly only.
+
+- Favourite taps emit brief pixel glints, queue rows mark playing and next positions, and progress advances between engine samples at the selected speed. Final debug assembly succeeded. No tests, device installation or emulator runs.
