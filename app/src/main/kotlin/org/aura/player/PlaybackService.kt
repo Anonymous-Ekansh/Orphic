@@ -141,22 +141,6 @@ class PlaybackService : MediaSessionService() {
                         .setHttpRequestHeaders(stream.headers)
                         .build()
                 }
-                uri.scheme == "aura" && uri.host == "youtube-vid-only" -> {
-                    val id = uri.lastPathSegment.orEmpty()
-                    val stream = runBlocking(Dispatchers.IO) { youtube.resolveVideoStream(id) }
-                    if (stream == null) {
-                        val reason = youtube.failure(id)?.message ?: "Video isn't available for this track."
-                        mutableVideoError.value = reason
-                        app.recordDiagnostic("stage=video_only_miss ref=*${id.takeLast(4)} reason=${youtube.failure(id)?.name ?: "-"}")
-                        throw StreamException(youtube.failure(id) ?: StreamFailure.Unsupported)
-                    }
-                    mutableVideoError.value = null
-                    app.recordDiagnostic("stage=video_only_ok ref=*${id.takeLast(4)} itag=${stream.itag} client=${stream.client}")
-                    spec.buildUpon()
-                        .setUri(Uri.parse(stream.url))
-                        .setHttpRequestHeaders(stream.headers)
-                        .build()
-                }
                 uri.scheme == "aura" && uri.host == "spotify" -> {
                     val id = uri.lastPathSegment.orEmpty()
                     val track = Track(
@@ -174,32 +158,6 @@ class PlaybackService : MediaSessionService() {
                         throw StreamException(spotify.failure(id) ?: StreamFailure.NoMatch)
                     }
                     streamMeta["${SpotifyProvider.NAME}:$id"] = stream
-                    spec.buildUpon()
-                        .setUri(Uri.parse(stream.url))
-                        .setHttpRequestHeaders(stream.headers)
-                        .build()
-                }
-                uri.scheme == "aura" && uri.host == "spotify-vid-only" -> {
-                    val id = uri.lastPathSegment.orEmpty()
-                    val track = Track(
-                        id = id,
-                        provider = SpotifyProvider.NAME,
-                        title = uri.getQueryParameter("title").orEmpty(),
-                        artist = Artist(uri.getQueryParameter("artist").orEmpty().ifBlank { "Online" }),
-                        album = uri.getQueryParameter("album")?.let { Album(it) },
-                        durationMs = uri.getQueryParameter("duration")?.toLongOrNull() ?: 0L,
-                        artwork = uri.getQueryParameter("artwork"),
-                        availability = Availability.Stream,
-                    )
-                    val stream = runBlocking(Dispatchers.IO) { spotify.resolveVideoStream(track) }
-                    if (stream == null) {
-                        val reason = spotify.failure(id)?.message ?: "Video isn't available for this track."
-                        mutableVideoError.value = reason
-                        app.recordDiagnostic("stage=spotify_video_miss ref=*${id.takeLast(4)} reason=${spotify.failure(id)?.name ?: "-"}")
-                        throw StreamException(spotify.failure(id) ?: StreamFailure.Unsupported)
-                    }
-                    mutableVideoError.value = null
-                    app.recordDiagnostic("stage=spotify_video_ok ref=*${id.takeLast(4)} itag=${stream.itag} client=${stream.client}")
                     spec.buildUpon()
                         .setUri(Uri.parse(stream.url))
                         .setHttpRequestHeaders(stream.headers)

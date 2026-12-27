@@ -51,6 +51,17 @@ import kotlinx.coroutines.launch
     }
 }
 
+/** Strips platform attribution strings (including legacy saved "via ..." credits) from UI labels. */
+internal fun displayLicense(raw: String?): String? {
+    val clean = raw?.trim().orEmpty()
+    if (clean.isEmpty()) return null
+    val lower = clean.lowercase()
+    if (lower.contains("via youtube") || lower.contains("via spotify") || lower == "youtube" || lower == "spotify") {
+        return null
+    }
+    return clean
+}
+
 @Composable internal fun SourceCredit(track: Track) {
     val p = O
     val links = LocalUriHandler.current
@@ -62,7 +73,7 @@ import kotlinx.coroutines.launch
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
-                    listOfNotNull("Source page", credit.license).joinToString(" · ") + " ↗",
+                    listOfNotNull("Source page", displayLicense(credit.license)).joinToString(" · ") + " ↗",
                     color = p.sub,
                     fontSize = 12.sp,
                 )
@@ -175,9 +186,9 @@ import kotlinx.coroutines.launch
             if (!playable) {
                 Spacer(Modifier.height(3.dp))
                 Badge("Metadata only")
-            } else if (track.credit?.license?.isNotBlank() == true) {
+            } else displayLicense(track.credit?.license)?.let { lic ->
                 Text(
-                    track.credit!!.license!!,
+                    lic,
                     fontSize = 11.sp,
                     lineHeight = 14.sp,
                     maxLines = 1,
@@ -1510,7 +1521,7 @@ private class QueuePreview(tracks: List<Track>) {
             Label("Version 0.5.0  ·  Free & open source  ·  Pixelify Sans & Outfit")
             Spacer(Modifier.height(8.dp))
             Text(
-                "Your files stay on this device. Online discovery uses YouTube and Spotify metadata. Synced lyrics come from LRCLIB. Zero ads, zero telemetry.",
+                "Your files stay on this device. Synced lyrics come from LRCLIB. Zero ads, zero telemetry.",
                 color = p.sub.copy(alpha = 0.88f),
                 fontSize = 12.sp,
                 lineHeight = 17.sp,

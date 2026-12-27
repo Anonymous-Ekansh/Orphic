@@ -621,6 +621,17 @@ private fun SearchStart(
                         }
                     }
                 }
+                if (feed.tracks.isNotEmpty()) item(key = "mixes") {
+                    MixesForYou(
+                        recent = recent,
+                        favourites = a.saved.favourites,
+                        forgotten = forgotten,
+                        catalogue = feed.tracks,
+                        onPlayMix = { title, list ->
+                            a.engine.play(Playlist(title, list), list.first())
+                        },
+                    )
+                }
                 if (feed.tracks.isNotEmpty()) item(key = "moods") {
                     MoodStrip(onQuickSearch)
                 }
