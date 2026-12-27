@@ -289,9 +289,9 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
     Text(
         text.uppercase(),
         color = color,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.5.sp,
-        fontSize = 10.sp,
+        fontFamily = FontFamily(Font(Res.font.pixelifysans)),
+        letterSpacing = 1.sp,
+        fontSize = 13.sp,
         lineHeight = 14.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -770,7 +770,7 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
         },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = Gut).padding(bottom = 24.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Gut).padding(bottom = 24.dp)) {
             Heading(title, 22, Modifier.padding(vertical = 10.dp))
             Spacer(Modifier.height(4.dp))
             Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {

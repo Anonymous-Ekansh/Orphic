@@ -287,6 +287,27 @@ import kotlinx.coroutines.launch
     }
 }
 
+@Composable internal fun PlaylistArt(playlist: Playlist, modifier: Modifier) {
+    val tiles = remember(playlist.tracks) {
+        playlist.tracks.asSequence().mapNotNull { it.artwork?.takeIf(String::isNotBlank) }
+            .distinct().take(4).toList()
+    }
+    if (tiles.size < 4) {
+        Sleeve(tiles.firstOrNull(), playlist.name, modifier, Edge)
+        return
+    }
+    Column(modifier.clip(Edge), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        repeat(2) { y ->
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                repeat(2) { x ->
+                    Sleeve(tiles[y * 2 + x], playlist.name, Modifier.weight(1f).fillMaxHeight(),
+                        androidx.compose.ui.graphics.RectangleShape)
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable internal fun Library(page: Page, state: Playback, add: () -> Unit, more: () -> Unit, settings: () -> Unit, queue: () -> Unit) {
     val p = O
@@ -429,8 +450,11 @@ import kotlinx.coroutines.launch
         ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (list != null || group != null) Tool(Glyph.Back, "Back") { opened = null; group = null }
-                    Heading(if (list != null) "Playlist" else if (group != null) section.dropLast(1) else "Library", 31, Modifier.weight(1f))
+                    if (section != "Overview") Tool(Glyph.Back, "Back") {
+                        if (list != null || group != null) { opened = null; group = null }
+                        else section = "Overview"
+                    }
+                    Heading(if (list != null) "Playlist" else if (group != null) section.dropLast(1) else if (section == "Overview") "Library" else section, if (section == "Overview") 32 else 23, Modifier.weight(1f))
                     when {
                         list != null -> {
                             Tool(Glyph.Edit, "Rename playlist", p.ink, 19.dp) {
@@ -469,49 +493,45 @@ import kotlinx.coroutines.launch
                     if (list == null && group == null) Tool(Glyph.Gear, "Settings", action = settings)
                 }
                 val detail = list?.name ?: group
-                if (detail == null) {
+                if (detail != null) {
+                    CollectionHero(detail, tracks.firstOrNull()?.artwork, plural(tracks.size, "track"), section == "Artists", list)
+                } else if (section != "Overview") {
                     Spacer(Modifier.height(10.dp))
                     Choices(listOf("Overview", "Playlists", "Artists", "Albums", "Local", "Favourites", "Recent"), section) { section = it }
-                } else {
-                    CollectionHero(detail, tracks.firstOrNull()?.artwork, plural(tracks.size, "track"), section == "Artists")
                 }
                 if (section == "Overview") {
-                    val tiles = listOf(
-                        Triple("Favourites", Glyph.Heart, a.saved.favourites.size),
-                        Triple("Playlists", Glyph.Library, a.saved.playlists.size),
-                        Triple("Recent", Glyph.History, a.saved.recent.size),
-                        Triple("Local", Glyph.Folder, page.tracks.size),
+                    val destinations = listOf(
+                        "Favourites" to Glyph.Saved, "Recent" to Glyph.History,
+                        "Artists" to Glyph.Volume, "Albums" to Glyph.CardView,
+                        "Playlists" to Glyph.Library, "Local" to Glyph.Folder,
                     )
-                    Spacer(Modifier.height(14.dp))
-                    tiles.forEachIndexed { index, (name, icon, count) ->
-                        val color = p.limeInk
-                        Row(Modifier.fillMaxWidth().pressScale { section = name }.padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(44.dp).background(color.copy(alpha = .14f), Edge),
-                                contentAlignment = Alignment.Center) {
-                                Symbol(icon, tint = if (p.dark) color else p.ink, size = 21.dp)
+                    Spacer(Modifier.height(18.dp))
+                    destinations.chunked(2).forEach { pair ->
+                        Row(Modifier.padding(bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                            pair.forEach { (name, icon) ->
+                                Row(Modifier.weight(1f).clip(Edge).background(p.panelFill)
+                                    .pressScale { section = name }.heightIn(min = 56.dp).padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Symbol(icon, tint = if (name == "Favourites") p.limeInk else p.sub, size = 19.dp)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(if (name == "Local") "On device" else name, color = p.ink, fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold)
+                                }
                             }
-                            Text(name, Modifier.weight(1f).padding(horizontal = 14.dp), color = p.ink,
-                                fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            Heading(count.toString() + if (name == "Local" && page.next != null) "+" else "", 21)
-                            Spacer(Modifier.width(12.dp))
-                            Symbol(Glyph.Right, tint = p.sub, size = 16.dp)
                         }
                     }
                     if (a.saved.playlists.isNotEmpty()) {
                         Section("Your playlists", "New") { creating = true }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(a.saved.playlists, key = { it.name }) { playlist ->
-                                Row(Modifier.widthIn(max = 260.dp).pressScale {
+                                Column(Modifier.width(132.dp).pressScale {
                                     section = "Playlists"
                                     opened = playlist.name
-                                }, verticalAlignment = Alignment.CenterVertically) {
-                                    Sleeve(playlist.tracks.firstOrNull()?.artwork, playlist.name, Modifier.size(68.dp))
-                                    Column(Modifier.padding(horizontal = 12.dp)) {
-                                        Text(playlist.name, color = p.ink, fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Label(plural(playlist.tracks.size, "track"))
-                                    }
+                                }) {
+                                    PlaylistArt(playlist, Modifier.size(132.dp))
+                                    Text(playlist.name, Modifier.padding(top = 8.dp), color = p.ink,
+                                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Label(plural(playlist.tracks.size, "track"))
                                 }
                             }
                         }
@@ -540,7 +560,23 @@ import kotlinx.coroutines.launch
             }
             if (grouped && group == null) {
                 if (groups.isEmpty()) item { Empty(Glyph.Library, "No saved " + section.lowercase(), "Import music or save songs with " + section.dropLast(1).lowercase() + " information.") }
-                items(groups.keys.sortedBy { it.lowercase() }, key = { it }) { name ->
+                val names = groups.keys.sortedBy { it.lowercase() }
+                if (section == "Albums") {
+                    items(names.chunked(2)) { pair ->
+                        Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            pair.forEach { name ->
+                                val track = groups.getValue(name).first()
+                                Column(Modifier.weight(1f).pressScale { group = name }) {
+                                    Cover(track, Modifier.fillMaxWidth().aspectRatio(1f), EdgeCover)
+                                    Text(track.album?.title ?: name, Modifier.padding(top = 9.dp), fontWeight = FontWeight.SemiBold,
+                                        color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Label(track.artist.name)
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                } else items(names, key = { it }) { name ->
                     val members = groups.getValue(name)
                     Row(Modifier.fillMaxWidth().pressScale { group = name }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Cover(members.first(), Modifier.size(58.dp), if (section == "Artists") RoundedCornerShape(50) else Edge)
@@ -568,11 +604,10 @@ import kotlinx.coroutines.launch
                         Modifier
                             .fillMaxWidth()
                             .pressScale(target = 0.98f) { opened = pl.name }
-                            .surfacePanel(segmentPos(idx, a.saved.playlists.size))
-                            .padding(12.dp),
+                            .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Sleeve(pl.tracks.firstOrNull()?.artwork, pl.name, Modifier.size(54.dp), shape = RoundedCornerShape(12.dp))
+                        PlaylistArt(pl, Modifier.size(60.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(pl.name, color = p.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Label(plural(pl.tracks.size, "track"), p.sub, Modifier.padding(top = 2.dp), tabular = true)
@@ -1121,21 +1156,26 @@ import kotlinx.coroutines.launch
                 }
 
             else -> Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-                SettingsValueRow(Glyph.Spark, "Appearance", "Theme, motion and lyrics", pos = SegmentPos.First) { category = "Appearance" }
+                Caption("Personalise")
+                Spacer(Modifier.height(7.dp))
                 SettingsValueRow(Glyph.Heart, "Music preferences", "Home picks and listening history",
-                    value = s.discoveryStyle, pos = SegmentPos.Middle, onClick = preferences)
-                SettingsValueRow(Glyph.Volume, "Playback & audio", "Quality, equalizer and sleep timer", pos = SegmentPos.Middle) { category = "Playback & audio" }
+                    value = s.discoveryStyle, pos = SegmentPos.First, onClick = preferences)
+                SettingsValueRow(Glyph.Spark, "Appearance", "Theme, motion and lyrics", pos = SegmentPos.Last) { category = "Appearance" }
+                Spacer(Modifier.height(18.dp))
+                Caption("Listening")
+                Spacer(Modifier.height(7.dp))
+                SettingsValueRow(Glyph.Volume, "Playback & audio", "Quality, equalizer and sleep timer", pos = SegmentPos.First) { category = "Playback & audio" }
                 SettingsValueRow(Glyph.Library, "Library & privacy", "History, backups and diagnostics", pos = SegmentPos.Last) { category = "Library & privacy" }
             }
         }
         if (category == null) Column(
             Modifier.fillMaxWidth().padding(top = 36.dp, start = 12.dp, end = 12.dp),
         ) {
-            Caption("About Orphic", p.limeInk)
-            Label("v0.4.0  ·  Free & open-source  ·  Pixelify Sans & Outfit")
+            Brand()
+            Label("Version 0.4.0  ·  Free and open source", modifier = Modifier.padding(top = 10.dp))
             Spacer(Modifier.height(8.dp))
             Text(
-                "Local files stay on your device. Online discovery uses YouTube, Spotify metadata (via YouTube playback), and LRCLIB synced lyrics. Zero ads, zero telemetry.",
+                "Your files stay on this device. Online discovery uses YouTube and Spotify metadata. Synced lyrics come from LRCLIB.",
                 color = p.sub.copy(alpha = 0.88f),
                 fontSize = 12.sp,
                 lineHeight = 17.sp,

@@ -222,3 +222,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Replaced full bleed with a square cover, adaptive two-pane player, floating mini-player, and continuous scrubbing that respects cancellation. Android debug assembly succeeded.
 
 - Home galleries avoid duplicate picks. Artwork, collection detail, mood searches and setup have a new visual system. Archived the old skyline outside app resources.
+
+- Search source picker keeps provider disclosure visible. Library now includes a compact index, two-column albums and playlist mosaics based on four distinct covers. Android debug assembly succeeded.

@@ -78,10 +78,11 @@ import org.aura.core.*
     }
 }
 
-@Composable internal fun CollectionHero(title: String, image: String?, info: String, artist: Boolean) {
+@Composable internal fun CollectionHero(title: String, image: String?, info: String, artist: Boolean, playlist: Playlist? = null) {
     val shape = if (artist) RoundedCornerShape(50) else EdgeCover
     Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Sleeve(image, title, Modifier.size(if (artist) 156.dp else 196.dp).shadow(12.dp, shape), shape)
+        val cover = Modifier.size(if (artist) 156.dp else 196.dp).shadow(12.dp, shape)
+        if (playlist != null) PlaylistArt(playlist, cover) else Sleeve(image, title, cover, shape)
         Text(title, Modifier.padding(top = 20.dp).semantics { heading() }, color = O.ink,
             textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 25.sp,
             lineHeight = 29.sp, letterSpacing = (-.6).sp)
@@ -92,6 +93,7 @@ import org.aura.core.*
 @Composable private fun Spotlight(tracks: List<Track>, settings: () -> Unit, play: (Track) -> Unit) {
     val p = O
     val motion = LocalMotion.current
+    val actions = LocalActions.current
     Column {
         Row(Modifier.fillMaxWidth().padding(start = Gut, end = 12.dp, top = 10.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -123,11 +125,16 @@ import org.aura.core.*
                             Symbol(Glyph.Play, tint = p.onLime, size = 23.dp)
                         }
                     }
-                    Text(track.title, Modifier.padding(top = 13.dp), color = p.ink, fontSize = 21.sp,
-                        lineHeight = 25.sp, letterSpacing = (-.45).sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Label(listOfNotNull(track.artist.name, track.provider, track.credit?.license).joinToString("  ·  "),
-                        modifier = Modifier.padding(top = 3.dp))
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(track.title, color = p.ink, fontSize = 20.sp,
+                                lineHeight = 24.sp, letterSpacing = (-.45).sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Label(listOfNotNull(track.artist.name, track.provider, track.credit?.license).joinToString(" · "),
+                                modifier = Modifier.padding(top = 3.dp))
+                        }
+                        Tool(Glyph.More, "Track options") { actions.options(track, null) }
+                    }
                 }
             }
         }
@@ -175,8 +182,8 @@ import org.aura.core.*
         Modifier
             .fillMaxWidth()
             .pressScale(target = 0.98f, onClick = open)
-            .surfacePanel(pos)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .clip(segmentShape(pos))
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Sleeve(item.artwork, item.title, Modifier.size(54.dp), shape = RoundedCornerShape(12.dp))
@@ -198,6 +205,11 @@ import org.aura.core.*
 ) {
     val p = O
     val focus = LocalFocusManager.current
+    var sourcePicker by remember { mutableStateOf(false) }
+    if (sourcePicker) {
+        OptionSheet("Search in", listOf(null to "All sources") + sources.map { it to it }, feed.source,
+            onSelect = selectSource, onDismiss = { sourcePicker = false })
+    }
     val a = LocalActions.current
     val resultsScroll = key(feed.query, feed.source, feed.filter) { rememberLazyListState() }
     val scroll = if (feed.collection == null) resultsScroll else key(feed.collection?.url) { rememberLazyListState() }
@@ -233,6 +245,7 @@ import org.aura.core.*
             }
             .take(5).toList()
     }
+    // Keep the playback queue in provider order while removing duplicate Home rows.
     val remaining = remember(feed.tracks, features) {
         if (features.isEmpty()) feed.tracks else feed.tracks.filterNot { t -> features.any { it.sameAs(t) } }
     }
@@ -265,6 +278,14 @@ import org.aura.core.*
             item {
                 Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Heading("Search", 32, Modifier.weight(1f))
+                    Row(Modifier.heightIn(min = 48.dp).clip(EdgePill).pressScale {
+                        focus.clearFocus()
+                        sourcePicker = true
+                    }.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Label(feed.source ?: "All sources", p.limeInk)
+                        Spacer(Modifier.width(6.dp))
+                        Symbol(Glyph.Down, "Select search source", p.limeInk, 15.dp)
+                    }
                     Tool(Glyph.Gear, "Settings", action = settings)
                 }
                 OutlinedTextField(
@@ -299,44 +320,13 @@ import org.aura.core.*
                         selectFilter(SearchFilter.entries.first { it.label == label })
                     }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    items(listOf("All") + sources) { source ->
-                        val selected = source == (feed.source ?: "All")
-                        Column(
-                            Modifier
-                                .heightIn(min = 42.dp)
-                                .selectable(selected, role = Role.Tab) {
-                                    focus.clearFocus()
-                                    selectSource(source.takeUnless { it == "All" })
-                                }
-                                .padding(top = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Text(
-                                source,
-                                fontSize = 14.sp,
-                                color = if (selected) p.limeInk else p.sub,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                            Spacer(Modifier.height(5.dp))
-                            Box(
-                                Modifier
-                                    .width(22.dp)
-                                    .height(2.5.dp)
-                                    .clip(EdgePill)
-                                    .background(if (selected) p.limeInk else Color.Transparent)
-                            )
-                        }
-                    }
-                }
                 val online = feed.source ?: "YouTube and Spotify"
                 Text(
                     if (online == "Device") "Search stays on this device." else "Search terms go to $online.",
                     color = p.sub.copy(alpha = 0.85f),
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                    modifier = Modifier.padding(top = 5.dp, bottom = 5.dp),
                 )
             }
             if (feed.query.isBlank() && feed.source != "Device") item {
@@ -382,7 +372,7 @@ import org.aura.core.*
                         }
                     }
                 }
-                Section("Try a search")
+                Section("Explore")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf("Hindi hits", "English hits", "Bollywood", "Punjabi", "Pop", "Lo-fi", "Arijit Singh", "Ed Sheeran")) { query ->
                         Text(query, Modifier.clip(EdgePill).background(p.panelFill).clickable {
@@ -421,12 +411,11 @@ import org.aura.core.*
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp)
-                    .surfacePanel(SegmentPos.Single)
-                    .padding(vertical = 36.dp),
+                    .padding(vertical = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Symbol(Glyph.Bars, tint = p.limeInk, size = 28.dp)
+                if (LocalMotion.current) CircularProgressIndicator(Modifier.size(24.dp), color = p.limeInk, strokeWidth = 2.dp)
+                else Symbol(Glyph.Bars, tint = p.limeInk, size = 24.dp)
                 Heading(if (landing) "Tuning in…" else "Loading…", 20, Modifier.padding(top = 10.dp))
                 Label(if (feed.source == "Device") "Checking local files" else "Checking music sources",
                     p.sub, Modifier.padding(top = 4.dp))
@@ -517,17 +506,16 @@ import org.aura.core.*
         feed.notice?.let { notice ->
             item {
                 if (landing) Spacer(Modifier.height(14.dp))
-                Notice(notice, "Retry") {
+                Box(Modifier.padding(horizontal = if (landing) Gut else 0.dp)) { Notice(notice, "Retry") {
                     when {
                         title != null -> refresh()
                         landing -> refresh()
                         else -> search(feed.query)
                     }
-                }
+                } }
                 Spacer(Modifier.height(8.dp))
             }
         }
-        // Feature each track once. Preserve the provider order in the playback queue.
         val picks = if (landing && remaining.size >= 6) remaining.take(9) else emptyList()
         if (picks.isNotEmpty()) item {
             Column(Modifier.padding(horizontal = Gut)) {
