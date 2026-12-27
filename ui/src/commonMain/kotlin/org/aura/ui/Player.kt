@@ -45,6 +45,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -296,32 +298,37 @@ internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
             }
             Tool(Glyph.Next, "Next", p.ink, 21.dp, enabled = hasNext) { engine.jump(state.index + 1) }
         }
-        Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 6.dp).fillMaxWidth()
-            .height(6.dp)) {
+        Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 5.dp).fillMaxWidth()
+            .height(12.dp)) {
             if (state.buffering) {
-                PixelProgressBar(
+                TwinHarmonicBar(
                     fraction = 0f,
                     color = p.limeInk,
-                    trackColor = p.ink.copy(alpha = 0.14f),
-                    headColor = p.ink,
+                    trackColor = p.ink.copy(alpha = 0.16f),
+                    thumbColor = p.ink,
                     running = motion,
                     buffering = true,
                     expanded = false,
-                    blockPx = 4.dp,
+                    maxAmp = 3.6.dp,
+                    strokeWidth = 2.dp,
+                    thumbSize = 3.dp,
+                    showThumb = false,
                 )
             } else if (state.duration > 0) {
                 val progress by key(track.provider, track.id) {
                     playbackProgress(state.elapsed, state.duration, state.playing && !state.buffering)
                 }
-                PixelProgressBar(
+                TwinHarmonicBar(
                     fraction = progress,
                     color = p.limeInk,
-                    trackColor = p.ink.copy(alpha = 0.14f),
-                    headColor = p.ink,
+                    trackColor = p.ink.copy(alpha = 0.16f),
+                    thumbColor = p.ink,
                     running = motion && state.playing && !state.buffering,
                     buffering = false,
                     expanded = false,
-                    blockPx = 4.dp,
+                    maxAmp = 3.4.dp,
+                    strokeWidth = 2.1.dp,
+                    thumbSize = 3.2.dp,
                 )
             }
         }
@@ -394,111 +401,153 @@ private fun OrphicSeekBar(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        PixelProgressBar(
+        TwinHarmonicBar(
             fraction = if (dragging) currentFraction else progress,
             color = barColor,
-            trackColor = p.ink.copy(alpha = 0.16f),
-            headColor = if (enabled) p.ink else p.sub,
+            trackColor = p.ink.copy(alpha = 0.18f),
+            thumbColor = if (enabled) p.ink else p.sub,
             running = LocalMotion.current && running && !dragging,
             buffering = false,
             expanded = dragging,
-            blockPx = (5f + 2f * stretch).dp,
-            showHead = enabled,
+            maxAmp = (6.8f + 1.4f * stretch).dp,
+            strokeWidth = (3.1f + 0.7f * stretch).dp,
+            thumbSize = (5.2f + 2.2f * stretch).dp,
+            showThumb = enabled,
         )
     }
 }
 
 /**
- * Retro 8-bit segmented pixel progress bar shared by Now Playing, Lyrics mode, and MiniPlayer.
- * Animates a subtle pixel height wave across active blocks and a stepped pixel playhead while playing.
+ * Twin-Harmonic Ribbon progress indicator shared across Now Playing, Lyrics mode, and MiniPlayer.
+ * Draws two counter-phasing sine waves converging at a glowing rotated diamond thumb;
+ * settles gracefully flat when paused or when reduced motion is active.
  */
 @Composable
-private fun PixelProgressBar(
+private fun TwinHarmonicBar(
     fraction: Float,
     color: Color,
     trackColor: Color,
-    headColor: Color,
+    thumbColor: Color,
     running: Boolean,
     buffering: Boolean,
     expanded: Boolean,
-    blockPx: Dp,
-    showHead: Boolean = true,
+    maxAmp: Dp,
+    strokeWidth: Dp,
+    thumbSize: Dp,
+    showThumb: Boolean = true,
 ) {
-    val phase = if (running) {
-        val transition = rememberInfiniteTransition(label = "pixelProgress")
+    val motion = LocalMotion.current
+    val ampFactor by animateFloatAsState(
+        targetValue = if (running || buffering) 1f else if (motion) 0.14f else 0.35f,
+        animationSpec = tween(if (motion) 320 else 0),
+        label = "harmonicAmp",
+    )
+    val phase = if (running || buffering) {
+        val transition = rememberInfiniteTransition(label = "harmonicPhase")
         transition.animateFloat(
             initialValue = 0f,
-            targetValue = 8f,
+            targetValue = (kotlin.math.PI * 2.0).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = if (buffering) 900 else 1600, easing = LinearEasing),
+                animation = tween(durationMillis = if (buffering) 1300 else 2400, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart,
             ),
-            label = "pixelPhase",
+            label = "harmonicAngle",
         ).value
     } else 0f
-    val step = phase.toInt()
     val safeFraction = fraction.coerceIn(0f, 1f)
+    val ghostColor = color.copy(alpha = 0.34f)
 
     Canvas(Modifier.fillMaxSize()) {
-        val cell = blockPx.toPx().coerceAtLeast(3f)
-        val gap = (cell * 0.42f).coerceAtLeast(2f)
-        val stride = cell + gap
-        val count = (size.width / stride).toInt().coerceAtLeast(6)
-        val usedWidth = count * stride - gap
-        val startX = (size.width - usedWidth) / 2f
-        val activeCount = if (buffering) -1 else (safeFraction * count).toInt().coerceIn(0, count)
-        val centerY = center.y
+        val pad = (thumbSize.toPx() * 1.4f).coerceAtLeast(4f)
+        val span = (size.width - pad * 2f).coerceAtLeast(1f)
+        val cy = center.y
+        val amp = maxAmp.toPx() * ampFactor
+        val primaryStroke = Stroke(strokeWidth.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val ghostStroke = Stroke((strokeWidth.toPx() * 0.92f).coerceAtLeast(1.5f), cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        for (i in 0 until count) {
-            val x = startX + i * stride
-            if (buffering) {
-                // Hopping 8-bit loader across the bar while buffering
-                val dist = ((i - step * (count / 8f)) % count + count) % count
-                val isLit = dist < 3f || kotlin.math.abs(dist - count) < 1f
-                val h = if (isLit) cell * 1.45f else cell * 0.72f
-                drawRect(
-                    color = if (isLit) color else trackColor,
-                    topLeft = Offset(x, centerY - h / 2f),
-                    size = Size(cell, h),
-                )
-            } else {
-                val played = i < activeCount
-                val nearHead = activeCount in 1..count && i == (activeCount - 1)
-                val wave = if (running && played) {
-                    val waveSlot = (i + step) % 6
-                    when {
-                        waveSlot == 0 -> 1.38f
-                        waveSlot == 1 -> 1.18f
-                        waveSlot == 5 -> 1.12f
-                        else -> 0.96f
-                    }
-                } else 1f
-                val h = if (played) cell * wave else cell * 0.68f
-                val alpha = if (played && running && nearHead) 1f else if (played) 0.95f else 1f
-                drawRect(
-                    color = (if (played) color else trackColor).copy(alpha = alpha),
-                    topLeft = Offset(x, centerY - h / 2f),
-                    size = Size(cell, h),
-                )
+        if (buffering) {
+            // Flowing dual-wave shimmer across the full track while buffering
+            val p1 = Path()
+            val p2 = Path()
+            val step = 3f
+            var x = 0f
+            while (x <= span) {
+                val t = x / span
+                val env = kotlin.math.sin(t * kotlin.math.PI).toFloat()
+                val y1 = cy + kotlin.math.sin(x * 0.048f - phase * 2f).toFloat() * amp * env
+                val y2 = cy + kotlin.math.sin(x * 0.048f + phase * 1.5f).toFloat() * amp * env
+                if (x == 0f) {
+                    p1.moveTo(pad + x, y1)
+                    p2.moveTo(pad + x, y2)
+                } else {
+                    p1.lineTo(pad + x, y1)
+                    p2.lineTo(pad + x, y2)
+                }
+                x += step
             }
+            drawPath(p2, ghostColor, style = ghostStroke)
+            drawPath(p1, color.copy(alpha = 0.8f), style = primaryStroke)
+            return@Canvas
         }
 
-        // Chunky stepped 8-bit pixel playhead cursor
-        if (!buffering && showHead) {
-            val headIdx = (safeFraction * (count - 1)).toInt().coerceIn(0, count - 1)
-            val headX = startX + headIdx * stride + cell / 2f
-            val unit = (if (expanded) cell * 0.72f else cell * 0.55f).coerceAtLeast(2.5f)
-            val bob = if (running && step % 2 == 1) -unit * 0.35f else 0f
-            val cy = centerY + bob
-            // Outer pixel glow ring
-            drawRect(
-                color = color.copy(alpha = if (expanded) 0.55f else 0.36f),
-                topLeft = Offset(headX - unit * 1.5f, cy - unit * 1.5f),
-                size = Size(unit * 3f, unit * 3f),
+        val endX = pad + span * safeFraction
+
+        // Subtle unplayed track
+        if (endX < pad + span) {
+            drawLine(
+                color = trackColor,
+                start = Offset(endX, cy),
+                end = Offset(pad + span, cy),
+                strokeWidth = (strokeWidth.toPx() * 0.78f).coerceAtLeast(2f),
+                cap = StrokeCap.Round,
             )
-            // Stepped pixel cross/diamond head
-            drawRect(headColor, Offset(headX - unit, cy - unit * 0.5f), Size(unit * 2f, unit))
-            drawRect(headColor, Offset(headX - unit * 0.5f, cy - unit), Size(unit, unit * 2f))
+        }
+
+        // Played dual counter-phasing harmonic waves
+        val playedLen = endX - pad
+        if (playedLen > 2f) {
+            val primary = Path()
+            val secondary = Path()
+            val step = 3f
+            var x = 0f
+            while (x <= playedLen) {
+                val t = (x / playedLen).coerceIn(0f, 1f)
+                val sinEnv = kotlin.math.sin(t * kotlin.math.PI).toFloat()
+                val pEnv = 0.25f + 0.75f * sinEnv
+                val px = pad + x
+                val y1 = cy + kotlin.math.sin(x * 0.052f - phase * 2f).toFloat() * amp * pEnv
+                val y2 = cy + kotlin.math.sin(x * 0.052f + phase).toFloat() * amp * sinEnv
+                if (x == 0f) {
+                    primary.moveTo(px, y1)
+                    secondary.moveTo(px, y2)
+                } else {
+                    primary.lineTo(px, y1)
+                    secondary.lineTo(px, y2)
+                }
+                x += step
+            }
+            primary.lineTo(endX, cy)
+            secondary.lineTo(endX, cy)
+            drawPath(secondary, ghostColor, style = ghostStroke)
+            drawPath(primary, color, style = primaryStroke)
+        }
+
+        // Glowing rotated diamond thumb
+        if (showThumb) {
+            val r = thumbSize.toPx()
+            val glowR = r * (if (expanded) 1.65f else 1.38f)
+            rotate(degrees = 45f, pivot = Offset(endX, cy)) {
+                drawRect(
+                    color = color.copy(alpha = if (expanded) 0.42f else 0.28f),
+                    topLeft = Offset(endX - glowR, cy - glowR),
+                    size = Size(glowR * 2f, glowR * 2f),
+                )
+                drawRect(
+                    color = thumbColor,
+                    topLeft = Offset(endX - r, cy - r),
+                    size = Size(r * 2f, r * 2f),
+                )
+            }
         }
     }
 }

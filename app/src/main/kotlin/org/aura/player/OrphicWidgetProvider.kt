@@ -179,7 +179,7 @@ class OrphicWidgetProvider : AppWidgetProvider() {
                     cachedBarBackdropKey = barKey
                 }
                 val barPlayBtn = WidgetArtRenderer.renderPlayButton(128, snapshot.playing, accent)
-                val barProgress = WidgetArtRenderer.renderProgressBar(480, 18, fraction, accent, phase, snapshot.playing)
+                val barProgress = WidgetArtRenderer.renderProgressBar(480, 26, fraction, accent, phase, snapshot.playing)
                 val views = RemoteViews(context.packageName, R.layout.widget_orphic).apply {
                     setImageViewBitmap(R.id.widget_backdrop, cachedBarBackdrop)
                     setImageViewBitmap(R.id.widget_art, cachedBarCover)
@@ -213,7 +213,7 @@ class OrphicWidgetProvider : AppWidgetProvider() {
                     cachedHeroBackdropKey = heroKey
                 }
                 val heroPlayBtn = WidgetArtRenderer.renderPlayButton(140, snapshot.playing, accent)
-                val heroProgress = WidgetArtRenderer.renderProgressBar(480, 22, fraction, accent, phase, snapshot.playing)
+                val heroProgress = WidgetArtRenderer.renderProgressBar(480, 32, fraction, accent, phase, snapshot.playing)
                 val views = RemoteViews(context.packageName, R.layout.widget_orphic_hero).apply {
                     setImageViewBitmap(R.id.hero_backdrop, cachedHeroBackdrop)
                     setImageViewBitmap(R.id.hero_art, cachedHeroCover)
