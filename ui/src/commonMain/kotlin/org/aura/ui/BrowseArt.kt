@@ -42,15 +42,6 @@ internal fun PixelMark(mark: Mark, color: Color = O.limeInk, side: Dp = 20.dp) {
     }
 }
 
-@Composable
-internal fun BrowseTitle(title: String, mark: Mark, modifier: Modifier = Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Heading(title, 32, Modifier.weight(1f, fill = false))
-        Spacer(Modifier.width(9.dp))
-        PixelMark(mark, side = 19.dp)
-    }
-}
-
 internal enum class Scene(val label: String, val sky: Long, val horizon: Long, val light: Long, val land: Long) {
     Coast("Feel good", 0xffe25857, 0xffffb870, 0xffffeb9a, 0xff491630),
     Summit("Focus", 0xff151c57, 0xff638aec, 0xffdbfaff, 0xff0b143c),

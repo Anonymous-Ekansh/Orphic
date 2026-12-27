@@ -169,7 +169,7 @@ private fun SearchHeader(
         AnimatedVisibility(!keyboard, enter = if (motion) expandVertically() + fadeIn() else EnterTransition.None,
             exit = if (motion) shrinkVertically() + fadeOut() else ExitTransition.None) {
             Row(Modifier.padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                BrowseTitle("Search", Mark.Search, Modifier.weight(1f))
+                Heading("Search", 32, Modifier.weight(1f))
                 Tool(Glyph.Gear, "Settings", action = settings)
             }
         }
