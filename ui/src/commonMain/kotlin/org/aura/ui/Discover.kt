@@ -292,6 +292,7 @@ private fun SearchStart(
     current: Track?,
     onPlayTrending: (Track) -> Unit,
     onOpenArtist: (String) -> Unit,
+    onOpenMood: (Mood) -> Unit,
     run: (String) -> Unit,
 ) {
     val p = O
@@ -358,7 +359,7 @@ private fun SearchStart(
                             Box(
                                 Modifier
                                     .weight(1f)
-                                    .pressScale(target = 0.965f) { run(scene.label + " music") }
+                                    .pressScale(target = 0.965f) { onOpenMood(scene.mood) }
                                     .clip(EdgeCover)
                                     .border(0.7.dp, Color.White.copy(alpha = 0.14f), EdgeCover)
                                     .heightIn(min = 96.dp, max = 140.dp)
@@ -424,6 +425,7 @@ private fun SearchStart(
     mixes: Feed = Feed(),
     onQuickSearch: (String) -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
+    onOpenMood: (Mood) -> Unit = {},
 ) {
     val p = O
     val focus = LocalFocusManager.current
@@ -565,6 +567,10 @@ private fun SearchStart(
                         focus.clearFocus()
                         onOpenArtist(artistName)
                     },
+                    onOpenMood = { mood ->
+                        focus.clearFocus()
+                        onOpenMood(mood)
+                    },
                 ) { query ->
                     focus.clearFocus()
                     a.change { it.rememberedSearch(query) }
@@ -614,7 +620,7 @@ private fun SearchStart(
                     }
                 }
                 if (feed.tracks.isNotEmpty()) item(key = "moods") {
-                    MoodStrip(onQuickSearch)
+                    MoodStrip(onOpenMood)
                 }
                 if (forgotten.isNotEmpty()) item(key = "forgotten") {
                     Box(Modifier.padding(horizontal = Gut)) { Section("Forgotten favourites") }

@@ -1,5 +1,11 @@
 # Orphic status
 
+## Dedicated Mood stations (2026-12-27)
+
+- **`Moods.kt`:** Added 10 curated global `Mood` stations (`Feel good`, `Focus`, `Chill`, `Workout`, `Romance`, `Party`, `Rainy day`, `Late drive`, `Sleep`, `Morning`), each with 4 distinct region-neutral multi-genre queries rotated per refresh round (`queriesFor(round, count)`).
+- **`MoodScreen.kt`, `BrowseArt.kt`, `Home.kt`, `Discover.kt`, `Orphic.kt`, `MainActivity.kt`:** Tapping any mood card on Home or Search now opens a dedicated Mood station directly instead of switching to Search or filling the search box. Features a pixel-art hero header with `Pixelify Sans` title, tagline, **Play**, **Shuffle**, **New mix** rotation button, in-place mood switcher pills, **Top picks** cover shelf, segmented song rows, and 10-minute in-memory caching ranked through `RecommendationEngine.rank(...)`. Back returns cleanly to the exact origin screen.
+- **Verification:** `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) passed with 95/95 deterministic tests (including 4 new tests in `MoodsTest`).
+
 ## Global recommendations & Contact us (2026-12-27)
 
 - **Settings Support (`Design.kt`, `Library.kt`, `Orphic.kt`, `MainActivity.kt`):** Added a **Support → Contact us** row on the root Settings screen showing `helloworldiamekansh@gmail.com` with a new vector `Glyph.Mail` icon. Tapping opens `mailto:helloworldiamekansh@gmail.com` with subject `Orphic feedback (vX.Y.Z)` and falls back to copying the email to the clipboard if no mail client is installed.

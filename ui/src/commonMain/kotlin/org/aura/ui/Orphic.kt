@@ -140,6 +140,11 @@ fun Orphic(
     updateLabel: String = "Check for updates",
     onCheckUpdates: () -> Unit = {},
     contactUs: () -> Unit = {},
+    selectedMood: Mood? = null,
+    moodFeed: Feed = Feed(),
+    openMood: (Mood) -> Unit = {},
+    refreshMood: (Mood) -> Unit = {},
+    closeMood: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var reselect by remember { mutableIntStateOf(0) }
@@ -171,6 +176,7 @@ fun Orphic(
         focus.clearFocus()
         expanded = false
         settings = false
+        closeMood()
         tab = target
     }
     val activePage = if (tab == Tab.Home) home else results
@@ -186,9 +192,10 @@ fun Orphic(
         else -> 96.dp
     }
     val effectiveMotion = motionAllowed && listening.motionMode == MotionMode.System
-    BackHandler(full || settings || activePage.feed.heading != null || tab != Tab.Home) {
+    BackHandler(full || selectedMood != null || settings || activePage.feed.heading != null || tab != Tab.Home) {
         when {
             full -> expanded = false
+            selectedMood != null -> closeMood()
             settings -> settings = false
             activePage.feed.heading != null && (tab == Tab.Home || tab == Tab.Search) -> activePage.back()
             else -> navigate(Tab.Home)
@@ -248,20 +255,30 @@ fun Orphic(
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 AnimatedContent(
-                                    targetState = tab.takeUnless { settings },
+                                    targetState = Triple(settings, selectedMood, tab),
                                     transitionSpec = {
                                         if (!effectiveMotion) {
                                             EnterTransition.None togetherWith ExitTransition.None
                                         } else {
-                                            val direction = if ((targetState?.ordinal ?: 3) > (initialState?.ordinal ?: 3)) 1 else -1
-                                            (fadeIn(tween(180, delayMillis = 35)) +
-                                                slideInHorizontally(tween(230)) { direction * it / 18 }) togetherWith
-                                                fadeOut(tween(110))
+                                            val enteringMood = targetState.second != null && initialState.second == null
+                                            val leavingMood = targetState.second == null && initialState.second != null
+                                            when {
+                                                enteringMood -> (fadeIn(tween(190)) + slideInVertically(tween(240)) { it / 16 }) togetherWith fadeOut(tween(120))
+                                                leavingMood -> fadeIn(tween(170)) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(200)) { it / 16 })
+                                                else -> {
+                                                    val targetOrd = if (targetState.first) 3 else targetState.third.ordinal
+                                                    val initOrd = if (initialState.first) 3 else initialState.third.ordinal
+                                                    val direction = if (targetOrd > initOrd) 1 else -1
+                                                    (fadeIn(tween(180, delayMillis = 35)) +
+                                                        slideInHorizontally(tween(230)) { direction * it / 18 }) togetherWith
+                                                        fadeOut(tween(110))
+                                                }
+                                            }
                                         }
                                     },
                                     label = "destination",
-                                ) { page ->
-                                    if (page == null) Settings(
+                                ) { (showSettings, activeMood, page) ->
+                                    if (showSettings) Settings(
                                         listener = listener,
                                         darkTheme = darkTheme,
                                         motion = effectiveMotion,
@@ -283,6 +300,14 @@ fun Orphic(
                                         onCheckUpdates = onCheckUpdates,
                                         contactUs = contactUs,
                                     ) { settings = false }
+                                    else if (activeMood != null) MoodScreen(
+                                        mood = activeMood,
+                                        feed = moodFeed,
+                                        current = state.current,
+                                        onSelectMood = openMood,
+                                        onRefresh = refreshMood,
+                                        onBack = closeMood,
+                                    )
                                     else screens.SaveableStateProvider(page.name) {
                                         when (page) {
                                             Tab.Home, Tab.Search -> {
@@ -303,6 +328,10 @@ fun Orphic(
                                                         navigate(Tab.Search)
                                                     },
                                                     onOpenArtist = browser.openArtist,
+                                                    onOpenMood = { mood ->
+                                                        focus.clearFocus()
+                                                        openMood(mood)
+                                                    },
                                                 )
                                             }
                                             Tab.Library -> Library(

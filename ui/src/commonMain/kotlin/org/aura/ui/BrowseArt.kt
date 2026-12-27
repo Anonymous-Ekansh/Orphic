@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.unit.*
 import kotlin.math.*
+import org.aura.core.Mood
 
 // Each mark is designed on the same grid as the tiny player indicators.
 internal enum class Mark(val pixels: String) {
@@ -42,17 +43,28 @@ internal fun PixelMark(mark: Mark, color: Color = O.limeInk, side: Dp = 20.dp) {
     }
 }
 
-internal enum class Scene(val label: String, val sky: Long, val horizon: Long, val light: Long, val land: Long) {
-    Coast("Feel good", 0xffe25857, 0xffffb870, 0xffffeb9a, 0xff491630),
-    Summit("Focus", 0xff151c57, 0xff638aec, 0xffdbfaff, 0xff0b143c),
-    Moon("Chill", 0xff443197, 0xffe995bc, 0xffffd6be, 0xff251450),
-    Circuit("Workout", 0xff07404a, 0xff41c89d, 0xffcaff69, 0xff052626),
-    Dusk("Romance", 0xff8f1b53, 0xfffa7194, 0xffffb9c0, 0xff460e32),
-    City("Party", 0xff340c73, 0xffbe50c6, 0xfffc976d, 0xff170432),
-    Rainy("Rainy day", 0xff132238, 0xff466b8c, 0xffc7e4ff, 0xff0a1320),
-    Drive("Late drive", 0xff1b1033, 0xffa6345d, 0xffff9e7d, 0xff0d071b),
-    Sleep("Sleep", 0xff0b0e26, 0xff2d2f66, 0xffe2e8ff, 0xff060714),
-    Morning("Morning", 0xffd97f5c, 0xffffd59e, 0xfffff7d6, 0xff4f2c33),
+internal enum class Scene(
+    val mood: Mood,
+    val label: String,
+    val sky: Long,
+    val horizon: Long,
+    val light: Long,
+    val land: Long,
+) {
+    Coast(Mood.FeelGood, Mood.FeelGood.label, 0xffe25857, 0xffffb870, 0xffffeb9a, 0xff491630),
+    Summit(Mood.Focus, Mood.Focus.label, 0xff151c57, 0xff638aec, 0xffdbfaff, 0xff0b143c),
+    Moon(Mood.Chill, Mood.Chill.label, 0xff443197, 0xffe995bc, 0xffffd6be, 0xff251450),
+    Circuit(Mood.Workout, Mood.Workout.label, 0xff07404a, 0xff41c89d, 0xffcaff69, 0xff052626),
+    Dusk(Mood.Romance, Mood.Romance.label, 0xff8f1b53, 0xfffa7194, 0xffffb9c0, 0xff460e32),
+    City(Mood.Party, Mood.Party.label, 0xff340c73, 0xffbe50c6, 0xfffc976d, 0xff170432),
+    Rainy(Mood.RainyDay, Mood.RainyDay.label, 0xff132238, 0xff466b8c, 0xffc7e4ff, 0xff0a1320),
+    Drive(Mood.LateDrive, Mood.LateDrive.label, 0xff1b1033, 0xffa6345d, 0xffff9e7d, 0xff0d071b),
+    Sleep(Mood.Sleep, Mood.Sleep.label, 0xff0b0e26, 0xff2d2f66, 0xffe2e8ff, 0xff060714),
+    Morning(Mood.Morning, Mood.Morning.label, 0xffd97f5c, 0xffffd59e, 0xfffff7d6, 0xff4f2c33);
+
+    companion object {
+        fun forMood(mood: Mood): Scene = entries.first { it.mood == mood }
+    }
 }
 
 // Paint one tiny print per scene. Nearest-neighbour scaling keeps the edges crisp.

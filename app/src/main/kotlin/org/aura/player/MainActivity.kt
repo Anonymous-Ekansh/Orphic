@@ -128,6 +128,8 @@ class MainActivity : ComponentActivity() {
             val profileReady by model.profileReady.collectAsStateWithLifecycle()
             val picks by model.picks.collectAsStateWithLifecycle()
             val mixes by model.mixes.collectAsStateWithLifecycle()
+            val selectedMood by model.selectedMood.collectAsStateWithLifecycle()
+            val moodFeed by model.moodFeed.collectAsStateWithLifecycle()
             val listening by model.listening.collectAsStateWithLifecycle()
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
             val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -254,6 +256,11 @@ class MainActivity : ComponentActivity() {
                         model.message.value = "Email copied: $email"
                     }
                 },
+                selectedMood = selectedMood,
+                moodFeed = moodFeed,
+                openMood = { mood -> model.openMood(mood, refresh = false) },
+                refreshMood = { mood -> model.openMood(mood, refresh = true) },
+                closeMood = model::closeMood,
                 update = update,
                 dismissUpdate = model::dismissUpdate,
                 downloadUpdate = { release ->
@@ -954,6 +961,73 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private var picksJob: Job? = null
     val mixes = MutableStateFlow(Feed())
     private var mixesJob: Job? = null
+    val selectedMood = MutableStateFlow<Mood?>(null)
+    val moodFeed = MutableStateFlow(Feed())
+    private var moodJob: Job? = null
+    private val moodCache = mutableMapOf<Mood, Pair<Long, Feed>>()
+    private val moodRounds = mutableMapOf<Mood, Int>()
+
+    fun openMood(mood: Mood, refresh: Boolean = false) {
+        selectedMood.value = mood
+        val now = System.currentTimeMillis()
+        if (!refresh) {
+            moodCache[mood]?.takeIf { now - it.first < 600_000L && it.second.tracks.isNotEmpty() }?.let {
+                moodJob?.cancel()
+                moodFeed.value = it.second
+                return
+            }
+        }
+        val round = if (refresh) {
+            val next = (moodRounds[mood] ?: 0) + 1
+            moodRounds[mood] = next
+            next
+        } else {
+            moodRounds[mood] ?: 0
+        }
+        val queries = mood.queriesFor(round = round, count = 2)
+        moodJob?.cancel()
+        moodFeed.value = Feed(heading = mood.label, loading = true)
+        moodJob = viewModelScope.launch {
+            val loaded = coroutineScope {
+                queries.map { query ->
+                    async(Dispatchers.IO) {
+                        withTimeoutOrNull(18_000) { catalogue.load(query) } ?: Feed(query)
+                    }
+                }.awaitAll()
+            }
+            val combined = buildList {
+                val lists = loaded.map { it.tracks }
+                for (i in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
+                    for (list in lists) list.getOrNull(i)?.let(this::add)
+                }
+            }
+            val stats = allStats.value
+            val ranked = RecommendationEngine.rank(
+                candidates = combined,
+                listening = listening.value,
+                topArtists = stats.topArtists,
+                topTracks = stats.topTracks,
+                forgotten = stats.forgotten,
+                limit = 24,
+                maxPerArtist = 2,
+            )
+            val notice = loaded.mapNotNull { it.notice }.distinct().joinToString(" ")
+                .ifBlank { null }
+                .takeIf { ranked.isEmpty() }
+            val result = Feed(
+                heading = mood.label,
+                tracks = ranked,
+                notice = notice,
+                loading = false,
+            )
+            if (ranked.isNotEmpty()) moodCache[mood] = System.currentTimeMillis() to result
+            if (selectedMood.value == mood) moodFeed.value = result
+        }
+    }
+
+    fun closeMood() {
+        selectedMood.value = null
+    }
 
     fun refreshMixes() {
         mixesJob?.cancel()
@@ -1438,6 +1512,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     override fun onCleared() {
+        moodJob?.cancel()
         mixesJob?.cancel()
         videoDeck.release()
         spotifyLoginJob?.cancel()

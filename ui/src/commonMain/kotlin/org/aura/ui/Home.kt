@@ -247,7 +247,7 @@ internal fun SpeedDialGrid(tracks: List<Track>, current: Track?, play: (Track) -
 }
 
 @Composable
-internal fun MoodStrip(onMood: (String) -> Unit) {
+internal fun MoodStrip(onMood: (Mood) -> Unit) {
     Column {
         Box(Modifier.padding(horizontal = Gut)) { Section("Moods & vibes") }
         androidx.compose.foundation.lazy.LazyRow(
@@ -260,7 +260,7 @@ internal fun MoodStrip(onMood: (String) -> Unit) {
                     Modifier
                         .width(126.dp)
                         .height(78.dp)
-                        .pressScale(target = 0.955f) { onMood(scene.label + " music") }
+                        .pressScale(target = 0.955f) { onMood(scene.mood) }
                         .clip(EdgeCover)
                         .border(0.7.dp, Color.White.copy(alpha = 0.14f), EdgeCover),
                 ) {
