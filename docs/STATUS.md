@@ -246,3 +246,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Home and Search have independent requests, pagination, filters and collection history. Empty Search opens its browse surface without issuing a duplicate Home request. Debug APK assembled without tests.
 
 - Shared pixel artwork uses small cached image buffers for mood scenes and a common grid for destination marks. Debug assembly succeeded.
+
+- Search keeps the field, provider selection and privacy note visible. Category tabs, actionable history and original mood illustrations use real queries. Debug assembly only.
