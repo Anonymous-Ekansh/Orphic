@@ -11,6 +11,7 @@ import android.content.Intent
  */
 class OrphicHeroWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        OrphicWidgetProvider.lastFullHeroKey = ""
         OrphicWidgetProvider.updateAll(context, OrphicWidgetProvider.currentSnapshot)
     }
 

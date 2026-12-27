@@ -223,7 +223,7 @@ class PlaybackService : MediaSessionService() {
             if (exo.isPlaying && OrphicWidgetProvider.hasAnyWidget(this@PlaybackService)) {
                 val next = Runnable { publishWidget(exo) }
                 widgetTick = next
-                widgetHandler.postDelayed(next, 4_000L)
+                widgetHandler.postDelayed(next, 1_500L)
             }
         }
         activePlayerRef = java.lang.ref.WeakReference(player)

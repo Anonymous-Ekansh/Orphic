@@ -145,7 +145,7 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
     }
 }
 
-private val SearchBrowseFilters = listOf(SearchFilter.Songs, SearchFilter.Albums, SearchFilter.Artists)
+private val SearchBrowseFilters = listOf(SearchFilter.Songs, SearchFilter.Artists)
 
 private val SuggestedArtists = listOf(
     "Arijit Singh", "The Weeknd", "Taylor Swift", "Diljit Dosanjh",
@@ -346,7 +346,7 @@ private fun SearchStart(
             Text(if (expanded) "Show less" else "All recent searches", color = p.limeInk)
         }
     }
-    if (filter == SearchFilter.Songs || filter == SearchFilter.Albums) {
+    if (filter == SearchFilter.Songs) {
         Section("Find your mood")
         BoxWithConstraints {
             val columns = if (maxWidth > 500.dp) 3 else 2
