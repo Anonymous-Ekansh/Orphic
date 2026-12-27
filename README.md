@@ -94,6 +94,13 @@ Orphic pairs a minimalist, retro-pixel identity (**Pixelify Sans** and **Outfit*
   <sub><b>Exported 1080x1350 PNG card rendered with Pixelify Sans, Outfit, and adaptive artwork tint</b></sub>
 </div>
 
+### Home Screen Widgets
+
+<div align="center">
+  <img src="docs/screenshots/widget.png" width="540" alt="Orphic frosted glass home screen widget" /><br />
+  <sub><b>Orphic Glass Bar (4x1) with blurred artwork backdrop and live Twin-Harmonic Ribbon progress</b></sub>
+</div>
+
 ---
 
 ## Features
