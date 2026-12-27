@@ -1,10 +1,14 @@
 package org.aura.ui
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.*
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -71,47 +75,135 @@ private fun Modifier.playerSwipes(
     val onLeftUp by rememberUpdatedState(leftUp)
     val density = LocalDensity.current.density
     var offset by remember(state.index) { mutableStateOf(Offset.Zero) }
-    val settle = if (offset == Offset.Zero && motion) spring<Float>(0.84f, 460f) else snap()
-    val x by animateFloatAsState(offset.x, settle, label = "coverX")
-    val y by animateFloatAsState(offset.y, settle, label = "coverY")
-    return graphicsLayer {
-        if (motion) {
-            val limit = 90f * density
-            translationX = x.coerceIn(-limit, limit) * 0.48f
-            translationY = y.coerceIn(-limit, limit) * 0.38f
-            scaleX = 1f - 0.036f * (abs(translationY) / (limit * 0.38f))
-            scaleY = scaleX
+    val verticalOnly = leftUp != null
+    val limit = density * if (verticalOnly) 128f else 84f
+    var horizontal by remember { mutableStateOf(false) }
+    var left by remember { mutableStateOf(false) }
+    val tracker = remember { VelocityTracker() }
+    val settle = if (offset == Offset.Zero && motion) spring<Float>(.82f, 410f) else snap()
+    val x by animateFloatAsState(offset.x, settle, label = "pullX")
+    val y by animateFloatAsState(offset.y, settle, label = "pullY")
+    // Keep the input surface stationary while the visible layer follows the finger.
+    return pointerInput(state.index, state.queue.size, density, verticalOnly) {
+        fun start(point: Offset) {
+            left = point.x < size.width / 2f
+            tracker.resetTracking()
+            offset = Offset.Zero
         }
-    }.pointerInput(state.index, state.queue.size, density) {
-        var left = false
-        val tracker = VelocityTracker()
-        detectDragGestures(
-            onDragStart = { left = it.x < size.width / 2f; tracker.resetTracking(); offset = Offset.Zero },
-            onDragCancel = { offset = Offset.Zero },
-            onDragEnd = {
-                val velocity = tracker.calculateVelocity()
-                val horizontal = abs(offset.x) > abs(offset.y)
-                val distance = if (horizontal) offset.x else offset.y
-                val speed = if (horizontal) velocity.x else velocity.y
-                val flick = abs(distance) > 14 * density && abs(speed) > 650 * density && distance * speed > 0
-                offset = Offset.Zero
-                if (abs(distance) > 56 * density || flick) {
-                    val canMove = if (horizontal) {
-                        if (distance < 0) state.index < state.queue.lastIndex else state.index > 0
-                    } else distance < 0 || onDown != null
-                    if (canMove) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    when {
-                        !horizontal && distance < 0 -> if (left) (onLeftUp ?: onUp)() else onUp()
-                        !horizontal -> onDown?.invoke()
-                        distance < 0 && state.index < state.queue.lastIndex -> engine.jump(state.index + 1)
-                        distance > 0 && state.index > 0 -> engine.jump(state.index - 1)
-                    }
+        fun finish() {
+            val velocity = tracker.calculateVelocity()
+            val distance = if (horizontal) offset.x else offset.y
+            val speed = if (horizontal) velocity.x else velocity.y
+            offset = Offset.Zero
+            val flick = abs(distance) > 13 * density && abs(speed) > 580 * density && distance * speed > 0
+            if (abs(distance) < (if (verticalOnly) 64 else 48) * density && !flick) return
+            val action: (() -> Unit)? = when {
+                !horizontal && distance < 0 -> if (left) onLeftUp ?: onUp else onUp
+                !horizontal -> onDown
+                distance < 0 && state.index < state.queue.lastIndex -> ({ engine.jump(state.index + 1) })
+                distance > 0 && state.index > 0 -> ({ engine.jump(state.index - 1) })
+                else -> null
+            }
+            if (action != null) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                action()
+            }
+        }
+        try {
+            if (verticalOnly) {
+                detectVerticalDragGestures(
+                    onDragStart = { horizontal = false; start(it) },
+                    onDragCancel = { offset = Offset.Zero }, onDragEnd = ::finish,
+                ) { change, dy ->
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    change.consume()
+                    offset += Offset(0f, dy)
                 }
-            },
-        ) { change, delta ->
-            tracker.addPosition(change.uptimeMillis, change.position)
-            change.consume()
-            offset += delta
+            } else {
+                detectDragGestures(onDragStart = ::start,
+                    onDragCancel = { offset = Offset.Zero }, onDragEnd = ::finish,
+                ) { change, delta ->
+                    if (offset == Offset.Zero) horizontal = abs(delta.x) > abs(delta.y)
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    change.consume()
+                    offset += if (horizontal) Offset(delta.x, 0f) else Offset(0f, delta.y)
+                }
+            }
+        } finally {
+            offset = Offset.Zero
+        }
+    }.graphicsLayer {
+        if (motion) {
+            val available = if (x < 0) state.index < state.queue.lastIndex else state.index > 0
+            translationX = x / (1 + abs(x) / limit) * if (available) .94f else .24f
+            translationY = y / (1 + abs(y) / limit) * if (verticalOnly || y < 0f) .88f else .2f
+            scaleX = 1f - .1f * abs(translationY) / limit
+            scaleY = scaleX
+        } else {
+            translationX = 0f
+            translationY = 0f
+            scaleX = 1f
+            scaleY = 1f
+        }
+    }
+}
+
+@Composable
+private fun CoverPager(state: Playback, engine: AudioEngine, artwork: Modifier, glow: Boolean) {
+    val track = state.current ?: return
+    val motion = LocalMotion.current
+    val pager = rememberPagerState(initialPage = state.index) { state.queue.size }
+    val haptics = LocalHapticFeedback.current
+    val current by rememberUpdatedState(state)
+    // Engine changes (including shuffle and queue edits) only drive the display.
+    LaunchedEffect(track.provider, track.id, state.index, state.queue.size, motion) {
+        if (pager.currentPage == state.index && pager.currentPageOffsetFraction == 0f) return@LaunchedEffect
+        if (motion && abs(pager.currentPage - state.index) == 1) {
+            pager.animateScrollToPage(state.index, animationSpec = spring(.88f, 370f))
+        } else pager.scrollToPage(state.index)
+    }
+    // Only a completed direct drag can send a command back to the engine.
+    LaunchedEffect(pager, state.queue, state.index) {
+        pager.interactionSource.interactions.collectLatest { interaction ->
+            if (interaction is DragInteraction.Stop || interaction is DragInteraction.Cancel) {
+                withFrameNanos { }
+                snapshotFlow { pager.isScrollInProgress }.first { !it }
+                val page = pager.settledPage
+                val playing = current
+                if (page == playing.index || page !in playing.queue.indices) return@collectLatest
+                if (interaction is DragInteraction.Stop && playing.index == state.index &&
+                    playing.queue[page].sameAs(state.queue.getOrNull(page))) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    engine.jump(page)
+                } else pager.scrollToPage(playing.index)
+            }
+        }
+    }
+    val scale by animateFloatAsState(if (state.playing || !motion) 1f else .94f,
+        if (motion) spring(.82f, 320f) else snap(), label = "coverScale")
+    Box(Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale },
+        contentAlignment = Alignment.Center) {
+        if (glow) {
+            PlayerArt(track, Modifier.fillMaxSize(.25f)
+                .graphicsLayer {
+                    translationY = size.height * .24f
+                    scaleX = 4.1f
+                    scaleY = 4.1f
+                    alpha = .42f * (1f - abs(pager.currentPageOffsetFraction))
+                }
+                .blur(13.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded), EdgeSmall)
+        }
+        HorizontalPager(pager, Modifier.fillMaxSize().then(artwork).shadow(14.dp, EdgeCover),
+            pageSpacing = 10.dp, beyondViewportPageCount = if (motion) 1 else 0) { page ->
+            val song = state.queue[page]
+            Cover(song, Modifier.fillMaxSize().graphicsLayer {
+                if (motion) {
+                    val distance = abs(pager.currentPage - page + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                    scaleX = 1f - distance * .085f
+                    scaleY = scaleX
+                    alpha = 1f - distance * .32f
+                }
+            }, EdgeCover)
         }
     }
 }
@@ -375,16 +467,7 @@ private fun OrphicSeekBar(
                 val cover: @Composable () -> Unit = {
                     Box(Modifier.size(side).playerSwipes(state, engine, queue, collapse, { showLyrics = true }),
                         contentAlignment = Alignment.Center) {
-                        if (glow) {
-                            // Small, diffuse reflection isolated to the edges of the jacket.
-                            PlayerArt(track, Modifier.fillMaxSize(.25f)
-                                .graphicsLayer { translationY = size.height * .24f; scaleX = 4.1f; scaleY = 4.1f; alpha = .42f }
-                                .blur(13.dp, androidx.compose.ui.draw.BlurredEdgeTreatment.Unbounded), EdgeSmall)
-                        }
-                        val scale by animateFloatAsState(if (state.playing || !motion) 1f else .94f,
-                            if (motion) spring(.83f, 330f) else snap(), label = "jacket")
-                        PlayerArt(track, Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale }
-                            .then(artwork).shadow(14.dp, EdgeCover), EdgeCover)
+                        CoverPager(state, engine, artwork, glow)
                     }
                 }
                 Column(Modifier.fillMaxSize().padding(horizontal = if (wide) 18.dp else 24.dp),
@@ -397,7 +480,10 @@ private fun OrphicSeekBar(
                         Tool(Glyph.Down, "Collapse", action = collapse)
                         Column(Modifier.weight(1f).pressScale(onClickLabel = "Playback controls") { tools = true },
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            Caption("Now playing", p.ink)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                PixelPulse(state.playing, Modifier.size(14.dp))
+                                Caption(if (state.buffering) "Buffering" else if (state.playing) "Now playing" else "Paused", p.ink)
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Label(track.provider, p.ink)
                                 Spacer(Modifier.width(6.dp))
@@ -419,8 +505,9 @@ private fun OrphicSeekBar(
                                     contentAlignment = Alignment.Center) { cover() }
                             }
                             if (s.inlineLyrics && activeLyricLine != null) {
+                                Crossfade(activeLyricLine, animationSpec = tween(if (motion) 180 else 0), label = "inlineLine") { line ->
                                 Text(
-                                    activeLyricLine,
+                                    line,
                                     color = p.limeInk,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
@@ -432,6 +519,7 @@ private fun OrphicSeekBar(
                                         .clickable { showLyrics = true }
                                         .padding(vertical = 2.dp),
                                 )
+                                }
                             }
                             Row(Modifier.padding(top = if (s.inlineLyrics && activeLyricLine != null) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f).padding(end = 6.dp)) {
