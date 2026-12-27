@@ -409,7 +409,16 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
 }
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
-@Composable internal fun Library(page: Page, current: Track?, add: () -> Unit, more: () -> Unit, settings: () -> Unit, queue: () -> Unit, reselect: Int) {
+@Composable internal fun Library(
+    page: Page,
+    current: Track?,
+    add: () -> Unit,
+    more: () -> Unit,
+    settings: () -> Unit,
+    queue: () -> Unit,
+    openImport: () -> Unit = {},
+    reselect: Int,
+) {
     val p = O
     val a = LocalActions.current
     val bottomPad = LocalBottomPadding.current
@@ -618,9 +627,12 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                     if (section == "Playlists" && list == null && a.saved.playlists.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Label(plural(a.saved.playlists.size, "playlist"), modifier = Modifier.weight(1f))
+                            TextButton(openImport) {
+                                Text("Import", color = p.sub)
+                            }
                             TextButton({ creating = true }) {
                                 Symbol(Glyph.Add, tint = p.limeInk, size = 17.dp)
-                                Text("New playlist", Modifier.padding(start = 6.dp), color = p.limeInk)
+                                Text("New", Modifier.padding(start = 5.dp), color = p.limeInk)
                             }
                         }
                     } else if ((detail != null || !grouped && section != "Playlists") && tracks.isNotEmpty()) {
@@ -667,12 +679,17 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                 }
                 if (section == "Playlists" && list == null) {
                     if (a.saved.playlists.isEmpty()) item {
-                        Empty(
-                            Glyph.Library,
-                            "Your first playlist",
-                            "Create a playlist here or from any song’s menu.",
-                            "New playlist",
-                        ) { creating = true }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                            Empty(
+                                Glyph.Library,
+                                "Your first playlist",
+                                "Create one here, add songs from their menus, or import from YouTube Music or Spotify.",
+                                "New playlist",
+                            ) { creating = true }
+                            TextButton(openImport) {
+                                Text("Import from link or account", color = p.limeInk, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                     itemsIndexed(a.saved.playlists, key = { _, pl -> "playlist:" + pl.name }) { idx, pl ->
                         Row(
@@ -1022,8 +1039,10 @@ private class QueuePreview(tracks: List<Track>) {
     current: Track?,
     signal: AudioSignal,
     authState: AuthState = AuthState.SignedOut,
+    spotifyAuthState: SpotifyAuthState = SpotifyAuthState.Disconnected,
     preferences: () -> Unit,
     openAccount: () -> Unit = {},
+    openImport: () -> Unit = {},
     back: () -> Unit,
 ) {
     val p = O
@@ -1315,13 +1334,27 @@ private class QueuePreview(tracks: List<Track>) {
                     is AuthState.Failed -> "Retry"
                     AuthState.SignedOut -> "Not connected"
                 }
+                val spotifyValue = when (spotifyAuthState) {
+                    is SpotifyAuthState.Connected -> spotifyAuthState.profile.displayName
+                    SpotifyAuthState.Connecting -> "Connecting…"
+                    is SpotifyAuthState.Failed -> "Retry"
+                    SpotifyAuthState.Disconnected -> "Import"
+                }
                 SettingsValueRow(
                     Glyph.Spark,
-                    "Account",
-                    "Optional encrypted YouTube Music sign-in",
+                    "YouTube Music",
+                    "Optional encrypted sign-in for playlists",
                     value = accountValue,
                     pos = SegmentPos.First,
                     onClick = openAccount,
+                )
+                SettingsValueRow(
+                    Glyph.Queue,
+                    "Import playlists",
+                    "Spotify links, OAuth PKCE & YouTube Music",
+                    value = spotifyValue,
+                    pos = SegmentPos.Middle,
+                    onClick = openImport,
                 )
                 SettingsValueRow(Glyph.Heart, "Music preferences", "Home picks and listening history",
                     value = s.discoveryStyle, pos = SegmentPos.Middle, onClick = preferences)

@@ -44,7 +44,9 @@ import kotlinx.coroutines.sync.withLock
 import org.aura.core.*
 import org.aura.ui.Orphic
 import org.aura.ui.BrowsePage
+import org.aura.ui.ImportSheetState
 import org.aura.ui.OrphicOpening
+import org.aura.ui.PendingImportConflict
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -63,6 +65,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         checkMotion()
+        handleOAuthIntent(intent)
         val freshLaunch = savedInstanceState == null
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
@@ -87,6 +90,8 @@ class MainActivity : ComponentActivity() {
             val playback by model.engine.state.collectAsStateWithLifecycle()
             val permissions by model.permissions.collectAsStateWithLifecycle()
             val authState by model.authState.collectAsStateWithLifecycle()
+            val spotifyAuthState by model.spotifyAuthState.collectAsStateWithLifecycle()
+            val importState by model.importState.collectAsStateWithLifecycle()
             val home by model.discovery.feed.collectAsStateWithLifecycle()
             val results by model.results.feed.collectAsStateWithLifecycle()
             val library by model.library.collectAsStateWithLifecycle()
@@ -151,6 +156,23 @@ class MainActivity : ComponentActivity() {
                     signInLauncher.launch(Intent(this@MainActivity, AuthSignInActivity::class.java))
                 },
                 signOut = model::signOut,
+                spotifyAuthState = spotifyAuthState,
+                importState = importState,
+                onImportLink = model::importFromLink,
+                onLoadYouTubePlaylists = model::loadYouTubePlaylists,
+                onLoadSpotifyPlaylists = model::loadSpotifyPlaylists,
+                onImportRemotePlaylist = model::importRemotePlaylist,
+                onConnectSpotify = { clientId ->
+                    val url = model.beginSpotifyOAuth(clientId)
+                    if (url != null) {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                            .onFailure { model.failSpotifyOAuth("No browser found to complete Spotify sign-in.") }
+                    }
+                },
+                onDisconnectSpotify = model::disconnectSpotify,
+                onResolveImportConflict = model::resolveImportConflict,
+                onDismissImportConflict = model::dismissImportConflict,
+                onClearImportError = model::clearImportError,
             )
             OrphicOpening(ready = profileReady, animate = motionAllowed && listening.motionMode == MotionMode.System,
                 freshLaunch = freshLaunch, windowReady = windowReady)
@@ -182,6 +204,22 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOAuthIntent(intent)
+    }
+
+    private fun handleOAuthIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "orphic" || uri.host != "spotify" || uri.path != "/callback") return
+        val error = uri.getQueryParameter("error")
+        val code = uri.getQueryParameter("code")
+        val state = uri.getQueryParameter("state")
+        intent.data = null
+        model.completeSpotifyOAuth(code, state, error)
+    }
+
     override fun onResume() {
         super.onResume()
         model.refresh()
@@ -195,7 +233,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val lyricsClient by inject<LyricsClient>()
     private val lyricsCache by inject<LyricsDiskCache>()
     private val youtube by inject<YouTubeProvider>()
+    private val spotify by inject<SpotifyProvider>()
     private val authStore by inject<AuthStore>()
+    private val ytLibrary by inject<YouTubeLibraryClient>()
+    private val spotifyAuthStore by inject<SpotifyAuthStore>()
+    private val spotifyConnect by inject<SpotifyConnectClient>()
     val sources = catalogue.providers.map { it.name }
     val engine = AndroidEngine(app, viewModelScope, catalogue.providers)
     val discovery = Browser()
@@ -203,6 +245,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     val permissions = MutableStateFlow(readPermissions(app))
     val authState = MutableStateFlow<AuthState>(AuthState.SignedOut)
+    val spotifyAuthState = MutableStateFlow<SpotifyAuthState>(SpotifyAuthState.Disconnected)
+    val importState = MutableStateFlow(ImportSheetState())
+
+    private data class PendingPkce(val clientId: String, val state: String, val verifier: String)
+    @Volatile private var pendingPkce: PendingPkce? = null
 
     fun refreshPermissions() {
         permissions.value = readPermissions(getApplication())
@@ -212,6 +259,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) { authStore.load() }
             authState.value = loaded?.let { AuthState.SignedIn(it.profile) } ?: AuthState.SignedOut
+            val sp = withContext(Dispatchers.IO) { spotifyAuthStore.load() }
+            spotifyAuthState.value = sp?.let { SpotifyAuthState.Connected(it.profile) } ?: SpotifyAuthState.Disconnected
         }
     }
 
@@ -220,7 +269,266 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             withContext(Dispatchers.IO) { authStore.clear() }
             runCatching { AuthSignInActivity.clearSignInCookies() }
             authState.value = AuthState.SignedOut
+            importState.value = importState.value.copy(youtubePlaylists = emptyList())
             message.value = "Signed out and cleared local session."
+        }
+    }
+
+    fun beginSpotifyOAuth(rawClientId: String): String? {
+        val clean = rawClientId.trim()
+        if (!SpotifyPkce.validClientId(clean)) {
+            spotifyAuthState.value = SpotifyAuthState.Failed("Client ID must be 32 hex characters.")
+            return null
+        }
+        val state = SpotifyPkce.generateState()
+        val verifier = SpotifyPkce.generateVerifier()
+        val challenge = SpotifyPkce.codeChallenge(verifier)
+        pendingPkce = PendingPkce(clean, state, verifier)
+        spotifyAuthState.value = SpotifyAuthState.Connecting
+        return SpotifyPkce.authorizeUrl(clean, state, challenge)
+    }
+
+    fun failSpotifyOAuth(reason: String) {
+        pendingPkce = null
+        spotifyAuthState.value = SpotifyAuthState.Failed(reason)
+    }
+
+    fun completeSpotifyOAuth(code: String?, returnedState: String?, error: String?) {
+        val pending = pendingPkce
+        pendingPkce = null
+        if (!error.isNullOrBlank()) {
+            spotifyAuthState.value = SpotifyAuthState.Failed("Spotify authorization was cancelled.")
+            return
+        }
+        if (pending == null || returnedState != pending.state || code.isNullOrBlank()) {
+            spotifyAuthState.value = SpotifyAuthState.Failed("Authorization state didn’t match. Please try again.")
+            return
+        }
+        spotifyAuthState.value = SpotifyAuthState.Connecting
+        viewModelScope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) {
+                    spotifyConnect.exchangeCode(pending.clientId, code, pending.verifier)
+                }
+                withContext(Dispatchers.IO) { spotifyAuthStore.save(session) }
+                spotifyAuthState.value = SpotifyAuthState.Connected(session.profile)
+                message.value = "Spotify account connected."
+                loadSpotifyPlaylists()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                spotifyAuthState.value = SpotifyAuthState.Failed(
+                    (failure as? ProviderFailureException)?.message ?: "Couldn’t connect Spotify account."
+                )
+            }
+        }
+    }
+
+    fun disconnectSpotify() {
+        viewModelScope.launch {
+            pendingPkce = null
+            withContext(Dispatchers.IO) { spotifyAuthStore.clear() }
+            spotifyAuthState.value = SpotifyAuthState.Disconnected
+            importState.value = importState.value.copy(spotifyPlaylists = emptyList())
+            message.value = "Disconnected Spotify account."
+        }
+    }
+
+    fun clearImportError() {
+        importState.value = importState.value.copy(error = null)
+    }
+
+    fun dismissImportConflict() {
+        importState.value = importState.value.copy(pendingConflict = null)
+    }
+
+    fun resolveImportConflict(mode: PlaylistMergeMode) {
+        val pending = importState.value.pendingConflict ?: return
+        importState.value = importState.value.copy(pendingConflict = null)
+        commitImportedPlaylist(pending.title, pending.incoming, mode)
+    }
+
+    private fun handleImportedTracks(title: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) {
+            importState.value = importState.value.copy(busy = false, error = "No importable tracks were found.")
+            return
+        }
+        val cleanName = PlaylistImportMerger.cleanTitle(title)
+        val exists = listening.value.playlists.any { it.name.equals(cleanName, ignoreCase = true) }
+        if (exists) {
+            importState.value = importState.value.copy(
+                busy = false,
+                error = null,
+                pendingConflict = PendingImportConflict(cleanName, tracks.size, tracks),
+            )
+        } else {
+            importState.value = importState.value.copy(busy = false, error = null)
+            commitImportedPlaylist(cleanName, tracks, PlaylistMergeMode.Merge)
+        }
+    }
+
+    private fun commitImportedPlaylist(title: String, tracks: List<Track>, mode: PlaylistMergeMode) {
+        var resultName = PlaylistImportMerger.cleanTitle(title)
+        var resultCount = tracks.size
+        change { current ->
+            val (next, saved) = PlaylistImportMerger.apply(current, title, tracks, mode)
+            resultName = saved.name
+            resultCount = saved.tracks.size
+            next
+        }
+        message.value = "Imported “$resultName” ($resultCount tracks)."
+    }
+
+    fun loadYouTubePlaylists() {
+        if (importState.value.youtubeLoading) return
+        importState.value = importState.value.copy(youtubeLoading = true, error = null)
+        viewModelScope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) { authStore.load() }
+                if (session == null) {
+                    authState.value = AuthState.SignedOut
+                    importState.value = importState.value.copy(youtubeLoading = false, error = "Please sign in to YouTube Music first.")
+                    return@launch
+                }
+                val list = withContext(Dispatchers.IO) { ytLibrary.listPlaylists(session) }
+                importState.value = importState.value.copy(youtubeLoading = false, youtubePlaylists = list)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                val failure = (error as? ProviderFailureException)?.failure
+                importState.value = importState.value.copy(
+                    youtubeLoading = false,
+                    error = if (failure == StreamFailure.SignIn) "YouTube Music session expired. Please sign in again."
+                    else "Couldn’t load YouTube Music playlists.",
+                )
+            }
+        }
+    }
+
+    fun loadSpotifyPlaylists() {
+        if (importState.value.spotifyLoading) return
+        importState.value = importState.value.copy(spotifyLoading = true, error = null)
+        viewModelScope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) { spotifyAuthStore.load() }
+                if (session == null) {
+                    spotifyAuthState.value = SpotifyAuthState.Disconnected
+                    importState.value = importState.value.copy(spotifyLoading = false)
+                    return@launch
+                }
+                val (fresh, list) = withContext(Dispatchers.IO) { spotifyConnect.listPlaylists(session) }
+                if (fresh != session) withContext(Dispatchers.IO) { spotifyAuthStore.save(fresh) }
+                importState.value = importState.value.copy(spotifyLoading = false, spotifyPlaylists = list)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                val failure = (error as? ProviderFailureException)?.failure
+                importState.value = importState.value.copy(
+                    spotifyLoading = false,
+                    error = if (failure == StreamFailure.SignIn) "Spotify session expired. Please reconnect."
+                    else "Couldn’t load Spotify playlists.",
+                )
+            }
+        }
+    }
+
+    fun importRemotePlaylist(summary: RemotePlaylistSummary) {
+        if (importState.value.busy) return
+        importState.value = importState.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            try {
+                val tracks = when (summary.source) {
+                    RemotePlaylistSource.YouTubeMusic -> {
+                        val session = withContext(Dispatchers.IO) { authStore.load() }
+                            ?: error("Not signed in")
+                        withContext(Dispatchers.IO) { ytLibrary.fetchPlaylistTracks(session, summary.id) }
+                    }
+                    RemotePlaylistSource.Spotify -> {
+                        val session = withContext(Dispatchers.IO) { spotifyAuthStore.load() }
+                            ?: error("Not connected")
+                        val (fresh, loaded) = withContext(Dispatchers.IO) { spotifyConnect.fetchPlaylistTracks(session, summary.id) }
+                        if (fresh != session) withContext(Dispatchers.IO) { spotifyAuthStore.save(fresh) }
+                        loaded
+                    }
+                }
+                handleImportedTracks(summary.title, tracks)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                importState.value = importState.value.copy(
+                    busy = false,
+                    error = (error as? ProviderFailureException)?.message ?: "Couldn’t import “${summary.title}”.",
+                )
+            }
+        }
+    }
+
+    fun importFromLink(rawLink: String) {
+        val parsed = PlaylistLinkParser.parse(rawLink)
+        if (parsed == null) {
+            importState.value = importState.value.copy(error = "Enter a valid Spotify or YouTube Music playlist URL.")
+            return
+        }
+        if (importState.value.busy) return
+        importState.value = importState.value.copy(busy = true, error = null)
+        viewModelScope.launch {
+            try {
+                val (title, tracks) = withContext(Dispatchers.IO) {
+                    when (parsed.source) {
+                        RemotePlaylistSource.Spotify -> {
+                            val collection = MusicCollection(
+                                id = parsed.canonicalUrl,
+                                provider = spotify.name,
+                                kind = parsed.kind,
+                                title = "Spotify import",
+                                url = parsed.canonicalUrl,
+                            )
+                            val loaded = LinkedHashMap<String, Track>()
+                            var offset: Int? = 0
+                            var pages = 0
+                            while (offset != null && pages < 20 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
+                                val page = spotify.collection(collection, offset)
+                                page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
+                                offset = page.next
+                                pages++
+                            }
+                            val title = if (parsed.kind == CollectionKind.Album) {
+                                loaded.values.firstOrNull()?.album?.title ?: "Spotify album"
+                            } else {
+                                spotify.playlistTitle(parsed.canonicalUrl) ?: "Spotify playlist"
+                            }
+                            title to loaded.values.toList()
+                        }
+                        RemotePlaylistSource.YouTubeMusic -> {
+                            val collection = MusicCollection(
+                                id = parsed.id,
+                                provider = youtube.name,
+                                kind = CollectionKind.Playlist,
+                                title = "YouTube playlist",
+                                url = parsed.canonicalUrl,
+                            )
+                            val loaded = LinkedHashMap<String, Track>()
+                            var offset: Int? = 0
+                            var pages = 0
+                            while (offset != null && pages < 10 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
+                                val page = youtube.collection(collection, offset)
+                                page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
+                                offset = page.next
+                                pages++
+                            }
+                            "YouTube playlist" to loaded.values.toList()
+                        }
+                    }
+                }
+                handleImportedTracks(title, tracks)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                importState.value = importState.value.copy(
+                    busy = false,
+                    error = (error as? ProviderFailureException)?.message ?: "Couldn’t read that playlist link.",
+                )
+            }
         }
     }
 

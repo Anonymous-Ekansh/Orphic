@@ -33,6 +33,27 @@ Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b)
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-27 (Playlist import: public links, YouTube Music library & official Spotify OAuth PKCE)
+
+- **Shared KMP contracts & clients (`shared`):**
+  - `PlaylistImport.kt`: `RemotePlaylistSource`, `RemotePlaylistSummary`, `ParsedPlaylistLink`, strict `PlaylistLinkParser` (allowlisted HTTPS Spotify/YouTube Music URLs and `spotify:` URIs; rejects HTTP, unknown hosts and invalid IDs), non-destructive `PlaylistMergeMode` / `PlaylistImportMerger` (deduplicates, caps imports at 500 tracks, supports Merge / Replace / Save as copy), and UI-safe Spotify OAuth state models (`SpotifyAccountProfile`, `SpotifySession`, `SpotifyAuthState`).
+  - `YouTubeLibraryClient.kt`: authenticated JSON InnerTube client fetching `FEmusic_liked_playlists` (plus `LM` Liked Music) and paginated `VL<id>` playlist tracks using existing encrypted `AuthStore` + `SAPISIDHASH` signing, bounded continuation loops, and redacted diagnostics.
+  - `SpotifyConnectClient.kt`: RFC 7636 PKCE (`SpotifyPkce`, S256 challenge, `orphic://spotify/callback`, zero bundled client secret), encrypted `SpotifyAuthStore` (`spotify_session.bin`, completely separate from `listening.json` backups, fail-closed corruption recovery), and official Spotify Web API `/v1` client (`exchangeCode`, `ensureFresh`, `listPlaylists`, `fetchPlaylistTracks`) preserving `Spotify · via YouTube` provenance without inferring playable URLs.
+  - `SpotifyProvider.kt`: added cancellation-safe `playlistTitle(uri)` helper so pasted public Spotify playlists receive their real display name.
+  - `PlaylistImportTest.kt`: 7 deterministic tests covering link parsing/SSRF rejection, Merge/Replace/Copy deduplication, PKCE URL generation, `YouTubeLibraryClient` mock-engine pagination stop & redaction, `SpotifyAuthStore` encryption/corruption recovery, `SpotifyConnectClient` provenance, and YouTube track parsing.
+- **Compose Multiplatform UI (`ui`):**
+  - `Import.kt`: original segmented-glass `ImportPlaylistSheet` combining (1) zero-login public link import, (2) signed-in YouTube Music library & Liked Music import, (3) official Spotify OAuth 2.0 + PKCE connection (with user-supplied 32-hex Client ID), and (4) non-destructive duplicate-playlist conflict dialog.
+  - `Library.kt` & `Orphic.kt`: added **Import** trigger in Playlists header & empty state, and **Import playlists** row in Settings showing live Spotify connection state.
+- **Android wiring (`app`):**
+  - `AndroidManifest.xml`: `singleTop` launch mode + `orphic://spotify/callback` intent filter on `MainActivity`.
+  - `AuraApp.kt`: shared `KeystoreCipher`, `YouTubeLibraryClient`, `SpotifyAuthStore`, and `SpotifyConnectClient` in Koin.
+  - `MainActivity.kt`: single-use CSRF `state` verification on OAuth callbacks, live import state management, link pagination, remote playlist import, and sign-out cleanup.
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) → **BUILD SUCCESSFUL** (**66/66 deterministic tests passed**, 0 failed, 0 skipped).
+  - Installed cleanly in-place onto **`7b9a9637` (`CPH2723`)** (`install -r`, `Success`, COLD launch `623 ms`, user data preserved).
+  - APK SHA-256: `f64aa953b38e3c018548d122f645742d7e0f0381b2986975ac5b04892ff63057`.
+  - Note: Live OAuth callback requires a user-supplied Spotify Developer App Client ID with redirect URI `orphic://spotify/callback`; public Spotify & YouTube Music playlist links work immediately with no account.
+
 ### Results on 2026-12-27 (4-step onboarding flow & optional encrypted authentication)
 
 - **Shared KMP contracts & persistence (`shared`):**

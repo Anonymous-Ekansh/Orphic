@@ -74,8 +74,12 @@ class AuraApp : Application() {
                 single { spotifyProvider }
                 single { LyricsDiskCache(app.cacheDir.resolve("lyrics_cache.json")) }
                 single { LyricsClient(get(), System::currentTimeMillis, get<LyricsDiskCache>()) }
-                single { AuthStore(app.filesDir.resolve("auth_session.bin"), KeystoreCipher()) }
+                single { KeystoreCipher() }
+                single { AuthStore(app.filesDir.resolve("auth_session.bin"), get<KeystoreCipher>()) }
                 single { InnerTubeAuthClient(get(), System::currentTimeMillis, diagnostics) }
+                single { YouTubeLibraryClient(get(), System::currentTimeMillis, diagnostics) }
+                single { SpotifyAuthStore(app.filesDir.resolve("spotify_session.bin"), get<KeystoreCipher>()) }
+                single { SpotifyConnectClient(get(), System::currentTimeMillis, diagnostics) }
                 single {
                     Catalogue(
                         defaults = listOf(provider, spotifyProvider, get<LocalAudio>().library),

@@ -94,12 +94,24 @@ fun Orphic(
     authState: AuthState = AuthState.SignedOut,
     startSignIn: () -> Unit = {},
     signOut: () -> Unit = {},
+    spotifyAuthState: SpotifyAuthState = SpotifyAuthState.Disconnected,
+    importState: ImportSheetState = ImportSheetState(),
+    onImportLink: (String) -> Unit = {},
+    onLoadYouTubePlaylists: () -> Unit = {},
+    onLoadSpotifyPlaylists: () -> Unit = {},
+    onImportRemotePlaylist: (RemotePlaylistSummary) -> Unit = {},
+    onConnectSpotify: (String) -> Unit = {},
+    onDisconnectSpotify: () -> Unit = {},
+    onResolveImportConflict: (PlaylistMergeMode) -> Unit = {},
+    onDismissImportConflict: () -> Unit = {},
+    onClearImportError: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var reselect by remember { mutableIntStateOf(0) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
     var editingStep by rememberSaveable { mutableStateOf<OnboardingStep?>(null) }
+    var showImport by rememberSaveable { mutableStateOf(false) }
     var replay by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var options by remember { mutableStateOf<Track?>(null) }
@@ -208,8 +220,10 @@ fun Orphic(
                                         current = state.current,
                                         signal = state.signal,
                                         authState = authState,
+                                        spotifyAuthState = spotifyAuthState,
                                         preferences = { editingStep = OnboardingStep.Personalise },
                                         openAccount = { editingStep = OnboardingStep.Account },
+                                        openImport = { showImport = true },
                                     ) { settings = false }
                                     else screens.SaveableStateProvider(page.name) {
                                         when (page) {
@@ -222,7 +236,11 @@ fun Orphic(
                                                     reselect, { replay = true }, { editingStep = OnboardingStep.Personalise },
                                                 )
                                             }
-                                            Tab.Library -> Library(library, state.current, add, more, { settings = true }, { queue = true }, reselect)
+                                            Tab.Library -> Library(
+                                                library, state.current, add, more, { settings = true }, { queue = true },
+                                                openImport = { onClearImportError(); showImport = true },
+                                                reselect = reselect,
+                                            )
                                         }
                                     }
                                 }
@@ -292,6 +310,26 @@ fun Orphic(
                     }
                 }
                 options?.let { TrackOptions(it, origin, state, forget) { options = null } }
+                if (showImport) {
+                    ImportPlaylistSheet(
+                        state = importState,
+                        authState = authState,
+                        spotifyAuthState = spotifyAuthState,
+                        onImportLink = onImportLink,
+                        onLoadYouTube = onLoadYouTubePlaylists,
+                        onLoadSpotify = onLoadSpotifyPlaylists,
+                        onImportRemote = onImportRemotePlaylist,
+                        onConnectYouTube = startSignIn,
+                        onConnectSpotify = onConnectSpotify,
+                        onDisconnectSpotify = onDisconnectSpotify,
+                        onResolveConflict = onResolveImportConflict,
+                        onDismissConflict = onDismissImportConflict,
+                        onDismiss = {
+                            onDismissImportConflict()
+                            showImport = false
+                        },
+                    )
+                }
             }
         }
     }
