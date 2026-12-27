@@ -87,6 +87,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val playback by model.engine.state.collectAsStateWithLifecycle()
+            val dynamicAccent by model.dynamicAccent.collectAsStateWithLifecycle()
+            LaunchedEffect(playback.current?.artwork) {
+                model.updateArtworkAccent(playback.current?.artwork)
+            }
             val permissions by model.permissions.collectAsStateWithLifecycle()
             val authState by model.authState.collectAsStateWithLifecycle()
             val spotifyAuthState by model.spotifyAuthState.collectAsStateWithLifecycle()
@@ -146,6 +150,10 @@ class MainActivity : ComponentActivity() {
                     }
                     runCatching { startActivity(Intent.createChooser(intent, "Share lyric")) }
                 },
+                shareLyricCard = { track, line ->
+                    model.shareLyricCard(this@MainActivity, track, line)
+                },
+                dynamicAccent = dynamicAccent,
                 permissions = permissions,
                 requestPermission = { key ->
                     if (key == PermissionKey.Notifications && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -237,6 +245,40 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val importState = MutableStateFlow(ImportSheetState())
     val monthStats = MutableStateFlow(ListeningStats())
     val allStats = MutableStateFlow(ListeningStats())
+    val dynamicAccent = MutableStateFlow<Int?>(null)
+    private val artworkTheme by lazy { ArtworkTheme((getApplication<AuraApp>()).streamHttpClient) }
+
+    fun updateArtworkAccent(url: String?) {
+        if (url.isNullOrBlank()) {
+            dynamicAccent.value = null
+            return
+        }
+        viewModelScope.launch {
+            dynamicAccent.value = artworkTheme.accentFor(url)
+        }
+    }
+
+    fun shareLyricCard(context: Context, track: Track, line: String) {
+        viewModelScope.launch {
+            val accent = artworkTheme.accentFor(track.artwork) ?: dynamicAccent.value
+            runCatching {
+                LyricCardExporter.share(
+                    context = context,
+                    client = getApplication<AuraApp>().streamHttpClient,
+                    track = track,
+                    lyricLine = line,
+                    accentArgb = accent,
+                )
+            }.onFailure {
+                message.value = "Could not create lyric card. Shared text instead."
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, "“$line”\n— ${track.title} · ${track.artist.name} (Orphic)")
+                }
+                runCatching { context.startActivity(Intent.createChooser(intent, "Share lyric")) }
+            }
+        }
+    }
     private var spotifyLoginJob: Job? = null
     private var pendingSpotifyCode: CompletableDeferred<String>? = null
 

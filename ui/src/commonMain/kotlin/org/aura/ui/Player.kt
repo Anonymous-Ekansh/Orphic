@@ -10,6 +10,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.animateScrollBy
 import kotlinx.coroutines.delay
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.core.Animatable
@@ -318,8 +319,10 @@ private fun OrphicSeekBar(
     enabled: Boolean,
     onSeek: (Long) -> Unit,
     onPreview: (Long?) -> Unit,
+    accent: Color? = null,
 ) {
     val p = O
+    val barColor = if (enabled) (accent ?: p.limeInk) else p.sub
     val safeDuration = durationMs.coerceAtLeast(1L)
     var dragging by remember { mutableStateOf(false) }
     val seek by rememberUpdatedState(onSeek)
@@ -380,7 +383,7 @@ private fun OrphicSeekBar(
             val top = Offset(0f, center.y - h / 2)
             drawRoundRect(p.ink.copy(alpha = .17f), top, Size(size.width, h), radius)
             val end = size.width * if (dragging) currentFraction else progress
-            if (end > 0f) drawRoundRect(if (enabled) p.limeInk else p.sub, top, Size(end, h), radius)
+            if (end > 0f) drawRoundRect(barColor, top, Size(end, h), radius)
             if (enabled) drawCircle(p.ink, (5f + stretch * 4).dp.toPx(), Offset(end, center.y))
         }
     }
@@ -390,6 +393,7 @@ private fun OrphicSeekBar(
 @Composable internal fun NowPlaying(
     state: Playback, engine: AudioEngine, collapse: () -> Unit, queue: () -> Unit,
     lyrics: Lyrics?, lyricsLoading: Boolean, related: List<Track>, artwork: Modifier,
+    dynamicAccent: Int? = null,
 ) {
     val p = O
     val track = state.current ?: return
@@ -406,6 +410,15 @@ private fun OrphicSeekBar(
     LaunchedEffect(showLyrics, state.seekable, state.duration) { previewMs = null }
     val motion = LocalMotion.current
     val glow = supportsBlur && motion && s.ambientGlow && s.glassBlur && s.themeMode != ThemeMode.Amoled
+    val rawDynamic = dynamicAccent?.takeIf { s.ambientGlow && s.themeMode != ThemeMode.Amoled }?.let { Color(it) }
+    val targetGlow = rawDynamic ?: p.lime
+    val animatedGlow by animateColorAsState(targetGlow, tween(if (motion) 420 else 0), label = "ambientAccent")
+    val seekTint = remember(rawDynamic, p.dark, p.limeInk) {
+        if (rawDynamic == null) p.limeInk
+        else if (p.dark) lerp(rawDynamic, Color.White, 0.28f)
+        else lerp(rawDynamic, Color.Black, 0.30f)
+    }
+    val animatedAccent by animateColorAsState(seekTint, tween(if (motion) 420 else 0), label = "playerAccent")
 
     val activeIndex = timedLine(lyrics, displayTime, s.playbackSpeed,
         state.playing && !state.buffering && previewMs == null && (showLyrics || s.inlineLyrics))
@@ -471,7 +484,26 @@ private fun OrphicSeekBar(
         SignalSheet(track, state.signal) { showSignal = false }
     }
 
-    Box(Modifier.fillMaxSize().background(p.bg)) {
+    Box(
+        Modifier.fillMaxSize().background(p.bg).drawBehind {
+            if (s.ambientGlow && s.themeMode != ThemeMode.Amoled) {
+                val strength = if (p.dark) {
+                    if (rawDynamic != null) 0.24f else 0.08f
+                } else {
+                    if (rawDynamic != null) 0.16f else 0.07f
+                }
+                drawRect(
+                    Brush.radialGradient(
+                        0f to animatedGlow.copy(alpha = strength),
+                        0.55f to animatedGlow.copy(alpha = strength * 0.28f),
+                        1f to Color.Transparent,
+                        center = Offset(size.width * 0.5f, size.height * 0.26f),
+                        radius = size.maxDimension * 0.62f,
+                    )
+                )
+            }
+        }
+    ) {
         BackHandler(showLyrics) { showLyrics = false }
         AnimatedContent(showLyrics, Modifier.fillMaxSize(), transitionSpec = {
             val sign = if (targetState) 1 else -1
@@ -495,14 +527,15 @@ private fun OrphicSeekBar(
                     }
                     LyricsPanel(lyrics, lyricsLoading, activeIndex, previewMs != null,
                         state.seekable && state.duration > 0, state.playing && !state.buffering, s.lyricsSize,
+                        accent = animatedAccent,
                         Modifier.weight(1f).fillMaxWidth(), { time ->
                             if (state.seekable && state.duration > 0) engine.seek(time)
                         }) { line ->
-                        actions.shareText("“$line”\n— ${track.title} · ${track.artist.name} (Orphic)")
+                        actions.shareLyricCard(track, line)
                     }
                     if (state.duration > 0) OrphicSeekBar(
                         displayTime, state.duration, state.playing && !state.buffering, state.seekable,
-                        engine::seek, { previewMs = it },
+                        engine::seek, { previewMs = it }, accent = animatedAccent,
                     )
                     Row(Modifier.fillMaxWidth().padding(bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -620,6 +653,7 @@ private fun OrphicSeekBar(
                                 enabled = state.seekable && state.duration > 0,
                                 onSeek = { engine.seek(it) },
                                 onPreview = { previewMs = it },
+                                accent = animatedAccent,
                             )
                             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                                 Label(clock(displayTime), p.sub, tabular = true)
@@ -834,6 +868,7 @@ private fun LyricsPanel(
     seekable: Boolean,
     playing: Boolean,
     size: LyricsSize,
+    accent: Color,
     modifier: Modifier,
     onSeekLine: (Long) -> Unit,
     onShareLine: (String) -> Unit,
@@ -862,14 +897,15 @@ private fun LyricsPanel(
                         list.animateScrollBy(row.offset.toFloat(), tween(duration))
                     }
                 }
+                val shareableLine = lyrics.lines.getOrNull(current.coerceAtLeast(0))?.text
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val inset = maxHeight * .34f
                     LazyColumn(state = list, modifier = Modifier.fillMaxSize()
                         .drawWithCache {
                             val edge = if (following) 1f else (1f - 55.dp.toPx() / this.size.height.coerceAtLeast(1f)).coerceIn(.6f, 1f)
                             val fade = Brush.verticalGradient(
-                                0f to p.bg, .07f to Color.Transparent,
-                                (edge - .11f) to Color.Transparent, edge to p.bg,
+                                0f to p.bg.copy(alpha = 0.92f), .09f to Color.Transparent,
+                                (edge - .13f) to Color.Transparent, edge to p.bg.copy(alpha = 0.92f),
                             )
                             onDrawWithContent {
                                 drawContent()
@@ -877,22 +913,25 @@ private fun LyricsPanel(
                             }
                         },
                         contentPadding = PaddingValues(top = inset, bottom = maxHeight * .63f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         itemsIndexed(lyrics.lines) { index, line ->
                             val active = index == current
                             val dist = if (following) abs(index - current) else 1
                             val time = line.timeMs
                             val tint by animateColorAsState(
-                                if (active) p.limeInk else p.ink.copy(alpha = (.88f - dist * .13f).coerceAtLeast(.48f)),
-                                tween(if (motion) 240 else 0), label = "lyricTint")
-                            val scale by animateFloatAsState(if (active || !motion || !following) 1f else .94f,
-                                tween(if (motion) 220 else 0), label = "lyricScale")
+                                if (active) accent
+                                else p.ink.copy(alpha = (.84f - dist * .16f).coerceAtLeast(.24f)),
+                                tween(if (motion) 260 else 0), label = "lyricTint")
+                            val scale by animateFloatAsState(
+                                if (active || !motion || !following) 1f
+                                else (.955f - (dist * .014f).coerceAtMost(.06f)),
+                                tween(if (motion) 240 else 0), label = "lyricScale")
                             Text(
                                 line.text,
                                 color = tint,
                                 fontSize = (size.activeSp + 7).sp,
                                 lineHeight = (size.activeSp + 14).sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .graphicsLayer {
@@ -900,10 +939,10 @@ private fun LyricsPanel(
                                         scaleY = scale
                                         transformOrigin = TransformOrigin(0f, 0.5f)
                                     }
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .combinedClickable(
-                                        onClickLabel = if (seekable && time != null) "Seek to " + clock(time) else "Share line",
-                                        onLongClickLabel = "Share line",
+                                        onClickLabel = if (seekable && time != null) "Seek to " + clock(time) else "Share lyric card",
+                                        onLongClickLabel = "Share lyric card",
                                         onClick = {
                                             if (seekable && time != null) {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -911,35 +950,68 @@ private fun LyricsPanel(
                                                 onSeekLine(time)
                                             } else onShareLine(line.text)
                                         },
-                                        onLongClick = { onShareLine(line.text) },
+                                        onLongClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onShareLine(line.text)
+                                        },
                                     )
                                     .padding(vertical = 5.dp, horizontal = 6.dp),
                             )
                         }
                     }
-                    androidx.compose.animation.AnimatedVisibility(!following,
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                        enter = if (motion) fadeIn() + slideInVertically { it / 3 } else EnterTransition.None,
-                        exit = if (motion) fadeOut() else ExitTransition.None) {
-                        Row(Modifier.padding(bottom = 6.dp)
-                            .clip(EdgePill).background(p.lime).clickable { following = true }
-                            .padding(horizontal = 18.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            PixelPulse(playing, Modifier.size(16.dp), p.onLime)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Follow lyrics", color = p.onLime, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.animation.AnimatedVisibility(!following,
+                            enter = if (motion) fadeIn() + slideInVertically { it / 3 } else EnterTransition.None,
+                            exit = if (motion) fadeOut() else ExitTransition.None) {
+                            Row(Modifier
+                                .clip(EdgePill).background(p.lime).clickable { following = true }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                PixelPulse(playing, Modifier.size(16.dp), p.onLime)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Follow", color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            }
+                        }
+                        if (!shareableLine.isNullOrBlank()) {
+                            Row(Modifier
+                                .clip(EdgePill)
+                                .background(p.panelFill)
+                                .clickable { onShareLine(shareableLine) }
+                                .padding(horizontal = 15.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Symbol(Glyph.Share, tint = p.ink, size = 15.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Share card", color = p.ink, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                            }
                         }
                     }
                 }
             }
-            lyrics != null && lyrics.lines.isNotEmpty() -> LazyColumn(Modifier.fillMaxSize()) {
-                items(lyrics.lines) {
+            lyrics != null && lyrics.lines.isNotEmpty() -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(lyrics.lines) { line ->
                     Text(
-                        it.text,
+                        line.text,
                         color = p.ink.copy(alpha = 0.86f),
                         fontSize = (size.inactiveSp + 5).sp,
                         lineHeight = (size.inactiveSp + 12).sp,
-                        modifier = Modifier.padding(vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .combinedClickable(
+                                onClickLabel = "Share lyric card",
+                                onLongClickLabel = "Share lyric card",
+                                onClick = { onShareLine(line.text) },
+                                onLongClick = { onShareLine(line.text) },
+                            )
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
                     )
                 }
             }

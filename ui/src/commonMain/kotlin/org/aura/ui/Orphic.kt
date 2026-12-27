@@ -41,6 +41,7 @@ internal class Actions(
     val exportDiagnostics: () -> Unit,
     val clearLyricsCache: () -> Unit,
     val shareText: (String) -> Unit,
+    val shareLyricCard: (Track, String) -> Unit,
     val options: (Track, String?) -> Unit,
 )
 
@@ -90,6 +91,10 @@ fun Orphic(
     exportDiagnostics: () -> Unit = {},
     clearLyricsCache: () -> Unit = {},
     shareText: (String) -> Unit = {},
+    shareLyricCard: (Track, String) -> Unit = { track, line ->
+        shareText("“$line”\n— ${track.title} · ${track.artist.name} (Orphic)")
+    },
+    dynamicAccent: Int? = null,
     permissions: List<PermissionEntry> = emptyList(),
     requestPermission: (PermissionKey) -> Unit = {},
     authState: AuthState = AuthState.SignedOut,
@@ -128,10 +133,10 @@ fun Orphic(
     val screens = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText) {
+    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard) {
         Actions(
             listening, change, engine, sleepTimer, setSleepTimer,
-            openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText,
+            openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard,
         ) { track, from ->
             origin = from
             options = track
@@ -206,7 +211,7 @@ fun Orphic(
                             boundsTransform = { _, _ -> androidx.compose.animation.core.spring(.9f, 410f) },
                         ) else Modifier
                         if (isFull) {
-                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover)
+                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover, dynamicAccent)
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 AnimatedContent(
