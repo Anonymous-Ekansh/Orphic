@@ -4,6 +4,11 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 
 ## Recent milestones
 
+### Release signing setup
+- Wired optional `signingConfigs.release` and `buildTypes.release` (`isMinifyEnabled = false`) in `app/build.gradle.kts`, loading untracked `keystore.properties` when present so public checkouts continue to build cleanly.
+- Added `keystore.properties` to `.gitignore`; keystore lives outside the repository (`0600`).
+- Verification: `./gradlew :shared:jvmTest :app:assembleDebug :app:assembleRelease --no-daemon` passed (`apksigner verify --print-certs` confirmed permanent `CN=Orphic, O=Orphic, C=IN` signing certificate).
+
 ### Chunked offline downloads & v0.7.0 release prep
 - **Update prompt (`MainActivity.kt`):** Dismissing the update banner now clears it for the current session only, and `enterForeground()` checks GitHub Releases automatically so listeners are prompted on every app open whenever a newer version is available.
 - **`OfflineDownloads.kt`, `Music.kt`, `Library.kt`, `Orphic.kt`, `MainActivity.kt`, `AuraApp.kt`:** Switched downloads from un-ranged single `GET` (vulnerable to CDN throttling/drops) to chunked `512 KB` HTTP `Range` requests with per-chunk retry, `Content-Range` total progress tracking, and `200 OK` fallback. Added live progress bars and dismissible failure notices directly inside **Library → On device**.
