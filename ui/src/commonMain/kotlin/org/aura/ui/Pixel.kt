@@ -113,7 +113,7 @@ internal fun PixelPulse(playing: Boolean, modifier: Modifier = Modifier, tint: C
     LaunchedEffect(running) {
         while (running) {
             delay(120)
-            frame = (frame + 1) % 12
+            frame = (frame + 1) % 8
         }
     }
     Canvas(modifier.size(18.dp)) {

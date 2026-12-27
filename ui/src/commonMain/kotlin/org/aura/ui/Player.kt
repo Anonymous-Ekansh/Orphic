@@ -217,7 +217,34 @@ private fun PlayerArt(track: Track, modifier: Modifier, shape: Shape = Rectangle
     }
 }
 
-@Composable internal fun MiniPlayer(state: Playback, engine: AudioEngine, artwork: Modifier, expand: () -> Unit) {
+@Composable
+private fun TrackChange(track: Track, index: Int, modifier: Modifier, content: @Composable (Track) -> Unit) {
+    val motion = LocalMotion.current
+    AnimatedContent(index to track, modifier, contentKey = { (_, item) -> item.provider to item.id },
+        transitionSpec = {
+            val direction = if (targetState.first < initialState.first) -1 else 1
+            if (!motion) (EnterTransition.None togetherWith ExitTransition.None).using(null)
+            else ((fadeIn(tween(180, 55)) + slideInVertically(tween(265)) { direction * it / 4 })
+                togetherWith (fadeOut(tween(115)) + slideOutVertically(tween(175)) { -direction * it / 5 }))
+                .using(SizeTransform { _, _ -> spring(.95f, 450f) })
+        }, label = "trackTitle") { (_, item) -> content(item) }
+}
+
+@Composable
+internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
+    val motion = LocalMotion.current
+    val label = if (playing) "Pause" else "Play"
+    AnimatedContent(playing, Modifier.size(size).clearAndSetSemantics { contentDescription = label },
+        transitionSpec = {
+            if (!motion) EnterTransition.None togetherWith ExitTransition.None
+            else (scaleIn(tween(145, 45), .68f) + fadeIn(tween(125, 45))) togetherWith
+                (scaleOut(tween(95), .68f) + fadeOut(tween(85)))
+        }, label = "transport") {
+        Symbol(if (it) Glyph.Pause else Glyph.Play, tint = tint, size = size)
+    }
+}
+
+@Composable internal fun MiniPlayer(state: Playback, engine: AudioEngine, artwork: Modifier, queue: () -> Unit, expand: () -> Unit) {
     val p = O
     val track = state.current ?: return
     val motion = LocalMotion.current
@@ -227,41 +254,42 @@ private fun PlayerArt(track: Track, modifier: Modifier, shape: Shape = Rectangle
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
             .playerSwipes(state, engine, expand)
-            .pressScale(target = 0.98f, onClickLabel = "Expand player", onClick = expand)
-            .dockSurface(RoundedCornerShape(23.dp)),
+            .dockSurface(RoundedCornerShape(23.dp))
+            .combinedClickable(onClickLabel = "Expand player", onClick = expand,
+                onLongClickLabel = "Open queue", onLongClick = queue),
     ) {
         Row(
-            Modifier.padding(start = 8.dp, end = if (hasNext) 2.dp else 8.dp, top = 7.dp, bottom = 7.dp),
+            Modifier.padding(start = 8.dp, end = 5.dp, top = 7.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlayerArt(track, Modifier.size(46.dp).then(artwork), Edge)
-            Crossfade(track, Modifier.weight(1f).padding(horizontal = 11.dp),
-                animationSpec = tween(if (motion) 190 else 0), label = "miniTitle") {
+            TrackChange(track, state.index, Modifier.weight(1f).padding(start = 11.dp, end = 4.dp)) {
                 TrackTitle(it, false, Modifier.fillMaxWidth(), marquee = true)
             }
-            if (state.index > 0) Tool(Glyph.Previous, "Previous", p.ink, 20.dp) { engine.jump(state.index - 1) }
+            Tool(Glyph.Previous, "Previous", p.ink, 21.dp, enabled = state.index > 0) { engine.jump(state.index - 1) }
             Box(
                 Modifier
-                    .size(44.dp).clip(CircleShape).pressScale(target = .88f, onClick = engine::toggle),
+                    .size(46.dp).clip(CircleShape).background(p.ink.copy(alpha = .09f)).pressScale(target = .88f, onClick = engine::toggle),
                 contentAlignment = Alignment.Center,
             ) {
-                Symbol(if (state.playing) Glyph.Pause else Glyph.Play, if (state.playing) "Pause" else "Play", p.ink, 24.dp)
+                PlaybackGlyph(state.playing, p.ink, 24.dp)
             }
-            if (hasNext) Tool(Glyph.Next, "Next", p.ink, 20.dp) { engine.jump(state.index + 1) }
+            Tool(Glyph.Next, "Next", p.ink, 21.dp, enabled = hasNext) { engine.jump(state.index + 1) }
         }
-        if (state.buffering) {
-            if (!motion) Box(Modifier.fillMaxWidth().height(2.5.dp).background(p.limeInk))
-            else LinearProgressIndicator(
-                Modifier.fillMaxWidth().height(2.5.dp),
-                color = p.limeInk,
-                trackColor = p.raised,
-            )
-        } else if (state.duration > 0) {
-            val progress by key(track.provider, track.id) {
-                playbackProgress(state.elapsed, state.duration, state.playing)
-            }
-            Canvas(Modifier.fillMaxWidth().height(2.5.dp).background(p.hairline)) {
-                drawRect(p.limeInk, size = Size(size.width * progress, size.height))
+        Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 5.dp).fillMaxWidth()
+            .height(3.dp).clip(EdgePill).background(p.hairline)) {
+            if (state.buffering) {
+                if (motion) LinearProgressIndicator(Modifier.fillMaxSize(), color = p.limeInk, trackColor = p.raised)
+                else Box(Modifier.fillMaxSize().background(p.limeInk))
+            } else if (state.duration > 0) {
+                val progress by key(track.provider, track.id) {
+                    playbackProgress(state.elapsed, state.duration, state.playing)
+                }
+                Canvas(Modifier.fillMaxSize()) {
+                    val end = size.width * progress
+                    drawRect(p.limeInk, size = Size(end, size.height))
+                    if (end > size.height) drawRect(p.ink, Offset(end - size.height, 0f), Size(size.height, size.height))
+                }
             }
         }
     }
@@ -447,8 +475,7 @@ private fun OrphicSeekBar(
                         Label(clock(displayTime), tabular = true)
                         Box(Modifier.size(52.dp).clip(CircleShape).background(p.ink)
                             .pressScale(target = .9f, onClick = engine::toggle), contentAlignment = Alignment.Center) {
-                            Symbol(if (state.playing) Glyph.Pause else Glyph.Play,
-                                if (state.playing) "Pause" else "Play", p.bg, 25.dp)
+                            PlaybackGlyph(state.playing, p.bg, 25.dp)
                         }
                         Label(if (state.duration > 0) clock(state.duration) else "–:––", tabular = true)
                         Tool(Glyph.Queue, "Queue", action = queue)
@@ -506,42 +533,44 @@ private fun OrphicSeekBar(
                             }
                             if (s.inlineLyrics && activeLyricLine != null) {
                                 Crossfade(activeLyricLine, animationSpec = tween(if (motion) 180 else 0), label = "inlineLine") { line ->
-                                Text(
-                                    line,
-                                    color = p.limeInk,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .padding(top = 12.dp)
-                                        .clip(EdgeSmall)
-                                        .clickable { showLyrics = true }
-                                        .padding(vertical = 2.dp),
-                                )
+                                    Text(
+                                        line,
+                                        color = p.limeInk,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .padding(top = 12.dp)
+                                            .clip(EdgeSmall)
+                                            .clickable { showLyrics = true }
+                                            .padding(vertical = 2.dp),
+                                    )
                                 }
                             }
                             Row(Modifier.padding(top = if (s.inlineLyrics && activeLyricLine != null) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).padding(end = 6.dp)) {
-                                    Text(
-                                        track.title,
-                                        color = p.ink,
-                                        fontSize = 25.sp,
-                                        letterSpacing = (-.6).sp,
-                                        lineHeight = 29.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        track.artist.name,
-                                        color = p.sub,
-                                        fontSize = 17.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
-                                    track.album?.let { Label(it.title, p.sub.copy(alpha = 0.8f), Modifier.padding(top = 1.dp)) }
+                                TrackChange(track, state.index, Modifier.weight(1f).padding(end = 6.dp)) { item ->
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            item.title,
+                                            color = p.ink,
+                                            fontSize = 25.sp,
+                                            letterSpacing = (-.6).sp,
+                                            lineHeight = 29.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            item.artist.name,
+                                            color = p.sub,
+                                            fontSize = 17.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
+                                        item.album?.let { Label(it.title, p.sub.copy(alpha = 0.8f), Modifier.padding(top = 1.dp)) }
+                                    }
                                 }
                                 Favourite(track)
                             }
@@ -590,12 +619,7 @@ private fun OrphicSeekBar(
                                             .pressScale(target = 0.9f, onClick = engine::toggle),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Symbol(
-                                            if (state.playing) Glyph.Pause else Glyph.Play,
-                                            if (state.playing) "Pause" else "Play",
-                                            p.bg,
-                                            32.dp,
-                                        )
+                                        PlaybackGlyph(state.playing, p.bg, 32.dp)
                                     }
                                     val next = state.index < state.queue.lastIndex
                                     Tool(Glyph.Next, "Next", p.ink, 29.dp, enabled = next) { engine.jump(state.index + 1) }

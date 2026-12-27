@@ -155,8 +155,8 @@ fun Orphic(
                         targetState = full,
                         transitionSpec = {
                             if (effectiveMotion) {
-                                if (targetState) (fadeIn(tween(210)) + slideInVertically(tween(310)) { it / 7 }) togetherWith fadeOut(tween(180))
-                                else fadeIn(tween(200)) togetherWith (fadeOut(tween(190)) + slideOutVertically(tween(270)) { it / 7 })
+                                if (targetState) (fadeIn(tween(210)) + slideInVertically(tween(325)) { it / 10 }) togetherWith fadeOut(tween(180))
+                                else fadeIn(tween(200)) togetherWith (fadeOut(tween(190)) + slideOutVertically(tween(280)) { it / 10 })
                             }
                             else fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                         },
@@ -166,7 +166,7 @@ fun Orphic(
                         val cover = if (effectiveMotion && current != null) Modifier.sharedElement(
                             sharedContentState = rememberSharedContentState(current.provider to current.id),
                             animatedVisibilityScope = this,
-                            boundsTransform = { _, _ -> tween(320) },
+                            boundsTransform = { _, _ -> androidx.compose.animation.core.spring(.9f, 410f) },
                         ) else Modifier
                         if (isFull) {
                             NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover)
@@ -216,7 +216,7 @@ fun Orphic(
                                                 if (message != null) "OK" else "Retry",
                                                 if (message != null) dismiss else engine::toggle,
                                             )
-                                            MiniPlayer(state, engine, cover) { expanded = true }
+                                            MiniPlayer(state, engine, cover, { queue = true }) { expanded = true }
                                             if (hasMini && !settings) Spacer(Modifier.height(8.dp))
                                             if (!settings) NavigationStrip(
                                                 selected = tab,
