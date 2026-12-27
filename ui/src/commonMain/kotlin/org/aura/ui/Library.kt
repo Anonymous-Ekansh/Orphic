@@ -1507,7 +1507,7 @@ private class QueuePreview(tracks: List<Track>) {
         ) {
             Brand()
             Heading("Fall under the sound.", 20, Modifier.padding(top = 10.dp, bottom = 4.dp))
-            Label("Version 0.4.0  ·  Free & open source  ·  Pixelify Sans & Outfit")
+            Label("Version 0.5.0  ·  Free & open source  ·  Pixelify Sans & Outfit")
             Spacer(Modifier.height(8.dp))
             Text(
                 "Your files stay on this device. Online discovery uses YouTube and Spotify metadata. Synced lyrics come from LRCLIB. Zero ads, zero telemetry.",

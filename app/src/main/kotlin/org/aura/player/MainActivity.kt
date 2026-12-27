@@ -326,8 +326,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         updateLabel.value = "Checking…"
         viewModelScope.launch {
             val currentVersion = runCatching {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.4.0"
-            }.getOrDefault("0.4.0")
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.0"
+            }.getOrDefault("0.5.0")
             when (val status = withContext(Dispatchers.IO) { updateChecker.check(currentVersion) }) {
                 is UpdateStatus.Available -> {
                     updateReleaseUrl = status.url
