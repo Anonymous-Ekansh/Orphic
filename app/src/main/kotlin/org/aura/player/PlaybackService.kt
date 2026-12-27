@@ -25,7 +25,11 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -125,13 +129,9 @@ class PlaybackService : MediaSessionService() {
         val resolving = ResolvingDataSource.Factory(direct) { spec ->
             val uri = spec.uri
             when {
-                uri.scheme == "aura" && (uri.host == "youtube" || uri.host == "youtube-video") -> {
+                uri.scheme == "aura" && uri.host == "youtube" -> {
                     val id = uri.lastPathSegment.orEmpty()
-                    val isVideo = uri.host == "youtube-video"
-                    val stream = runBlocking(Dispatchers.IO) {
-                        if (isVideo) youtube.resolveVideoStream(id) ?: youtube.resolveStream(id)
-                        else youtube.resolveStream(id)
-                    }
+                    val stream = runBlocking(Dispatchers.IO) { youtube.resolveStream(id) }
                     if (stream == null) {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
                     }
@@ -141,9 +141,24 @@ class PlaybackService : MediaSessionService() {
                         .setHttpRequestHeaders(stream.headers)
                         .build()
                 }
-                uri.scheme == "aura" && (uri.host == "spotify" || uri.host == "spotify-video") -> {
+                uri.scheme == "aura" && uri.host == "youtube-vid-only" -> {
                     val id = uri.lastPathSegment.orEmpty()
-                    val isVideo = uri.host == "spotify-video"
+                    val stream = runBlocking(Dispatchers.IO) { youtube.resolveVideoStream(id) }
+                    if (stream == null) {
+                        val reason = youtube.failure(id)?.message ?: "Video isn't available for this track."
+                        mutableVideoError.value = reason
+                        app.recordDiagnostic("stage=video_only_miss ref=*${id.takeLast(4)} reason=${youtube.failure(id)?.name ?: "-"}")
+                        throw StreamException(youtube.failure(id) ?: StreamFailure.Unsupported)
+                    }
+                    mutableVideoError.value = null
+                    app.recordDiagnostic("stage=video_only_ok ref=*${id.takeLast(4)} itag=${stream.itag} client=${stream.client}")
+                    spec.buildUpon()
+                        .setUri(Uri.parse(stream.url))
+                        .setHttpRequestHeaders(stream.headers)
+                        .build()
+                }
+                uri.scheme == "aura" && uri.host == "spotify" -> {
+                    val id = uri.lastPathSegment.orEmpty()
                     val track = Track(
                         id = id,
                         provider = SpotifyProvider.NAME,
@@ -154,14 +169,37 @@ class PlaybackService : MediaSessionService() {
                         artwork = uri.getQueryParameter("artwork"),
                         availability = Availability.Stream,
                     )
-                    val stream = runBlocking(Dispatchers.IO) {
-                        if (isVideo) spotify.resolveVideoStream(track) ?: spotify.resolveStream(track)
-                        else spotify.resolveStream(track)
-                    }
+                    val stream = runBlocking(Dispatchers.IO) { spotify.resolveStream(track) }
                     if (stream == null) {
                         throw StreamException(spotify.failure(id) ?: StreamFailure.NoMatch)
                     }
                     streamMeta["${SpotifyProvider.NAME}:$id"] = stream
+                    spec.buildUpon()
+                        .setUri(Uri.parse(stream.url))
+                        .setHttpRequestHeaders(stream.headers)
+                        .build()
+                }
+                uri.scheme == "aura" && uri.host == "spotify-vid-only" -> {
+                    val id = uri.lastPathSegment.orEmpty()
+                    val track = Track(
+                        id = id,
+                        provider = SpotifyProvider.NAME,
+                        title = uri.getQueryParameter("title").orEmpty(),
+                        artist = Artist(uri.getQueryParameter("artist").orEmpty().ifBlank { "Online" }),
+                        album = uri.getQueryParameter("album")?.let { Album(it) },
+                        durationMs = uri.getQueryParameter("duration")?.toLongOrNull() ?: 0L,
+                        artwork = uri.getQueryParameter("artwork"),
+                        availability = Availability.Stream,
+                    )
+                    val stream = runBlocking(Dispatchers.IO) { spotify.resolveVideoStream(track) }
+                    if (stream == null) {
+                        val reason = spotify.failure(id)?.message ?: "Video isn't available for this track."
+                        mutableVideoError.value = reason
+                        app.recordDiagnostic("stage=spotify_video_miss ref=*${id.takeLast(4)} reason=${spotify.failure(id)?.name ?: "-"}")
+                        throw StreamException(spotify.failure(id) ?: StreamFailure.Unsupported)
+                    }
+                    mutableVideoError.value = null
+                    app.recordDiagnostic("stage=spotify_video_ok ref=*${id.takeLast(4)} itag=${stream.itag} client=${stream.client}")
                     spec.buildUpon()
                         .setUri(Uri.parse(stream.url))
                         .setHttpRequestHeaders(stream.headers)
@@ -173,8 +211,86 @@ class PlaybackService : MediaSessionService() {
                 else -> spec
             }
         }
-        val media = DefaultMediaSourceFactory(resolving)
-            .setLoadErrorHandlingPolicy(StreamPolicy())
+        val videoResolving = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http)) { spec ->
+            val uri = spec.uri
+            when {
+                uri.scheme == "aura" && uri.host == "youtube-vid-only" -> {
+                    val id = uri.lastPathSegment.orEmpty()
+                    val stream = runBlocking(Dispatchers.IO) { youtube.resolveVideoStream(id) }
+                    if (stream == null) {
+                        mutableVideoError.value = youtube.failure(id)?.message ?: "Video isn't available for this track."
+                        app.recordDiagnostic("stage=video_only_miss ref=*${id.takeLast(4)}")
+                        throw StreamException(youtube.failure(id) ?: StreamFailure.Unsupported)
+                    }
+                    mutableVideoError.value = null
+                    app.recordDiagnostic("stage=video_only_ok ref=*${id.takeLast(4)} itag=${stream.itag} client=${stream.client}")
+                    spec.buildUpon()
+                        .setUri(Uri.parse(stream.url))
+                        .setHttpRequestHeaders(stream.headers)
+                        .build()
+                }
+                uri.scheme == "aura" && uri.host == "spotify-vid-only" -> {
+                    val id = uri.lastPathSegment.orEmpty()
+                    val track = Track(
+                        id = id,
+                        provider = SpotifyProvider.NAME,
+                        title = uri.getQueryParameter("title").orEmpty(),
+                        artist = Artist(uri.getQueryParameter("artist").orEmpty().ifBlank { "Online" }),
+                        album = uri.getQueryParameter("album")?.let { Album(it) },
+                        durationMs = uri.getQueryParameter("duration")?.toLongOrNull() ?: 0L,
+                        artwork = uri.getQueryParameter("artwork"),
+                        availability = Availability.Stream,
+                    )
+                    val stream = runBlocking(Dispatchers.IO) { spotify.resolveVideoStream(track) }
+                    if (stream == null) {
+                        mutableVideoError.value = spotify.failure(id)?.message ?: "Video isn't available for this track."
+                        app.recordDiagnostic("stage=spotify_video_miss ref=*${id.takeLast(4)}")
+                        throw StreamException(spotify.failure(id) ?: StreamFailure.Unsupported)
+                    }
+                    mutableVideoError.value = null
+                    app.recordDiagnostic("stage=spotify_video_ok ref=*${id.takeLast(4)} itag=${stream.itag} client=${stream.client}")
+                    spec.buildUpon()
+                        .setUri(Uri.parse(stream.url))
+                        .setHttpRequestHeaders(stream.headers)
+                        .build()
+                }
+                else -> spec
+            }
+        }
+        val audioFactory = DefaultMediaSourceFactory(resolving).setLoadErrorHandlingPolicy(StreamPolicy())
+        val videoOnlyFactory = DefaultMediaSourceFactory(videoResolving).setLoadErrorHandlingPolicy(StreamPolicy())
+        val media = object : MediaSource.Factory {
+            override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory {
+                audioFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                videoOnlyFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                return this
+            }
+
+            override fun setLoadErrorHandlingPolicy(loadErrorHandlingPolicy: LoadErrorHandlingPolicy): MediaSource.Factory {
+                audioFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                videoOnlyFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                return this
+            }
+
+            override fun getSupportedTypes(): IntArray = audioFactory.supportedTypes
+
+            override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                val uri = mediaItem.localConfiguration?.uri
+                if (uri != null && uri.scheme == "aura" && (uri.host == "youtube-video" || uri.host == "spotify-video")) {
+                    val videoHost = if (uri.host == "youtube-video") "youtube-vid-only" else "spotify-vid-only"
+                    val audioHost = if (uri.host == "youtube-video") "youtube" else "spotify"
+                    val videoItem = mediaItem.buildUpon().setUri(uri.buildUpon().authority(videoHost).build()).build()
+                    val audioItem = mediaItem.buildUpon().setUri(uri.buildUpon().authority(audioHost).build()).build()
+                    val isProgressive = false
+                    return if (isProgressive) videoOnlyFactory.createMediaSource(videoItem)
+                    else MergingMediaSource(
+                        videoOnlyFactory.createMediaSource(videoItem),
+                        audioFactory.createMediaSource(audioItem),
+                    )
+                }
+                return audioFactory.createMediaSource(mediaItem)
+            }
+        }
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(media)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -245,11 +361,15 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 mutableVideoRendered.value = false
+                mutableVideoError.value = null
+                activeVideoView?.get()?.let { player.setVideoTextureView(it) }
                 publishSignal(player)
                 publishWidget(player)
             }
             override fun onRenderedFirstFrame() {
                 mutableVideoRendered.value = true
+                mutableVideoError.value = null
+                app.recordDiagnostic("stage=video_first_frame")
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) = publishWidget(player)
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = publishWidget(player)
@@ -263,6 +383,25 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onPlayerError(error: PlaybackException) {
                 val item = player.currentMediaItem ?: return
+                val uri = item.localConfiguration?.uri
+                // If a merged video+audio source fails to fetch video, fall back seamlessly to audio
+                // so the song keeps playing and show an honest video unavailable notice.
+                if (uri != null && uri.scheme == "aura" && (uri.host == "youtube-video" || uri.host == "spotify-video")) {
+                    val audioHost = if (uri.host == "youtube-video") "youtube" else "spotify"
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val wasPlaying = player.playWhenReady
+                    mutableVideoError.value = mutableVideoError.value ?: "Video isn't available for this track."
+                    app.recordDiagnostic("stage=video_fallback_audio code=${error.errorCode}")
+                    val audioOnly = item.buildUpon().setUri(uri.buildUpon().authority(audioHost).build()).build()
+                    val idx = player.currentMediaItemIndex
+                    if (idx in 0 until player.mediaItemCount) {
+                        player.replaceMediaItem(idx, audioOnly)
+                        player.seekTo(idx, pos)
+                        player.prepare()
+                        player.playWhenReady = wasPlaying
+                    }
+                    return
+                }
                 val extras = item.mediaMetadata.extras
                 val provider = extras?.getString("provider").orEmpty()
                 val trackId = extras?.getString("trackId") ?: return
@@ -377,14 +516,23 @@ class PlaybackService : MediaSessionService() {
         val activeSignal = mutableSignal.asStateFlow()
         private val mutableVideoRendered = MutableStateFlow(false)
         val videoRendered = mutableVideoRendered.asStateFlow()
+        private val mutableVideoError = MutableStateFlow<String?>(null)
+        val videoError = mutableVideoError.asStateFlow()
         @Volatile private var activePlayerRef: java.lang.ref.WeakReference<ExoPlayer>? = null
+        @Volatile private var activeVideoView: java.lang.ref.WeakReference<TextureView>? = null
+
+        fun clearVideoError() {
+            mutableVideoError.value = null
+        }
 
         fun attachVideoView(view: TextureView?) {
+            activeVideoView = view?.let { java.lang.ref.WeakReference(it) }
             val exo = activePlayerRef?.get() ?: return
             exo.setVideoTextureView(view)
         }
 
         fun detachVideoView(view: TextureView?) {
+            if (activeVideoView?.get() === view) activeVideoView = null
             val exo = activePlayerRef?.get() ?: return
             exo.clearVideoTextureView(view)
             mutableVideoRendered.value = false

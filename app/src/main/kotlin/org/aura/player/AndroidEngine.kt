@@ -52,6 +52,11 @@ class AndroidEngine(
                 playback.value = playback.value.copy(videoRendered = rendered)
             }
         }
+        scope.launch {
+            PlaybackService.videoError.collect { err ->
+                playback.value = playback.value.copy(videoError = err)
+            }
+        }
         connection.addListener({
             if (scope.isActive) {
                 try {
@@ -134,6 +139,7 @@ class AndroidEngine(
             signal = PlaybackService.activeSignal.value,
             videoMode = desiredVideoMode,
             videoRendered = PlaybackService.videoRendered.value,
+            videoError = PlaybackService.videoError.value,
         )
         if (!p.isPlaying) ticker?.cancel()
         else if (ticker?.isActive != true) ticker = scope.launch {
@@ -323,8 +329,9 @@ class AndroidEngine(
     override fun setVideoMode(enabled: Boolean) {
         if (desiredVideoMode == enabled) return
         desiredVideoMode = enabled
+        PlaybackService.clearVideoError()
         val p = player ?: run {
-            playback.value = playback.value.copy(videoMode = enabled, videoRendered = false)
+            playback.value = playback.value.copy(videoMode = enabled, videoRendered = false, videoError = null)
             return
         }
         val idx = p.currentMediaItemIndex

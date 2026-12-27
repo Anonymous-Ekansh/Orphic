@@ -315,6 +315,45 @@ internal object InnerTubeJson {
         return parsed.sortedWith(comparator)
     }
 
+    /**
+     * Returns adaptive H.264 (`avc1`) MP4 video-only streams from `streamingData.adaptiveFormats`,
+     * sorted to prefer crisp mobile-friendly resolution (720p -> 480p -> 360p) for smooth playback.
+     */
+    fun adaptiveVideoFormats(root: JsonObject): List<AudioFormat> {
+        val streaming = root["streamingData"] as? JsonObject ?: return emptyList()
+        val formats = streaming["adaptiveFormats"] as? JsonArray ?: return emptyList()
+        val parsed = formats.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val mime = str(obj, "mimeType") ?: return@mapNotNull null
+            // Prefer hardware-decoded H.264/MP4 (`avc1`) so every Android phone plays smoothly without stutter.
+            if (!mime.startsWith("video/mp4", ignoreCase = true)) return@mapNotNull null
+            if (!mime.contains("avc1", ignoreCase = true)) return@mapNotNull null
+            val url = str(obj, "url")
+            val cipher = str(obj, "signatureCipher") ?: str(obj, "cipher")
+            if (url == null && cipher == null) return@mapNotNull null
+            val height = (obj["height"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+            if (height > 1080) return@mapNotNull null
+            AudioFormat(
+                itag = str(obj, "itag")?.toIntOrNull() ?: (obj["itag"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0,
+                mimeType = mime,
+                bitrate = str(obj, "bitrate")?.toLongOrNull() ?: 0L,
+                url = url,
+                cipher = cipher,
+                contentLength = str(obj, "contentLength")?.toLongOrNull(),
+                approxDurationMs = str(obj, "approxDurationMs")?.toLongOrNull(),
+            )
+        }
+        return parsed.sortedWith(
+            compareByDescending<AudioFormat> { it.url != null }
+                .thenByDescending { it.itag == 136 } // 720p avc1
+                .thenByDescending { it.itag == 135 } // 480p avc1
+                .thenByDescending { it.itag == 134 } // 360p avc1
+                .thenByDescending { it.itag == 137 } // 1080p avc1
+                .thenByDescending { it.bitrate in 300_000L..2_500_000L }
+                .thenByDescending { it.bitrate }
+        )
+    }
+
     /** Returns progressive muxed MP4 (audio+video) formats from `streamingData.formats`, preferring 720p then 360p. */
     fun videoFormats(root: JsonObject): List<AudioFormat> {
         val streaming = root["streamingData"] as? JsonObject ?: return emptyList()

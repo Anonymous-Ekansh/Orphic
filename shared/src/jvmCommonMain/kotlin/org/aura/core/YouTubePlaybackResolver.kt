@@ -250,12 +250,17 @@ class YouTubePlaybackResolver(
         throw ProviderFailureException(lastFailure ?: StreamFailure.NoAudio)
     }
 
-    /** Resolves a progressive muxed MP4 stream (audio+video) for the exact video ID. */
+    /**
+     * Resolves an H.264/MP4 video stream for the exact video ID, preferring adaptive `avc1`
+     * (paired with our reliable audio track via Media3 `MergingMediaSource`) and falling back
+     * to progressive muxed MP4 if present.
+     */
     suspend fun resolveVideo(videoId: String): ResolvedStream {
         var visitor = session.visitorData()
+        var visitorRefreshes400 = 0
         var signatureTimestamp: Int? = null
         var sigTimestampChecked = false
-        val allClients = YtClients.FALLBACK + listOf(YtClients.VISIONOS)
+        val allClients = listOf(YtClients.VISIONOS) + YtClients.FALLBACK
         var attempts = 0
         var lastFailure: StreamFailure? = null
 
@@ -268,16 +273,30 @@ class YouTubePlaybackResolver(
                     YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId)
                 }.getOrNull()
             }
-            val response = try {
-                session.player(videoId, client, visitor, signatureTimestamp)
-            } catch (error: ProviderFailureException) {
-                if (error.httpStatus == 400) {
-                    lastFailure = error.failure
-                    attempts++
-                    continue
+            var response: JsonObject? = null
+            while (response == null) {
+                try {
+                    response = session.player(videoId, client, visitor, signatureTimestamp)
+                } catch (error: ProviderFailureException) {
+                    if (error.httpStatus == 400) {
+                        lastFailure = error.failure
+                        log("video_400", videoId, label, status = 400, failure = error.failure)
+                        if (client == YtClients.VISIONOS && visitorRefreshes400 < MAX_VISITOR_400_REFRESHES) {
+                            visitorRefreshes400++
+                            session.invalidateVisitor(visitor)
+                            val refreshed = runCatching { session.visitorData(forceRefresh = true) }.getOrNull()
+                            if (refreshed != null && refreshed != visitor) {
+                                visitor = refreshed
+                                continue
+                            }
+                        }
+                        attempts++
+                        break
+                    }
+                    throw error
                 }
-                throw error
             }
+            if (response == null) continue
             val (status, reason) = InnerTubeJson.playabilityStatus(response)
             val playabilityFailure = InnerTubeJson.classifyPlayability(status, reason)
             if (playabilityFailure != null) {
@@ -288,20 +307,23 @@ class YouTubePlaybackResolver(
             if (returnedId != null && returnedId != videoId) {
                 throw ProviderFailureException(StreamFailure.Missing)
             }
-            val formats = InnerTubeJson.videoFormats(response)
+            val adaptive = InnerTubeJson.adaptiveVideoFormats(response)
+            val progressive = InnerTubeJson.videoFormats(response)
+            val candidates = adaptive + progressive
             val loudness = InnerTubeJson.loudnessDb(response)
-            if (formats.isEmpty()) {
+            if (candidates.isEmpty()) {
+                log("video_empty", videoId, label, failure = StreamFailure.Unsupported)
                 lastFailure = StreamFailure.Unsupported
                 continue
             }
             val headers = client.mediaHeaders()
-            for (format in formats) {
+            for (format in candidates) {
                 val url = formatUrl(videoId, format, client) ?: continue
                 if (!url.startsWith("https://")) continue
                 val expiry = expiryAt(response, url)
                 if (expiry <= now() + 5_000L) continue
                 attempts++
-                val probeRange = "bytes=0-65535"
+                val probeRange = if (client == YtClients.VISIONOS) "bytes=0-1" else "bytes=0-262143"
                 val probeResult = probe(url, headers, videoId, label, format.itag, probeRange)
                 if (probeResult == null) {
                     log("video_probe_ok", videoId, label, status = 206, itag = format.itag)

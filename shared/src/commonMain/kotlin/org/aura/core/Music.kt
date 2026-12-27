@@ -141,6 +141,7 @@ data class Playback(
     val signal: AudioSignal = AudioSignal(),
     val videoMode: Boolean = false,
     val videoRendered: Boolean = false,
+    val videoError: String? = null,
 ) {
     val current get() = queue.getOrNull(index)
 }

@@ -762,17 +762,24 @@ private fun TwinHarmonicBar(
                                         Row(
                                             Modifier
                                                 .clip(EdgePill)
-                                                .background(Color(0xCC111216))
-                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                                .background(Color(0xD9111216))
+                                                .clickable(enabled = state.videoError != null) { engine.setVideoMode(false) }
+                                                .padding(horizontal = 14.dp, vertical = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(14.dp),
-                                                color = p.limeInk,
-                                                strokeWidth = 2.dp,
-                                            )
-                                            Text("Loading video…", color = Color(0xFFEAF6FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                            val err = state.videoError
+                                            if (err == null) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(14.dp),
+                                                    color = p.limeInk,
+                                                    strokeWidth = 2.dp,
+                                                )
+                                                Text("Loading video…", color = Color(0xFFEAF6FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                            } else {
+                                                Text(err, color = Color(0xFFEAF6FF), fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("Song", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            }
                                         }
                                     }
                                 }
