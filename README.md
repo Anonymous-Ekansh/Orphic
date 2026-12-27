@@ -1,6 +1,6 @@
 <div align="center">
 
-  <img src="app/src/main/res/drawable-nodpi/orphic_note.png" width="96" height="96" alt="Orphic Icon" />
+  <img src="app/src/main/res/drawable-nodpi/orphic_note.png" width="88" height="88" alt="Orphic Icon" />
 
   <h1>orphic.</h1>
 
@@ -10,26 +10,26 @@
   </p>
 
   <p>
-    <a href="#-showcase">Showcase</a> •
-    <a href="#-features">Features</a> •
-    <a href="#-sources--provenance">Sources</a> •
-    <a href="#-architecture">Architecture</a> •
-    <a href="#-build">Build</a> •
-    <a href="#-support">Support</a>
+    <a href="#showcase">Showcase</a> &middot;
+    <a href="#features">Features</a> &middot;
+    <a href="#sources--provenance">Sources</a> &middot;
+    <a href="#architecture">Architecture</a> &middot;
+    <a href="#build">Build</a> &middot;
+    <a href="#support">Support</a>
   </p>
 
   <p>
     <a href="https://github.com/Anonymous-Ekansh/Orphic/releases/latest">
-      <img alt="Latest Release" src="https://img.shields.io/badge/Download-v0.6.0%20APK-b6ff3b?labelColor=111216&style=for-the-badge" />
+      <img alt="Latest Release" src="https://img.shields.io/badge/Download-v0.6.0%20APK-b6ff3b?labelColor=0b0c0e&style=for-the-badge" />
     </a>
   </p>
 
   <p>
-    <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(SDK%2035)-1f222b?style=flat-square" />
-    <img alt="Kotlin Multiplatform" src="https://img.shields.io/badge/Kotlin-Multiplatform-1f222b?style=flat-square" />
-    <img alt="Compose Multiplatform" src="https://img.shields.io/badge/UI-Compose%20Multiplatform-1f222b?style=flat-square" />
-    <img alt="No Ads" src="https://img.shields.io/badge/Ads-None-1f222b?style=flat-square" />
-    <img alt="Offline Tests" src="https://img.shields.io/badge/Tests-101%20passing-b6ff3b?labelColor=1f222b&style=flat-square" />
+    <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(SDK%2035)-181a20?style=flat-square" />
+    <img alt="Kotlin Multiplatform" src="https://img.shields.io/badge/Kotlin-Multiplatform-181a20?style=flat-square" />
+    <img alt="Compose Multiplatform" src="https://img.shields.io/badge/UI-Compose%20Multiplatform-181a20?style=flat-square" />
+    <img alt="No Ads" src="https://img.shields.io/badge/Ads-None-181a20?style=flat-square" />
+    <img alt="Offline Tests" src="https://img.shields.io/badge/Tests-101%20passing-b6ff3b?labelColor=181a20&style=flat-square" />
   </p>
 
 </div>
@@ -38,15 +38,15 @@
 
 ## About
 
-Orphic pairs a minimalist, subtly retro-pixel identity (**Pixelify Sans** + **Outfit** over obsidian, AMOLED, and crisp light surfaces) with modern music discovery, smooth glassmorphic controls, synced lyrics, video mode, and local library management.
+Orphic pairs a minimalist, retro-pixel identity (**Pixelify Sans** and **Outfit** across Dark, AMOLED, and Light surfaces) with modern music discovery, smooth glassmorphic controls, synced lyrics, video mode, and local library management.
 
-- **No mandatory account.** Start listening immediately.
-- **No ads and no paid backend.** Everything runs on-device against public catalogues and your own files.
-- **Privacy by default.** Library, history, and preferences stay local; optional service credentials are encrypted separately with **Android Keystore AES-256-GCM** and excluded from backups and logs.
+- **No mandatory account.** Open the app and start listening.
+- **No ads and no paid backend.** Runs on-device against public catalogues and your own files.
+- **Privacy by default.** Library, play history, and preferences stay local. Optional service credentials are encrypted separately with **Android Keystore AES-256-GCM** and excluded from backups and diagnostic logs.
 
 ---
 
-## 📸 Showcase
+## Showcase
 
 <div align="center">
   <table>
@@ -83,31 +83,31 @@ Orphic pairs a minimalist, subtly retro-pixel identity (**Pixelify Sans** + **Ou
 
 ---
 
-## ✨ Features
+## Features
 
-### Discovery & recommendations
-- **Global, region-neutral cold start:** New listeners get balanced multi-genre charts and discovery feeds—no forced regional skew.
-- **Taste-aware on-device engine:** Builds a weighted profile from favourites, **substantial listens** (`≥ 60%` of track duration or `≥ 60s`), play history by time of day (`Morning` / `Afternoon` / `Evening` / `Night`), and forgotten favourites.
-- **Graph-based picks:** Uses related-track relationships to surface genuinely new similar artists, deduplicates cross-provider matches, filters spam tags (`slowed`, `reverb`, `nightcore`, `8d audio`), and enforces artist diversity.
-- **Dedicated Mood Stations:** 10 pixel-art mood stations (`Feel good`, `Focus`, `Chill`, `Workout`, `Romance`, `Party`, `Rainy day`, `Late drive`, `Sleep`, `Morning`) with **Play**, **Shuffle**, **New mix** rotation, and in-place mood switcher pills—without redirecting to Search.
-- **Negative feedback:** One tap for **Not interested** or **Hide \<artist\>** in track options, plus **Reset hidden items** in Settings.
-- **Home & Search:** Cold-start Home cache (`HomeFeedCache`), Spotlight hero cards, 3×2 **Speed dial**, **Mashup & Remixes**, direct deduplicated artist pages, and Search tabs for **`Songs`** · **`Artists`** · **`Suggestions`**.
+### Discovery & Recommendations
+- **Global cold start.** New listeners receive balanced multi-genre charts and discovery feeds without regional skew.
+- **On-device taste engine.** Ranks candidates using favourites, **substantial listens** (`>= 60%` of duration or `>= 60s`), play history grouped by time of day (`Morning` / `Afternoon` / `Evening` / `Night`), and forgotten favourites.
+- **Graph-based picks.** Queries related-track relationships to surface new similar artists, deduplicates cross-provider matches, filters spam tags (`slowed`, `reverb`, `nightcore`, `8d audio`), and enforces artist diversity.
+- **Dedicated Mood Stations.** 10 pixel-art mood stations (`Feel good`, `Focus`, `Chill`, `Workout`, `Romance`, `Party`, `Rainy day`, `Late drive`, `Sleep`, `Morning`) with **Play**, **Shuffle**, **New mix** rotation, and in-place switcher pills.
+- **Negative feedback.** Hide tracks (**Not interested**) or artists (**Hide \<artist\>**) directly from track options, with **Reset hidden items** in Settings.
+- **Home & Search.** Cold-start Home cache (`HomeFeedCache`), Spotlight cards, 3x2 **Speed dial**, **Mashup & Remixes**, deduplicated artist pages, and Search tabs for **`Songs`** &middot; **`Artists`** &middot; **`Suggestions`**.
 
-### Playback, video & widgets
-- **Decoupled Video Mode:** Switch between **Song** and **Video** inline or fullscreen while audio plays continuously via a synced secondary Media3 video follower, with graceful fallback to cover art if no official video is available.
-- **Twin-Harmonic Ribbon:** Smooth quadratic Bézier dual-wave progress bar with a glowing diamond thumb across Now Playing, Lyrics, MiniPlayer, and home-screen widgets.
-- **Unified Artwork Loader:** Shared LRU + disk-cached `ArtworkLoader` powering Media3 notifications, lockscreen controls, Bluetooth, and both home-screen widgets (**Orphic Glass Bar 4×1** and **Orphic Poster 4×2**).
-- **Audio controls:** Built-in **5-band Equalizer & Bass Boost** (7 presets + system EQ launcher), bounded **256 MB** stream cache, independent **speed** (`0.75×`–`2.0×`) and **pitch** (`0.75×`–`1.5×`), skip silence, loudness normalization, sleep timer, and live **Signal path** readout (`OPUS`, bitrate, sample rate, channels).
+### Playback, Video & Widgets
+- **Decoupled Video Mode.** Toggle between **Song** and **Video** inline or fullscreen while audio plays continuously via a synced secondary Media3 video follower, falling back cleanly to cover art when no official video exists.
+- **Twin-Harmonic Ribbon.** Smooth quadratic Bezier dual-wave progress bar with a diamond thumb across Now Playing, Lyrics, MiniPlayer, and home-screen widgets.
+- **Unified Artwork Loader.** Shared LRU and disk-cached `ArtworkLoader` powering Media3 notifications, lockscreen controls, Bluetooth, and both widgets (**Orphic Glass Bar 4x1** and **Orphic Poster 4x2**).
+- **Audio controls.** Built-in **5-band Equalizer & Bass Boost** (7 presets plus system EQ launcher), bounded **256 MB** stream cache, independent **speed** (`0.75x`–`2.0x`) and **pitch** (`0.75x`–`1.5x`), skip silence, loudness normalization, sleep timer, and live **Signal path** readout.
 
-### Lyrics, library & privacy
-- **Synced lyrics & shareable cards:** Time-synced lyrics from [LRCLIB](https://lrclib.net/docs) cached locally for offline replay, tap-to-seek, and **`1080×1350` PNG lyric cards** rendered with bundled **Pixelify Sans** and **Outfit**.
-- **Library & playlist import:** Local SAF audio files (stay in place), favourites, custom descriptions, track reordering, swipe-right to queue, and **one-tap Sync** for playlists imported from public links, optional **YouTube Music** sign-in, or native **Spotify** email one-time-code sign-in.
-- **Stats & backups:** SQLDelight `aura.db` (v3, non-destructive migrations) powers **Your recap** (30-day & all-time top tracks, artists, minutes, and shareable text recap), JSON backup/restore, redacted diagnostic log export, and optional encrypted **ListenBrainz** scrobbling.
-- **Updates & themes:** Launch-time GitHub Releases check with release notes and direct APK download link. Four themes (`System`, `Dark`, `AMOLED`, `Light`) honoring OS motion and Battery Saver settings.
+### Lyrics, Library & Privacy
+- **Synced lyrics & lyric cards.** Time-synced lyrics from [LRCLIB](https://lrclib.net/docs) cached offline, tap-to-seek, and **`1080x1350` PNG lyric cards** rendered with bundled **Pixelify Sans** and **Outfit**.
+- **Library & playlist import.** Local SAF audio files (kept in place), favourites, descriptions, track reordering, swipe-right to queue, and **one-tap Sync** for playlists imported from public links, optional **YouTube Music** sign-in, or native **Spotify** email one-time-code sign-in.
+- **Stats & backups.** SQLDelight `aura.db` (v3, non-destructive migrations) powers **Your recap** (30-day and all-time top tracks, artists, minutes, and shareable text recap), JSON backup/restore, redacted diagnostic log export, and optional encrypted **ListenBrainz** scrobbling.
+- **Updates & themes.** Launch-time GitHub Releases check with release notes and direct APK download link. Four themes (`System`, `Dark`, `AMOLED`, `Light`) honoring OS motion and Battery Saver settings.
 
 ---
 
-## 🔗 Sources & Provenance
+## Sources & Provenance
 
 | Source | Role |
 |---|---|
@@ -120,7 +120,7 @@ Only play audio you have permission to access.
 
 ---
 
-## 🧱 Architecture
+## Architecture
 
 ```text
 app/                Android entry point, Media3 service, VideoDeck, EQ, ArtworkLoader, widgets & Keystore
@@ -132,16 +132,16 @@ docs/               STATUS.md & README screenshots
 
 | Local File | Contents |
 |---|---|
-| `aura.db` | SQLDelight v3 — imported local audio + play history (with `hour_of_day`) |
-| `listening.json` | Playlists, favourites, recent tracks, hidden filters & settings (backup-safe) |
-| `home_cache.json` | Instant cold-start Home discovery snapshot (v2) |
+| `aura.db` | SQLDelight v3 — imported local audio and play history (with `hour_of_day`) |
+| `listening.json` | Playlists, favourites, recent tracks, hidden filters, and settings (backup-safe) |
+| `home_cache.json` | Cold-start Home discovery snapshot (v2) |
 | `lyrics_cache.json` | Bounded offline synced lyrics cache |
 | `listener.bin` | Encrypted optional listener welcome profile (`noBackupFilesDir`) |
 | `auth_session.bin` / `spotify_session.bin` / `scrobble_session.bin` | Encrypted optional tokens (never included in backups or logs) |
 
 ---
 
-## 🛠️ Build
+## Build
 
 Requires **JDK 17** and **Android SDK 35**.
 
@@ -149,7 +149,7 @@ Requires **JDK 17** and **Android SDK 35**.
 # Run deterministic unit tests and build the debug APK
 ./gradlew :shared:jvmTest :app:assembleDebug
 
-# Install or upgrade in place (preserves aura.db, playlists & sessions)
+# Install or upgrade in place (preserves aura.db, playlists, and sessions)
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -164,10 +164,10 @@ See [docs/STATUS.md](docs/STATUS.md) for recent milestones, verification results
 
 ---
 
-## 📬 Support
+## Support
 
-Questions, bug reports, or feedback?
-- **Email:** [helloworldiamekansh@gmail.com](mailto:helloworldiamekansh@gmail.com) (also available in **Settings → Support → Contact us**)
+Questions, bug reports, or feedback:
+- **Email:** [helloworldiamekansh@gmail.com](mailto:helloworldiamekansh@gmail.com) (also in **Settings → Support → Contact us**)
 - **Issues:** [github.com/Anonymous-Ekansh/Orphic/issues](https://github.com/Anonymous-Ekansh/Orphic/issues)
 
 ---
