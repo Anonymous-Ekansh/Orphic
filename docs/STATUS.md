@@ -1,5 +1,13 @@
 # Orphic status
 
+## Graph-based recommendations, taste seeds & negative feedback (2026-12-27)
+
+- **Non-destructive schema v2 → v3 (`2.sqm`, `History.sq`, `History.kt`):** Added `hour_of_day INTEGER NOT NULL DEFAULT -1` to `play_event`, `updatePlayTime` (extends play duration via `MAX` without double-counting plays), and `recentEvents(limit)`. Existing `local_file` and `play_event` rows are preserved across migration.
+- **4-slot seed selection & completion weighting (`Recommendations.kt`):** Added `DayPeriod` (`Morning`/`Afternoon`/`Evening`/`Night`), `isSubstantialListen` (`≥ 60%` of duration or `≥ 60s` fallback), `selectTasteSeeds` (`fresh`, `weeklyTop`, `periodTop`, and 4h-rotating `forgotten`), and `needsTasteRefresh` (4-hour TTL or 3 newly completed listens).
+- **Graph-based personalized picks (`MainActivity.kt`, `Discover.kt`):** `refreshPicks()` now queries `youtube.related(seed)` concurrently for up to 3 distinct seed tracks before blending query seeds when sparse or when a style is selected, using transparent headings (`Because you played …`, `Late night picks`, `<Style> for you`). **Keep listening** skips the top 2 just-played tracks when enough history exists. Background auto-refresh avoids flashing loaders when picks are already visible.
+- **Negative feedback (`Listening.kt`, `Recommendations.kt`, `Library.kt`, `Discover.kt`, `MoodScreen.kt`):** Added backward-compatible `hiddenTrackKeys` and `hiddenArtists` (with `hideTrack`, `hideArtist`, `isHidden`, `resetHidden`), **Not interested** / **Hide <artist>** actions in `TrackOptions`, live filtering across Home, Spotlight, Moods, Picks, and Remixes, and **Reset hidden items** in Settings → Library & privacy.
+- **Verification:** `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) passed with 99/99 deterministic tests (including v2→v3 migration, `TasteSeeds`, `DayPeriod`, `isSubstantialListen`, `needsTasteRefresh`, and negative-feedback tests).
+
 ## Dedicated Mood stations (2026-12-27)
 
 - **`Moods.kt`:** Added 10 curated global `Mood` stations (`Feel good`, `Focus`, `Chill`, `Workout`, `Romance`, `Party`, `Rainy day`, `Late drive`, `Sleep`, `Morning`), each with 4 distinct region-neutral multi-genre queries rotated per refresh round (`queriesFor(round, count)`).

@@ -34,11 +34,18 @@ data class ListeningStats(
     }.trim()
 }
 
-/** SQLDelight-backed play-event store powering Forgotten Favourites, stats, and recaps. */
+data class PlayRecord(
+    val track: Track,
+    val playedAtMs: Long,
+    val playTimeMs: Long,
+    val hourOfDay: Int = -1,
+)
+
+/** SQLDelight-backed play-event store powering Forgotten Favourites, stats, recaps, and taste seeds. */
 class HistoryStore(private val db: AuraDatabase) {
     private val queries get() = db.historyQueries
 
-    fun recordPlay(track: Track, playedAtMs: Long, playTimeMs: Long) {
+    fun recordPlay(track: Track, playedAtMs: Long, playTimeMs: Long, hourOfDay: Int = -1) {
         if (playTimeMs < MIN_RECORDED_PLAY_MS) return
         queries.recordPlay(
             provider = track.provider,
@@ -50,8 +57,39 @@ class HistoryStore(private val db: AuraDatabase) {
             artwork = track.artwork,
             played_at_ms = playedAtMs,
             play_time_ms = playTimeMs,
+            hour_of_day = hourOfDay.toLong(),
         )
     }
+
+    /** Extends the recorded duration of an existing play row without double-counting plays. */
+    fun updatePlayTime(track: Track, playedAtMs: Long, playTimeMs: Long) {
+        if (playTimeMs < MIN_RECORDED_PLAY_MS) return
+        queries.updatePlayTime(
+            playTimeMs = playTimeMs,
+            provider = track.provider,
+            trackId = track.id,
+            playedAtMs = playedAtMs,
+        )
+    }
+
+    fun recentEvents(limit: Long = 200L): List<PlayRecord> =
+        queries.recentEvents(limit).executeAsList().map { row ->
+            PlayRecord(
+                track = Track(
+                    id = row.track_id,
+                    provider = row.provider,
+                    title = row.title,
+                    artist = Artist(row.artist),
+                    album = row.album?.let { Album(it, row.artwork) },
+                    durationMs = row.duration_ms,
+                    artwork = row.artwork,
+                    availability = if (row.provider == "Device") Availability.Local else Availability.Stream,
+                ),
+                playedAtMs = row.played_at_ms,
+                playTimeMs = row.play_time_ms,
+                hourOfDay = row.hour_of_day.toInt(),
+            )
+        }
 
     fun stats(sinceMs: Long, nowMs: Long, trackLimit: Long = 10L, artistLimit: Long = 8L): ListeningStats {
         val totals = queries.totalsSince(sinceMs).executeAsOne()

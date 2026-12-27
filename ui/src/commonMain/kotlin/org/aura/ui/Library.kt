@@ -324,6 +324,19 @@ internal fun displayLicense(raw: String?): String? {
                         add(Triple(Glyph.Queue, "Add to queue") { a.engine.append(track); close() })
                         add(Triple(Glyph.Add, "Add to playlist") { choosing = true })
                     }
+                    if (track.availability == Availability.Stream && origin == null) {
+                        add(Triple(Glyph.Remove, "Not interested") {
+                            a.change { it.hideTrack(track) }
+                            close()
+                        })
+                        if (RecommendationEngine.isHideableArtist(track.artist.name)) {
+                            val primary = track.artist.name.substringBefore(",").trim()
+                            add(Triple(Glyph.Remove, "Hide $primary") {
+                                a.change { it.hideArtist(primary) }
+                                close()
+                            })
+                        }
+                    }
                     if (origin != null) {
                         val pl = a.saved.playlists.find { it.name == origin }
                         val idx = pl?.tracks?.indexOfFirst(track::sameAs) ?: -1
@@ -1430,6 +1443,22 @@ private class QueuePreview(tracks: List<Track>) {
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(pauseHistory = v) } },
                     )
+                    val hiddenTracks = s.hiddenTrackKeys.size
+                    val hiddenArtists = s.hiddenArtists.size
+                    val hasHidden = hiddenTracks > 0 || hiddenArtists > 0
+                    if (hasHidden) {
+                        val parts = buildList {
+                            if (hiddenTracks > 0) add(plural(hiddenTracks, "song"))
+                            if (hiddenArtists > 0) add(plural(hiddenArtists, "artist"))
+                        }.joinToString(" · ")
+                        SettingsValueRow(
+                            icon = Glyph.History,
+                            title = "Reset hidden items",
+                            subtitle = "$parts hidden from recommendations.",
+                            pos = SegmentPos.Middle,
+                            onClick = { a.change { it.resetHidden() } },
+                        )
+                    }
                     SettingsValueRow(
                         icon = Glyph.Remove,
                         title = "Clear recent tracks",

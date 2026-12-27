@@ -110,6 +110,8 @@ data class Listening(
     // Missing on legacy profiles. Only a new store explicitly opts into first-run setup.
     val setupComplete: Boolean = true,
     val discoveryStyle: String? = null,
+    val hiddenTrackKeys: Set<String> = emptySet(),
+    val hiddenArtists: Set<String> = emptySet(),
 ) {
     fun favourite(track: Track) = favourites.any(track::sameAs)
     fun toggle(track: Track) = copy(
@@ -174,6 +176,20 @@ data class Listening(
             if (list == null || list == it.name) it.copy(tracks = it.tracks.filterNot(track::sameAs)) else it
         }
     )
+    fun hideTrack(track: Track) = copy(
+        hiddenTrackKeys = hiddenTrackKeys + "${track.provider}:${track.id}",
+    )
+    fun hideArtist(rawArtist: String): Listening {
+        val key = RecommendationEngine.primaryArtistKey(rawArtist)
+        if (key.isEmpty()) return this
+        return copy(hiddenArtists = hiddenArtists + key)
+    }
+    fun isHidden(track: Track): Boolean {
+        if ("${track.provider}:${track.id}" in hiddenTrackKeys) return true
+        if (hiddenArtists.isEmpty()) return false
+        return RecommendationEngine.splitArtistTokens(track.artist.name).any { it in hiddenArtists }
+    }
+    fun resetHidden() = copy(hiddenTrackKeys = emptySet(), hiddenArtists = emptySet())
 }
 
 val DiscoveryStyles = listOf("Pop", "Hip-hop", "Indie", "Electronic", "Rock",

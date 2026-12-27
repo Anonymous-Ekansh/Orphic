@@ -483,29 +483,33 @@ private fun SearchStart(
     val features = remember(landing, feed.tracks, a.saved, topArtists) {
         if (!landing) emptyList() else RecommendationEngine.pickSpotlight(feed.tracks, a.saved, topArtists, limit = 5)
     }
-    val speedDial = remember(landing, recent, a.saved.favourites, feed.tracks, features) {
+    val speedDial = remember(landing, recent, a.saved, feed.tracks, features) {
         if (!landing) emptyList() else {
             val skip = recent.take(4) + features
             val freshPool = (a.saved.favourites + feed.tracks)
-                .filter { it.availability != Availability.MetadataOnly }
+                .filter { it.availability != Availability.MetadataOnly && !a.saved.isHidden(it) }
                 .filterNot { candidate -> skip.any { it.sameAs(candidate) } }
                 .distinctBy { it.provider to it.id }
             (if (freshPool.size >= 6) freshPool else (a.saved.favourites + recent + feed.tracks)
-                .filter { it.availability != Availability.MetadataOnly }
+                .filter { it.availability != Availability.MetadataOnly && !a.saved.isHidden(it) }
                 .distinctBy { it.provider to it.id }
             ).take(6)
         }
     }
-    // Keep the playback queue in provider order while removing duplicate Home rows.
-    val remaining = remember(feed.tracks, features, speedDial) {
-        if (features.isEmpty() && speedDial.isEmpty()) feed.tracks
-        else feed.tracks.filterNot { t -> features.any { it.sameAs(t) } || speedDial.any { it.sameAs(t) } }
+    // Keep the playback queue in provider order while removing duplicate and hidden Home rows.
+    val remaining = remember(feed.tracks, features, speedDial, a.saved.hiddenTrackKeys, a.saved.hiddenArtists) {
+        val visible = if (landing) feed.tracks.filterNot(a.saved::isHidden) else feed.tracks
+        if (features.isEmpty() && speedDial.isEmpty()) visible
+        else visible.filterNot { t -> features.any { it.sameAs(t) } || speedDial.any { it.sameAs(t) } }
     }
     val quick = remember(remaining, landing) {
         if (landing && remaining.size >= 6) remaining.take(6) else emptyList()
     }
     val rediscover = remember(landing, a.saved.favourites, recent) {
         if (!landing) emptyList() else a.saved.favourites.filterNot { fav -> recent.any { it.sameAs(fav) } }.take(10)
+    }
+    val visibleMixes = remember(mixes.tracks, a.saved.hiddenTrackKeys, a.saved.hiddenArtists) {
+        mixes.tracks.filterNot(a.saved::isHidden)
     }
     val columns = (LocalWindowInfo.current.containerSize.width / LocalDensity.current.density / 162).toInt().coerceIn(2, 4)
     val margin = if (landing) 0.dp else Gut
@@ -602,17 +606,24 @@ private fun SearchStart(
                     }
                 }
                 if (recent.isNotEmpty()) item(key = "recent") {
-                    Box(Modifier.padding(horizontal = Gut)) { Section("Keep listening") }
-                    val pairs = remember(recent) { recent.chunked(2) }
-                    LazyRow(contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                        items(pairs) { pair ->
-                            Column(Modifier.width(242.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                pair.forEach { t ->
-                                    Row(Modifier.fillMaxWidth().pressScale(onClickLabel = "Play " + t.title) {
-                                        a.engine.play(Playlist("Recent", recent), t)
-                                    }, verticalAlignment = Alignment.CenterVertically) {
-                                        Cover(t, Modifier.size(50.dp), EdgeSmall)
-                                        TrackTitle(t, t.sameAs(current), Modifier.weight(1f).padding(start = 12.dp))
+                    // Offset past the top 2 just-played items when enough history exists so shelves stay varied.
+                    val displayRecent = remember(recent) {
+                        val trimmed = recent.filterNot(a.saved::isHidden)
+                        if (trimmed.size >= 8) trimmed.drop(2) else trimmed
+                    }
+                    if (displayRecent.isNotEmpty()) {
+                        Box(Modifier.padding(horizontal = Gut)) { Section("Keep listening") }
+                        val pairs = remember(displayRecent) { displayRecent.chunked(2) }
+                        LazyRow(contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                            items(pairs) { pair ->
+                                Column(Modifier.width(242.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    pair.forEach { t ->
+                                        Row(Modifier.fillMaxWidth().pressScale(onClickLabel = "Play " + t.title) {
+                                            a.engine.play(Playlist("Recent", displayRecent), t)
+                                        }, verticalAlignment = Alignment.CenterVertically) {
+                                            Cover(t, Modifier.size(50.dp), EdgeSmall)
+                                            TrackTitle(t, t.sameAs(current), Modifier.weight(1f).padding(start = 12.dp))
+                                        }
                                     }
                                 }
                             }
@@ -635,10 +646,11 @@ private fun SearchStart(
                     Shelf(favourites, current) { a.engine.play(Playlist("Favourites", favourites), it) }
                 }
                 val hasTastePicks = picks.tracks.isNotEmpty() || picks.loading || picks.notice != null
-                if (hasTastePicks && picks.query.isNotBlank()) item(key = "personal") {
-                    val picksHeading = a.saved.discoveryStyle
-                        ?.takeIf { a.saved.discoveryQuery() != null }
-                        ?.let { "$it for you" }
+                if (hasTastePicks && (picks.query.isNotBlank() || !picks.heading.isNullOrBlank())) item(key = "personal") {
+                    val picksHeading = picks.heading?.takeIf { it.isNotBlank() }
+                        ?: a.saved.discoveryStyle
+                            ?.takeIf { a.saved.discoveryQuery() != null }
+                            ?.let { "$it for you" }
                         ?: "Picked for you"
                     Box(Modifier.padding(horizontal = Gut)) {
                         Section(picksHeading, "Change", preferences)
@@ -657,7 +669,7 @@ private fun SearchStart(
                     QuickPicks(quick, current, ::play)
                 }
                 if (feed.tracks.isNotEmpty()) item(key = "artistsExplore") {
-                    ArtistSpotlightRow(feed.tracks + a.saved.favourites, onOpenArtist)
+                    ArtistSpotlightRow((feed.tracks + a.saved.favourites).filterNot(a.saved::isHidden), onOpenArtist)
                 }
                 if (feed.collections.isNotEmpty()) item(key = "collections") {
                     Column {
@@ -771,13 +783,13 @@ private fun SearchStart(
                     }
                 }
             }
-            if (landing && !feed.loading && !picks.loading && mixes.tracks.isNotEmpty()) item(key = "mashupRemixes") {
+            if (landing && !feed.loading && !picks.loading && visibleMixes.isNotEmpty()) item(key = "mashupRemixes") {
                 Spacer(Modifier.height(10.dp))
                 MixesForYou(
-                    mixes = mixes.tracks,
+                    mixes = visibleMixes,
                     current = current,
                     onPlay = { track ->
-                        a.engine.play(Playlist("Mashup & Remixes", mixes.tracks), track)
+                        a.engine.play(Playlist("Mashup & Remixes", visibleMixes), track)
                     },
                 )
             }

@@ -8,15 +8,27 @@ CREATE TABLE play_event (
     duration_ms INTEGER NOT NULL,
     artwork TEXT,
     played_at_ms INTEGER NOT NULL,
-    play_time_ms INTEGER NOT NULL
+    play_time_ms INTEGER NOT NULL,
+    hour_of_day INTEGER NOT NULL DEFAULT -1
 );
 
 CREATE INDEX idx_play_event_time ON play_event(played_at_ms);
 CREATE INDEX idx_play_event_track ON play_event(provider, track_id);
 
 recordPlay:
-INSERT INTO play_event(provider, track_id, title, artist, album, duration_ms, artwork, played_at_ms, play_time_ms)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO play_event(provider, track_id, title, artist, album, duration_ms, artwork, played_at_ms, play_time_ms, hour_of_day)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+updatePlayTime:
+UPDATE play_event
+SET play_time_ms = MAX(play_time_ms, :playTimeMs)
+WHERE provider = :provider AND track_id = :trackId AND played_at_ms = :playedAtMs;
+
+recentEvents:
+SELECT provider, track_id, title, artist, album, duration_ms, artwork, played_at_ms, play_time_ms, hour_of_day
+FROM play_event
+ORDER BY played_at_ms DESC
+LIMIT ?;
 
 totalsSince:
 SELECT COUNT(1) AS play_count, COALESCE(SUM(play_time_ms), 0) AS total_ms

@@ -60,8 +60,8 @@ internal fun MoodScreen(
         }
     }
 
-    val playable = remember(feed.tracks) {
-        feed.tracks.filter { it.availability == Availability.Stream }
+    val playable = remember(feed.tracks, a.saved.hiddenTrackKeys, a.saved.hiddenArtists) {
+        feed.tracks.filter { it.availability == Availability.Stream && !a.saved.isHidden(it) }
     }
     val featured = remember(playable) { if (playable.size >= 6) playable.take(4) else emptyList() }
     val listRows = remember(playable, featured) {

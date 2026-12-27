@@ -69,4 +69,52 @@ class HistoryTest {
         assertEquals(1, db.libraryQueries.listFiles().executeAsList().size)
         assertEquals(0L, HistoryStore(db).stats(0L, 1_000_000L).totalPlays)
     }
+
+    @Test
+    fun v2ToV3MigrationPreservesPlayEventsAndSupportsExtendAndHourOfDay() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        driver.execute(
+            null,
+            "CREATE TABLE local_file (uri TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT, duration INTEGER NOT NULL, artwork TEXT);",
+            0,
+        )
+        driver.execute(
+            null,
+            """CREATE TABLE play_event (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider TEXT NOT NULL,
+                track_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                album TEXT,
+                duration_ms INTEGER NOT NULL,
+                artwork TEXT,
+                played_at_ms INTEGER NOT NULL,
+                play_time_ms INTEGER NOT NULL
+            );""",
+            0,
+        )
+        driver.execute(
+            null,
+            "INSERT INTO play_event(provider, track_id, title, artist, album, duration_ms, artwork, played_at_ms, play_time_ms) VALUES ('YouTube', 'legacy1', 'Legacy Song', 'Artist', NULL, 200000, NULL, 50000, 120000);",
+            0,
+        )
+        AuraDatabase.Schema.migrate(driver, 2, AuraDatabase.Schema.version)
+        val store = HistoryStore(AuraDatabase(driver))
+        val legacy = store.recentEvents(10).single()
+        assertEquals("legacy1", legacy.track.id)
+        assertEquals(-1, legacy.hourOfDay)
+        assertEquals(120_000L, legacy.playTimeMs)
+
+        // New play records hourOfDay and updatePlayTime extends without double-counting plays.
+        val track = Track("t1", "YouTube", "Night Song", Artist("Echo"), durationMs = 200_000L, availability = Availability.Stream)
+        store.recordPlay(track, 90_000L, 30_000L, hourOfDay = 23)
+        store.updatePlayTime(track, 90_000L, 175_000L)
+        store.updatePlayTime(track, 90_000L, 45_000L) // MAX prevents shrinking
+        val updated = store.recentEvents(10).first()
+        assertEquals("t1", updated.track.id)
+        assertEquals(23, updated.hourOfDay)
+        assertEquals(175_000L, updated.playTimeMs)
+        assertEquals(2L, store.stats(0L, 100_000L).totalPlays)
+    }
 }

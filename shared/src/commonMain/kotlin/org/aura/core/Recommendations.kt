@@ -2,6 +2,39 @@ package org.aura.core
 
 import kotlin.math.ln
 
+enum class DayPeriod(val label: String) {
+    Morning("Morning"),
+    Afternoon("Afternoon"),
+    Evening("Evening"),
+    Night("Late night"),
+}
+
+fun dayPeriodForHour(hour: Int): DayPeriod = when (hour) {
+    in 5..11 -> DayPeriod.Morning
+    in 12..16 -> DayPeriod.Afternoon
+    in 17..22 -> DayPeriod.Evening
+    else -> DayPeriod.Night
+}
+
+/**
+ * Four complementary recommendation seed slots selected from local history & favourites.
+ * Each slot serves a different discovery role so Home stays varied across the day.
+ */
+data class TasteSeeds(
+    val fresh: List<Track> = emptyList(),
+    val weeklyTop: Track? = null,
+    val forgotten: Track? = null,
+    val periodTop: Track? = null,
+    val period: DayPeriod = DayPeriod.Afternoon,
+) {
+    /** Ordered distinct seed tracks (max 4), deduplicated by provider + id. */
+    fun ordered(): List<Track> =
+        (fresh + listOfNotNull(weeklyTop, periodTop, forgotten))
+            .distinctBy { it.provider to it.id }
+
+    val isEmpty: Boolean get() = ordered().isEmpty()
+}
+
 /**
  * Pure, deterministic on-device taste profile derived from local library data and play stats.
  * Never infers playback rights and never forces any single regional catalogue for new listeners.
@@ -35,6 +68,128 @@ data class TasteProfile(
  */
 object RecommendationEngine {
     const val SUPPORT_EMAIL = "helloworldiamekansh@gmail.com"
+    const val FOUR_HOURS_MS = 4L * 60L * 60L * 1000L
+    private const val WEEK_MS = 7L * 24L * 60L * 60L * 1000L
+    private const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
+    private const val MIN_SUBSTANTIAL_FALLBACK_MS = 60_000L
+
+    /** True when the listener stayed for at least 60% of the song (or 60s if duration is unknown). */
+    fun isSubstantialListen(playTimeMs: Long, durationMs: Long): Boolean =
+        if (durationMs > 0L) playTimeMs >= (durationMs * 3L) / 5L
+        else playTimeMs >= MIN_SUBSTANTIAL_FALLBACK_MS
+
+    /** Refresh personalized picks after 4 hours OR once 3+ new songs finish playing. */
+    fun needsTasteRefresh(
+        cachedAtMs: Long,
+        nowMs: Long,
+        completedSinceRefresh: Int,
+        ttlMs: Long = FOUR_HOURS_MS,
+        minCompleted: Int = 3,
+    ): Boolean = cachedAtMs <= 0L || (nowMs - cachedAtMs) >= ttlMs || completedSinceRefresh >= minCompleted
+
+    /** True when the artist string names a real hideable creator rather than a platform label. */
+    fun isHideableArtist(rawArtist: String): Boolean = primaryArtistKey(rawArtist).isNotEmpty()
+
+    /**
+     * Picks up to 4 distinct seed roles from local play events and favourites:
+     * - `fresh`: most recent substantial listens (max 2)
+     * - `weeklyTop`: highest play time over the last 7 days
+     * - `periodTop`: highest play time in the listener's current day period
+     * - `forgotten`: liked or substantially played >30 days ago, untouched recently (rotates every 4h)
+     */
+    fun selectTasteSeeds(
+        records: List<PlayRecord>,
+        listening: Listening,
+        nowMs: Long,
+        currentHour: Int,
+    ): TasteSeeds {
+        val period = dayPeriodForHour(currentHour)
+        if (listening.pauseHistory) {
+            val favSeeds = listening.favourites
+                .filter { it.availability == Availability.Stream && !listening.isHidden(it) }
+                .take(2)
+            return TasteSeeds(fresh = favSeeds, period = period)
+        }
+
+        val visible = records.filter {
+            it.track.availability == Availability.Stream && !listening.isHidden(it.track)
+        }
+        val substantial = visible.filter { isSubstantialListen(it.playTimeMs, it.track.durationMs) }
+
+        val fresh = substantial
+            .sortedByDescending { it.playedAtMs }
+            .map { it.track }
+            .distinctBy { it.provider to it.id }
+            .take(2)
+        val usedKeys = fresh.mapTo(HashSet()) { trackKey(it) }
+
+        fun topTrackFrom(subset: List<PlayRecord>, exclude: Set<String>): Track? {
+            if (subset.isEmpty()) return null
+            val totals = HashMap<String, Pair<Track, Long>>()
+            val counts = HashMap<String, Int>()
+            for (record in subset) {
+                val key = trackKey(record.track)
+                val currentTotal = totals[key]?.second ?: 0L
+                totals[key] = record.track to (currentTotal + record.playTimeMs)
+                counts[key] = (counts[key] ?: 0) + 1
+            }
+            return totals.entries
+                .filter { it.key !in exclude }
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, Pair<Track, Long>>> { it.value.second }
+                        .thenByDescending { counts[it.key] ?: 0 }
+                        .thenBy { it.key },
+                )
+                .firstOrNull()
+                ?.value?.first
+        }
+
+        val weeklyTop = topTrackFrom(
+            subset = substantial.filter { it.playedAtMs >= nowMs - WEEK_MS },
+            exclude = usedKeys,
+        )
+        weeklyTop?.let { usedKeys += trackKey(it) }
+
+        val periodTop = topTrackFrom(
+            subset = substantial.filter { it.hourOfDay in 0..23 && dayPeriodForHour(it.hourOfDay) == period },
+            exclude = usedKeys,
+        )
+        periodTop?.let { usedKeys += trackKey(it) }
+
+        val recentKeys = visible
+            .filter { it.playedAtMs >= nowMs - THIRTY_DAYS_MS }
+            .mapTo(HashSet()) { trackKey(it.track) }
+        val oldSubstantial = substantial
+            .filter { it.playedAtMs < nowMs - THIRTY_DAYS_MS }
+            .map { it.track }
+        val forgottenPool = (
+            listening.favourites.filter { it.availability == Availability.Stream && !listening.isHidden(it) } +
+                oldSubstantial
+            )
+            .distinctBy { it.provider to it.id }
+            .filter { val k = trackKey(it); k !in recentKeys && k !in usedKeys }
+            .sortedBy { trackKey(it) }
+        val forgotten = if (forgottenPool.isEmpty()) null else {
+            val bucket = nowMs / FOUR_HOURS_MS
+            val raw = (bucket * 31L + period.ordinal.toLong()) % forgottenPool.size.toLong()
+            val index = ((raw + forgottenPool.size.toLong()) % forgottenPool.size.toLong()).toInt()
+            forgottenPool[index]
+        }
+
+        // If the listener has no substantial plays yet, fall back to explicit favourites as seeds.
+        val resolvedFresh = fresh.ifEmpty {
+            listening.favourites
+                .filter { it.availability == Availability.Stream && !listening.isHidden(it) }
+                .take(2)
+        }
+        return TasteSeeds(
+            fresh = resolvedFresh,
+            weeklyTop = weeklyTop,
+            forgotten = forgotten,
+            periodTop = periodTop,
+            period = period,
+        )
+    }
 
     /** Balanced, region-neutral queries used for brand-new listeners with no history or style. */
     val GLOBAL_DISCOVERY_QUERIES = listOf(
@@ -184,7 +339,7 @@ object RecommendationEngine {
     ): List<Track> {
         val (profile, _) = buildProfile(listening, topArtists, topTracks, forgotten)
         val pool = candidates
-            .filter { it.availability == Availability.Stream }
+            .filter { it.availability == Availability.Stream && !listening.isHidden(it) }
             .distinctBy { it.provider to it.id }
             .distinctBy { normalizeSongKey(it.title) to primaryArtistKey(it.artist.name) }
 
@@ -265,7 +420,7 @@ object RecommendationEngine {
     ): List<Track> {
         val (profile, _) = buildProfile(listening, topArtists)
         val candidates = tracks
-            .filter { it.availability == Availability.Stream }
+            .filter { it.availability == Availability.Stream && !listening.isHidden(it) }
             .distinctBy { it.provider to it.id }
             .take(24)
 

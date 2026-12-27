@@ -428,7 +428,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun enterForeground() {
         if (foreground) return
         foreground = true
-        if (profileReady.value) syncListener()
+        if (profileReady.value) {
+            syncListener()
+            if (RecommendationEngine.needsTasteRefresh(picksRefreshedAtMs, System.currentTimeMillis(), completedSincePicksRefresh)) {
+                refreshPicks()
+            }
+        }
     }
 
     fun leaveForeground() {
@@ -959,6 +964,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val profileReady = MutableStateFlow(false)
     val picks = MutableStateFlow(Feed())
     private var picksJob: Job? = null
+    private var picksRefreshedAtMs = 0L
+    private var completedSincePicksRefresh = 0
     val mixes = MutableStateFlow(Feed())
     private var mixesJob: Job? = null
     val selectedMood = MutableStateFlow<Mood?>(null)
@@ -1057,31 +1064,96 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun refreshPicks() {
         picksJob?.cancel()
+        val nowMs = System.currentTimeMillis()
+        val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val snapshotListening = listening.value
         val stats = allStats.value
-        val queries = RecommendationEngine.personalizedSeedQueries(
-            listening = listening.value,
-            topArtists = stats.topArtists,
-            topTracks = stats.topTracks,
-        )
-        val primary = queries.firstOrNull().orEmpty()
-        picks.value = Feed(primary, loading = queries.isNotEmpty())
-        if (queries.isEmpty()) return
         picksJob = viewModelScope.launch {
-            val loaded = coroutineScope {
-                queries.map { query ->
+            val recentEvents = withContext(Dispatchers.IO) {
+                runCatching { historyStore.recentEvents(200L) }.getOrDefault(emptyList())
+            }
+            val seeds = RecommendationEngine.selectTasteSeeds(
+                records = recentEvents,
+                listening = snapshotListening,
+                nowMs = nowMs,
+                currentHour = currentHour,
+            )
+            val querySeeds = RecommendationEngine.personalizedSeedQueries(
+                listening = snapshotListening,
+                topArtists = stats.topArtists,
+                topTracks = stats.topTracks,
+            )
+            val seedTracks = seeds.ordered().filter { it.provider == youtube.name }.take(3)
+            if (seedTracks.isEmpty() && querySeeds.isEmpty()) {
+                picks.value = Feed("", loading = false)
+                return@launch
+            }
+            val explicitStyle = snapshotListening.discoveryStyle?.takeIf { snapshotListening.discoveryQuery() != null }
+            val heading = when {
+                explicitStyle != null -> "$explicitStyle for you"
+                seeds.periodTop != null -> "${seeds.period.label} picks"
+                seeds.fresh.isNotEmpty() -> "Because you played ${seeds.fresh.first().title}"
+                else -> "Picked for you"
+            }
+            val primary = querySeeds.firstOrNull().orEmpty()
+            if (picks.value.tracks.isEmpty()) {
+                picks.value = Feed(query = primary, heading = heading, loading = true)
+            }
+
+            // Fetch real music-graph related tracks first, blending query seeds when sparse or style-selected.
+            val graphLists = coroutineScope {
+                seedTracks.map { seed ->
                     async(Dispatchers.IO) {
-                        withTimeoutOrNull(12_000) { catalogue.load(query) } ?: Feed(query)
+                        runCatching { withTimeoutOrNull(10_000L) { youtube.related(seed) }.orEmpty() }
+                            .getOrDefault(emptyList())
                     }
                 }.awaitAll()
             }
-            val merged = buildList {
-                val lists = loaded.map { it.tracks }
+            val graphTracks = buildList {
+                for (i in 0 until (graphLists.maxOfOrNull { it.size } ?: 0)) {
+                    for (list in graphLists) list.getOrNull(i)?.let(this::add)
+                }
+            }.distinctBy { it.provider to it.id }
+
+            val fallbackQueries = if (explicitStyle != null || graphTracks.size < 8) querySeeds else emptyList()
+            val queryLoaded = if (fallbackQueries.isNotEmpty()) {
+                coroutineScope {
+                    fallbackQueries.map { query ->
+                        async(Dispatchers.IO) {
+                            withTimeoutOrNull(12_000L) { catalogue.load(query) } ?: Feed(query)
+                        }
+                    }.awaitAll()
+                }
+            } else emptyList()
+            val queryTracks = buildList {
+                val lists = queryLoaded.map { it.tracks }
                 for (i in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
                     for (list in lists) list.getOrNull(i)?.let(this::add)
                 }
-            }.distinctBy { it.provider to it.id }
-            val notice = loaded.mapNotNull { it.notice }.distinct().joinToString(" ").ifBlank { null }
-            picks.value = Feed(primary, tracks = merged, notice = notice.takeIf { merged.isEmpty() }, loading = false)
+            }
+
+            val merged = (graphTracks + queryTracks).distinctBy { it.provider to it.id }
+            val ranked = RecommendationEngine.rank(
+                candidates = merged,
+                listening = listening.value,
+                topArtists = stats.topArtists,
+                topTracks = stats.topTracks,
+                forgotten = stats.forgotten,
+                limit = 16,
+                maxPerArtist = 2,
+            )
+            val notice = queryLoaded.mapNotNull { it.notice }.distinct().joinToString(" ")
+                .ifBlank { null }
+                .takeIf { ranked.isEmpty() }
+            picksRefreshedAtMs = System.currentTimeMillis()
+            completedSincePicksRefresh = 0
+            picks.value = Feed(
+                query = primary,
+                heading = heading,
+                tracks = ranked,
+                notice = notice,
+                loading = false,
+            )
         }
     }
 
@@ -1255,6 +1327,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }
             var lastLoggedKey: String? = null
             var lastLoggedElapsed = 0L
+            var lastLoggedAtMs = 0L
+            var lastCompletedKey: String? = null
             engine.state.map { state ->
                 state.current?.takeIf { state.playing && !state.buffering && state.elapsed > 0 }?.let { Triple(it, state.elapsed, state.duration) }
             }.collect { snapshot ->
@@ -1264,24 +1338,45 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 if (key != lastLoggedKey) {
                     lastLoggedKey = key
                     lastLoggedElapsed = elapsed
+                    lastLoggedAtMs = 0L
+                    lastCompletedKey = null
                     change { it.heard(track) }
                     val token = activeScrobbleToken
                     if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled && !listening.value.pauseHistory) {
                         viewModelScope.launch(Dispatchers.IO) { listenBrainz.submitNowPlaying(token, track) }
                     }
-                } else if (!listening.value.pauseHistory && elapsed >= 15_000L && lastLoggedElapsed < 15_000L) {
-                    lastLoggedElapsed = elapsed
-                    val nowSec = System.currentTimeMillis() / 1000L
-                    val playTime = if (duration > 0L) minOf(duration, maxOf(elapsed, 30_000L)) else 30_000L
-                    withContext(Dispatchers.IO) {
-                        historyStore.recordPlay(track, System.currentTimeMillis(), playTime)
+                } else if (!listening.value.pauseHistory) {
+                    if (elapsed >= 15_000L && lastLoggedElapsed < 15_000L) {
+                        lastLoggedElapsed = elapsed
+                        val nowMs = System.currentTimeMillis()
+                        lastLoggedAtMs = nowMs
+                        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                        val playTime = if (duration > 0L) minOf(duration, maxOf(elapsed, 30_000L)) else 30_000L
+                        withContext(Dispatchers.IO) {
+                            historyStore.recordPlay(track, nowMs, playTime, hourOfDay = hour)
+                        }
+                        val token = activeScrobbleToken
+                        if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
+                            viewModelScope.launch(Dispatchers.IO) { listenBrainz.submitListen(token, track, nowMs / 1000L) }
+                        }
+                        refreshStats()
+                        refreshCacheSize()
+                    } else if (
+                        lastLoggedAtMs > 0L &&
+                        lastCompletedKey != key &&
+                        RecommendationEngine.isSubstantialListen(elapsed, duration)
+                    ) {
+                        lastCompletedKey = key
+                        val recordedAt = lastLoggedAtMs
+                        val actualPlayTime = if (duration > 0L) minOf(duration, elapsed) else elapsed
+                        withContext(Dispatchers.IO) {
+                            historyStore.updatePlayTime(track, recordedAt, actualPlayTime)
+                        }
+                        completedSincePicksRefresh++
+                        if (RecommendationEngine.needsTasteRefresh(picksRefreshedAtMs, System.currentTimeMillis(), completedSincePicksRefresh)) {
+                            refreshPicks()
+                        }
                     }
-                    val token = activeScrobbleToken
-                    if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
-                        viewModelScope.launch(Dispatchers.IO) { listenBrainz.submitListen(token, track, nowSec) }
-                    }
-                    refreshStats()
-                    refreshCacheSize()
                 }
             }
         }

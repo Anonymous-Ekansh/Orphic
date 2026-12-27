@@ -113,4 +113,91 @@ class RecommendationsTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun dayPeriodsAndSubstantialListenThresholdWork() {
+        assertEquals(DayPeriod.Morning, dayPeriodForHour(7))
+        assertEquals(DayPeriod.Afternoon, dayPeriodForHour(14))
+        assertEquals(DayPeriod.Evening, dayPeriodForHour(20))
+        assertEquals(DayPeriod.Night, dayPeriodForHour(23))
+        assertEquals(DayPeriod.Night, dayPeriodForHour(2))
+
+        assertFalse(RecommendationEngine.isSubstantialListen(30_000L, 200_000L))
+        assertTrue(RecommendationEngine.isSubstantialListen(120_000L, 200_000L))
+        assertFalse(RecommendationEngine.isSubstantialListen(45_000L, 0L))
+        assertTrue(RecommendationEngine.isSubstantialListen(60_000L, 0L))
+
+        assertTrue(RecommendationEngine.needsTasteRefresh(0L, 10_000L, 0))
+        assertFalse(RecommendationEngine.needsTasteRefresh(10_000L, 10_000L + 60_000L, 2))
+        assertTrue(RecommendationEngine.needsTasteRefresh(10_000L, 10_000L + 60_000L, 3))
+        assertTrue(RecommendationEngine.needsTasteRefresh(10_000L, 10_000L + RecommendationEngine.FOUR_HOURS_MS, 0))
+    }
+
+    @Test fun fourSlotTasteSeedsUseCompletedListensTimeOfDayAndForgotten() {
+        val now = 100L * 24L * 60L * 60L * 1000L
+        val day = 24L * 60L * 60L * 1000L
+        fun song(id: String, artist: String = "Band $id") =
+            Track(id, "YouTube", "Title $id", Artist(artist), durationMs = 200_000L, availability = Availability.Stream)
+
+        val skipped = song("skip")
+        val fresh1 = song("f1")
+        val fresh2 = song("f2")
+        val weekly = song("w1")
+        val nightFav = song("n1")
+        val oldFav = song("old")
+
+        val records = listOf(
+            // Short skip must NOT become a seed.
+            PlayRecord(skipped, now - 1000L, 20_000L, hourOfDay = 23),
+            // Recent completed listens.
+            PlayRecord(fresh1, now - 2_000L, 180_000L, hourOfDay = 14),
+            PlayRecord(fresh2, now - 3_000L, 180_000L, hourOfDay = 14),
+            // Weekly top by total play time.
+            PlayRecord(weekly, now - 2 * day, 190_000L, hourOfDay = 13),
+            PlayRecord(weekly, now - 3 * day, 190_000L, hourOfDay = 13),
+            // Night bucket favourite.
+            PlayRecord(nightFav, now - 10 * day, 195_000L, hourOfDay = 23),
+            // Forgotten (>30d old, untouched recently).
+            PlayRecord(oldFav, now - 45 * day, 190_000L, hourOfDay = 18),
+        )
+
+        val seeds = RecommendationEngine.selectTasteSeeds(records, Listening(), nowMs = now, currentHour = 23)
+        assertEquals(DayPeriod.Night, seeds.period)
+        assertEquals(listOf("f1", "f2"), seeds.fresh.map { it.id })
+        assertEquals("w1", seeds.weeklyTop?.id)
+        assertEquals("n1", seeds.periodTop?.id)
+        assertEquals("old", seeds.forgotten?.id)
+        assertEquals(5, seeds.ordered().size)
+
+        // When history is paused, records are ignored and only explicit favourites apply.
+        val paused = RecommendationEngine.selectTasteSeeds(
+            records, Listening(pauseHistory = true, favourites = listOf(oldFav)), nowMs = now, currentHour = 23,
+        )
+        assertEquals(listOf("old"), paused.fresh.map { it.id })
+        assertNull(paused.weeklyTop)
+        assertNull(paused.periodTop)
+    }
+
+    @Test fun negativeFeedbackHidesTracksAndArtistsAcrossRankingAndSpotlight() {
+        val good = Track("g1", "YouTube", "Clear Sky", Artist("Horizon"), artwork = "https://art/g1", durationMs = 200_000, availability = Availability.Stream)
+        val blockedSong = Track("b1", "YouTube", "Noisy Track", Artist("Other"), artwork = "https://art/b1", durationMs = 200_000, availability = Availability.Stream)
+        val blockedArtistSong = Track("b2", "Spotify", "Another One", Artist("Blocked Band, Guest"), artwork = "https://art/b2", durationMs = 200_000, availability = Availability.Stream)
+
+        assertFalse(RecommendationEngine.isHideableArtist("YouTube"))
+        assertFalse(RecommendationEngine.isHideableArtist("Spotify"))
+        assertTrue(RecommendationEngine.isHideableArtist("Blocked Band"))
+
+        val profile = Listening().hideTrack(blockedSong).hideArtist("Blocked Band")
+        assertTrue(profile.isHidden(blockedSong))
+        assertTrue(profile.isHidden(blockedArtistSong))
+        assertFalse(profile.isHidden(good))
+
+        val ranked = RecommendationEngine.rank(listOf(good, blockedSong, blockedArtistSong), profile)
+        assertEquals(listOf(good), ranked)
+
+        val spots = RecommendationEngine.pickSpotlight(listOf(good, blockedSong, blockedArtistSong), profile)
+        assertEquals(listOf(good), spots)
+
+        assertFalse(profile.resetHidden().isHidden(blockedSong))
+        assertFalse(profile.resetHidden().isHidden(blockedArtistSong))
+    }
 }
