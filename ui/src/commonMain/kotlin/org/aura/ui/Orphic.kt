@@ -109,6 +109,10 @@ fun Orphic(
     onDismissImportConflict: () -> Unit = {},
     onClearImportError: () -> Unit = {},
     onSyncPlaylist: (Playlist) -> Unit = {},
+    monthStats: ListeningStats = ListeningStats(),
+    allStats: ListeningStats = ListeningStats(),
+    onClearStats: () -> Unit = {},
+    onRefreshStats: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var reselect by remember { mutableIntStateOf(0) }
@@ -116,6 +120,7 @@ fun Orphic(
     var queue by rememberSaveable { mutableStateOf(false) }
     var editingStep by rememberSaveable { mutableStateOf<OnboardingStep?>(null) }
     var showImport by rememberSaveable { mutableStateOf(false) }
+    var showStats by rememberSaveable { mutableStateOf(false) }
     var replay by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var options by remember { mutableStateOf<Track?>(null) }
@@ -228,6 +233,7 @@ fun Orphic(
                                         preferences = { editingStep = OnboardingStep.Personalise },
                                         openAccount = { editingStep = OnboardingStep.Account },
                                         openImport = { showImport = true },
+                                        openStats = { onRefreshStats(); showStats = true },
                                     ) { settings = false }
                                     else screens.SaveableStateProvider(page.name) {
                                         when (page) {
@@ -239,6 +245,7 @@ fun Orphic(
                                                     state.current, { settings = true }, browser.retry, picks, retryPicks,
                                                     reselect, { replay = true }, { editingStep = OnboardingStep.Personalise },
                                                     trending = home.feed.tracks,
+                                                    forgotten = allStats.forgotten,
                                                     onQuickSearch = { query ->
                                                         change { it.rememberedSearch(query) }
                                                         search(query)
@@ -322,6 +329,21 @@ fun Orphic(
                     }
                 }
                 options?.let { TrackOptions(it, origin, state, forget) { options = null } }
+                if (showStats) {
+                    StatsSheet(
+                        monthStats = monthStats,
+                        allStats = allStats,
+                        current = state.current,
+                        onPlay = { list, track -> engine.play(Playlist("Top tracks", list), track) },
+                        onOpenArtist = { artist ->
+                            navigate(Tab.Search)
+                            results.openArtist(artist)
+                        },
+                        onShare = shareText,
+                        onClear = onClearStats,
+                        onDismiss = { showStats = false },
+                    )
+                }
                 if (showImport) {
                     ImportPlaylistSheet(
                         state = importState,

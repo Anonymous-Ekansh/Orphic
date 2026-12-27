@@ -399,6 +399,7 @@ private fun SearchStart(
     current: Track?, settings: () -> Unit, refresh: () -> Unit,
     picks: Feed, retryPicks: () -> Unit, reselect: Int, replay: () -> Unit, preferences: () -> Unit,
     trending: List<Track> = emptyList(),
+    forgotten: List<Track> = emptyList(),
     onQuickSearch: (String) -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
 ) {
@@ -578,6 +579,10 @@ private fun SearchStart(
                 }
                 if (feed.tracks.isNotEmpty()) item(key = "moods") {
                     MoodStrip(onQuickSearch)
+                }
+                if (forgotten.isNotEmpty()) item(key = "forgotten") {
+                    Box(Modifier.padding(horizontal = Gut)) { Section("Forgotten favourites") }
+                    Shelf(forgotten, current) { a.engine.play(Playlist("Forgotten favourites", forgotten), it) }
                 }
                 if (rediscover.isNotEmpty()) item(key = "rediscover") {
                     Box(Modifier.padding(horizontal = Gut)) { Section("Rediscover favourites") }

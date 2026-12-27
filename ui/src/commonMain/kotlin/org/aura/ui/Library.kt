@@ -1129,6 +1129,7 @@ private class QueuePreview(tracks: List<Track>) {
     preferences: () -> Unit,
     openAccount: () -> Unit = {},
     openImport: () -> Unit = {},
+    openStats: () -> Unit = {},
     back: () -> Unit,
 ) {
     val p = O
@@ -1364,12 +1365,19 @@ private class QueuePreview(tracks: List<Track>) {
                 }
 
             "Library & privacy" -> Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                    SettingsValueRow(
+                        icon = Glyph.History,
+                        title = "Listening stats & recap",
+                        subtitle = "Top tracks, artists, minutes & Forgotten favourites.",
+                        pos = SegmentPos.First,
+                        onClick = openStats,
+                    )
                     SettingsSwitchRow(
                         icon = Glyph.History,
                         title = "Pause history",
                         subtitle = "Stop saving newly played tracks locally.",
                         checked = s.pauseHistory,
-                        pos = SegmentPos.First,
+                        pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(pauseHistory = v) } },
                     )
                     SettingsValueRow(

@@ -1,0 +1,54 @@
+CREATE TABLE play_event (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    track_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    album TEXT,
+    duration_ms INTEGER NOT NULL,
+    artwork TEXT,
+    played_at_ms INTEGER NOT NULL,
+    play_time_ms INTEGER NOT NULL
+);
+
+CREATE INDEX idx_play_event_time ON play_event(played_at_ms);
+CREATE INDEX idx_play_event_track ON play_event(provider, track_id);
+
+recordPlay:
+INSERT INTO play_event(provider, track_id, title, artist, album, duration_ms, artwork, played_at_ms, play_time_ms)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+totalsSince:
+SELECT COUNT(1) AS play_count, COALESCE(SUM(play_time_ms), 0) AS total_ms
+FROM play_event
+WHERE played_at_ms >= ?;
+
+topTracksSince:
+SELECT provider, track_id, title, artist, album, duration_ms, artwork,
+       COUNT(1) AS plays, COALESCE(SUM(play_time_ms), 0) AS total_ms
+FROM play_event
+WHERE played_at_ms >= ?
+GROUP BY provider, track_id
+ORDER BY total_ms DESC, plays DESC
+LIMIT ?;
+
+topArtistsSince:
+SELECT artist, COUNT(1) AS plays, COALESCE(SUM(play_time_ms), 0) AS total_ms, MAX(artwork) AS artwork
+FROM play_event
+WHERE played_at_ms >= ? AND artist != ''
+GROUP BY artist
+ORDER BY total_ms DESC, plays DESC
+LIMIT ?;
+
+forgottenTracks:
+SELECT provider, track_id, title, artist, album, duration_ms, artwork,
+       SUM(CASE WHEN played_at_ms < :cutoffMs THEN play_time_ms ELSE 0 END) AS old_ms,
+       SUM(CASE WHEN played_at_ms >= :cutoffMs THEN play_time_ms ELSE 0 END) AS new_ms
+FROM play_event
+GROUP BY provider, track_id
+HAVING old_ms >= :minOldMs AND (0.2 * old_ms) > new_ms
+ORDER BY old_ms DESC
+LIMIT :limit;
+
+clearPlayEvents:
+DELETE FROM play_event;

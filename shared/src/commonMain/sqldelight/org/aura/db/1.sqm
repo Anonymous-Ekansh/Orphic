@@ -1,0 +1,15 @@
+CREATE TABLE IF NOT EXISTS play_event (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    track_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    album TEXT,
+    duration_ms INTEGER NOT NULL,
+    artwork TEXT,
+    played_at_ms INTEGER NOT NULL,
+    play_time_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_play_event_time ON play_event(played_at_ms);
+CREATE INDEX IF NOT EXISTS idx_play_event_track ON play_event(provider, track_id);

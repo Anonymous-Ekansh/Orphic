@@ -91,6 +91,8 @@ class MainActivity : ComponentActivity() {
             val authState by model.authState.collectAsStateWithLifecycle()
             val spotifyAuthState by model.spotifyAuthState.collectAsStateWithLifecycle()
             val importState by model.importState.collectAsStateWithLifecycle()
+            val monthStats by model.monthStats.collectAsStateWithLifecycle()
+            val allStats by model.allStats.collectAsStateWithLifecycle()
             val home by model.discovery.feed.collectAsStateWithLifecycle()
             val results by model.results.feed.collectAsStateWithLifecycle()
             val library by model.library.collectAsStateWithLifecycle()
@@ -169,6 +171,10 @@ class MainActivity : ComponentActivity() {
                 onDismissImportConflict = model::dismissImportConflict,
                 onClearImportError = model::clearImportError,
                 onSyncPlaylist = model::syncPlaylist,
+                monthStats = monthStats,
+                allStats = allStats,
+                onClearStats = model::clearStats,
+                onRefreshStats = model::refreshStats,
             )
             OrphicOpening(ready = profileReady, animate = motionAllowed && listening.motionMode == MotionMode.System,
                 freshLaunch = freshLaunch, windowReady = windowReady)
@@ -215,6 +221,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val youtube by inject<YouTubeProvider>()
     private val spotify by inject<SpotifyProvider>()
     private val homeCache by inject<HomeFeedCache>()
+    private val historyStore by inject<HistoryStore>()
     private val authStore by inject<AuthStore>()
     private val ytLibrary by inject<YouTubeLibraryClient>()
     private val spotifyAuthStore by inject<SpotifyAuthStore>()
@@ -228,8 +235,27 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val authState = MutableStateFlow<AuthState>(AuthState.SignedOut)
     val spotifyAuthState = MutableStateFlow<SpotifyAuthState>(SpotifyAuthState.Disconnected)
     val importState = MutableStateFlow(ImportSheetState())
+    val monthStats = MutableStateFlow(ListeningStats())
+    val allStats = MutableStateFlow(ListeningStats())
     private var spotifyLoginJob: Job? = null
     private var pendingSpotifyCode: CompletableDeferred<String>? = null
+
+    fun refreshStats() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            monthStats.value = historyStore.stats(now - HistoryStore.THIRTY_DAYS_MS, now)
+            allStats.value = historyStore.stats(0L, now)
+        }
+    }
+
+    fun clearStats() {
+        viewModelScope.launch(Dispatchers.IO) {
+            historyStore.clear()
+            monthStats.value = ListeningStats()
+            allStats.value = ListeningStats()
+            message.value = "Cleared listening stats."
+        }
+    }
 
     fun refreshPermissions() {
         permissions.value = readPermissions(getApplication())
@@ -783,10 +809,27 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
             }
             profileReady.value = true
+            refreshStats()
+            var lastLoggedKey: String? = null
+            var lastLoggedElapsed = 0L
             engine.state.map { state ->
-                state.current?.takeIf { state.playing && !state.buffering && state.elapsed > 0 }
-            }.distinctUntilChanged().collect { track ->
-                if (track != null) change { it.heard(track) }
+                state.current?.takeIf { state.playing && !state.buffering && state.elapsed > 0 }?.let { Triple(it, state.elapsed, state.duration) }
+            }.collect { snapshot ->
+                if (snapshot == null) return@collect
+                val (track, elapsed, duration) = snapshot
+                val key = "${track.provider}:${track.id}"
+                if (key != lastLoggedKey) {
+                    lastLoggedKey = key
+                    lastLoggedElapsed = elapsed
+                    change { it.heard(track) }
+                } else if (!listening.value.pauseHistory && elapsed >= 15_000L && lastLoggedElapsed < 15_000L) {
+                    lastLoggedElapsed = elapsed
+                    val playTime = if (duration > 0L) minOf(duration, maxOf(elapsed, 30_000L)) else 30_000L
+                    withContext(Dispatchers.IO) {
+                        historyStore.recordPlay(track, System.currentTimeMillis(), playTime)
+                    }
+                    refreshStats()
+                }
             }
         }
         viewModelScope.launch(Dispatchers.IO) {

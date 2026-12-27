@@ -68,6 +68,7 @@ class AuraApp : Application() {
         startKoin {
             modules(module {
                 single { AuraDatabase(AndroidSqliteDriver(AuraDatabase.Schema, app, "aura.db")) }
+                single { HistoryStore(get()) }
                 single { LocalAudio(app, get()) }
                 single { http }
                 single { provider }
