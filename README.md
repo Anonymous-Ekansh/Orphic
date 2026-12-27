@@ -1,103 +1,176 @@
-<p align="center">
-  <img src="app/src/main/res/drawable-nodpi/orphic_note.png" width="84" height="84" alt="Orphic icon" />
-</p>
+<div align="center">
 
-<h1 align="center">orphic.</h1>
+  <img src="app/src/main/res/drawable-nodpi/orphic_note.png" width="96" height="96" alt="Orphic Icon" />
 
-<p align="center">
-  <strong>Fall under the sound.</strong><br />
-  Free, ad-free, privacy-first Android music player built with Kotlin Multiplatform, Compose Multiplatform, and Media3.
-</p>
+  <h1>orphic.</h1>
 
-<p align="center">
-  <a href="https://github.com/Anonymous-Ekansh/Orphic/releases/latest">
-    <img alt="Download APK" src="https://img.shields.io/badge/Download-v0.6.0%20APK-b6ff3b?labelColor=111216&style=for-the-badge" />
-  </a>
-</p>
+  <p>
+    <strong>Fall under the sound.</strong><br />
+    A free, ad-free, privacy-first Android music player built with Kotlin Multiplatform, Compose Multiplatform, and Media3.
+  </p>
 
-<p align="center">
-  <img alt="Android 8+" src="https://img.shields.io/badge/Android-8.0%2B%20(SDK%2035)-23262e" />
-  <img alt="KMP" src="https://img.shields.io/badge/Kotlin-Multiplatform-23262e" />
-  <img alt="Compose" src="https://img.shields.io/badge/UI-Compose%20Multiplatform-23262e" />
-  <img alt="No Ads" src="https://img.shields.io/badge/Ads%20%26%20Telemetry-None-23262e" />
-</p>
+  <p>
+    <a href="#-showcase">Showcase</a> •
+    <a href="#-features">Features</a> •
+    <a href="#-sources--provenance">Sources</a> •
+    <a href="#-architecture">Architecture</a> •
+    <a href="#-build">Build</a> •
+    <a href="#-support">Support</a>
+  </p>
+
+  <p>
+    <a href="https://github.com/Anonymous-Ekansh/Orphic/releases/latest">
+      <img alt="Latest Release" src="https://img.shields.io/badge/Download-v0.6.0%20APK-b6ff3b?labelColor=111216&style=for-the-badge" />
+    </a>
+  </p>
+
+  <p>
+    <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(SDK%2035)-1f222b?style=flat-square" />
+    <img alt="Kotlin Multiplatform" src="https://img.shields.io/badge/Kotlin-Multiplatform-1f222b?style=flat-square" />
+    <img alt="Compose Multiplatform" src="https://img.shields.io/badge/UI-Compose%20Multiplatform-1f222b?style=flat-square" />
+    <img alt="No Ads" src="https://img.shields.io/badge/Ads-None-1f222b?style=flat-square" />
+    <img alt="Offline Tests" src="https://img.shields.io/badge/Tests-101%20passing-b6ff3b?labelColor=1f222b&style=flat-square" />
+  </p>
+
+</div>
 
 ---
 
-No mandatory account. No ads. No tracking. No paid backend. Your library, play history, and preferences stay on your device, and optional service credentials are encrypted separately with **Android Keystore AES-256-GCM**.
+## About
 
-## Features
+Orphic pairs a minimalist, subtly retro-pixel identity (**Pixelify Sans** + **Outfit** over obsidian, AMOLED, and crisp light surfaces) with modern music discovery, smooth glassmorphic controls, synced lyrics, video mode, and local library management.
 
-- **Discovery & Search**
-  - Instant cold-start Home cache (`HomeFeedCache`) with Spotlight, **Speed dial** (3×2 grid), **Forgotten favourites**, **Moods & vibes**, **Quick picks**, and **In rotation**.
-  - **Mashup & Remixes** appears below the main recommendations and filters for official videos or popular uploads with explicit remix or mashup tags.
-  - Clean Search tabs: **`Songs`** · **`Artists`** · **`Suggestions`** (live top trending), with autocomplete hints, 10 pixel-art mood scenes, 12 quick-open artists, and persisted history.
-  - Direct artist pages with **Top songs** above **Related artists** and automatic cross-provider deduplication.
-- **Library, Stats & Playlist Import**
-  - Favourites, local SAF audio files, playlist descriptions, track reordering, swipe-right to queue, and **one-tap Sync** for imported playlists.
-  - Import from public **Spotify / YouTube Music links**, optional **YouTube Music** sign-in, or native **Spotify** email one-time-code sign-in with non-destructive merge/replace/copy prompts.
-  - SQLDelight play history (`aura.db` v2) powering **Your recap** (30-day & All-time top tracks, artists, minutes, and shareable text recap).
-- **Now Playing, Lyrics & Widgets**
-  - Switch between **Song** and **Video** for supported online tracks. Watch inline or in fullscreen while audio continues. If no official video is available, the player displays cover art.
-  - **Twin-Harmonic Ribbon** progress bar with smooth Bézier dual counter-phasing waves and a glowing diamond thumb across Now Playing, Lyrics, MiniPlayer, and home-screen widgets.
-  - Dynamic album-art ambient glow & accent extraction (paused automatically in AMOLED mode or reduced motion).
-  - Synced lyrics from [LRCLIB](https://lrclib.net/docs) with offline cache, tap-to-seek, smooth distance fade, and **`1080×1350` PNG lyric cards** using bundled **Pixelify Sans** & **Outfit**.
-  - Two frosted album-art home-screen widgets: **Orphic Glass Bar (4×1)** and **Orphic Poster (4×2)** with live lightweight partial progress updates.
-  - Unified cached **`ArtworkLoader`** (memory LRU + disk cache, YouTube thumbnail fallback, local `file://` & `content://` support) shared across Media3 notifications, lockscreen, Bluetooth, and widgets.
-- **Audio & Privacy**
-  - Built-in **5-band Equalizer & Bass Boost** with 7 presets + system EQ launcher.
-  - Bounded **256 MB** Media3 stream cache (toggleable & clearable), speed (`0.75×`–`2.0×`), pitch (`0.75×`–`1.5×`), skip silence, loudness normalization, sleep timer, and live **Signal path** readout.
-  - Optional encrypted **ListenBrainz** scrobbling, **JSON backup/restore**, redacted **diagnostic log export**, and automatic **GitHub release checks** with release notes, direct APK links and manual checks in Settings.
-  - Themes: `System`, `Dark`, `AMOLED`, and `Light` — respecting OS animation and Battery Saver settings.
+- **No mandatory account.** Start listening immediately.
+- **No ads and no paid backend.** Everything runs on-device against public catalogues and your own files.
+- **Privacy by default.** Library, history, and preferences stay local; optional service credentials are encrypted separately with **Android Keystore AES-256-GCM** and excluded from backups and logs.
 
-## Sources & Provenance
+---
+
+## 📸 Showcase
+
+<div align="center">
+  <table>
+    <tr>
+      <td width="33%" align="center">
+        <img src="docs/screenshots/home.png" alt="Home screen" width="100%" /><br />
+        <sub><b>Home &amp; Speed Dial</b></sub>
+      </td>
+      <td width="33%" align="center">
+        <img src="docs/screenshots/now_playing.png" alt="Now Playing" width="100%" /><br />
+        <sub><b>Now Playing &amp; Video Toggle</b></sub>
+      </td>
+      <td width="33%" align="center">
+        <img src="docs/screenshots/mood.png" alt="Mood Station" width="100%" /><br />
+        <sub><b>Dedicated Mood Stations</b></sub>
+      </td>
+    </tr>
+    <tr>
+      <td width="33%" align="center">
+        <img src="docs/screenshots/search.png" alt="Search and Moods" width="100%" /><br />
+        <sub><b>Search &amp; Pixel Moods</b></sub>
+      </td>
+      <td width="33%" align="center">
+        <img src="docs/screenshots/library.png" alt="Library" width="100%" /><br />
+        <sub><b>Library &amp; History</b></sub>
+      </td>
+      <td width="33%" align="center">
+        <img src="docs/screenshots/settings.png" alt="Settings" width="100%" /><br />
+        <sub><b>Settings &amp; Controls</b></sub>
+      </td>
+    </tr>
+  </table>
+</div>
+
+---
+
+## ✨ Features
+
+### Discovery & recommendations
+- **Global, region-neutral cold start:** New listeners get balanced multi-genre charts and discovery feeds—no forced regional skew.
+- **Taste-aware on-device engine:** Builds a weighted profile from favourites, **substantial listens** (`≥ 60%` of track duration or `≥ 60s`), play history by time of day (`Morning` / `Afternoon` / `Evening` / `Night`), and forgotten favourites.
+- **Graph-based picks:** Uses related-track relationships to surface genuinely new similar artists, deduplicates cross-provider matches, filters spam tags (`slowed`, `reverb`, `nightcore`, `8d audio`), and enforces artist diversity.
+- **Dedicated Mood Stations:** 10 pixel-art mood stations (`Feel good`, `Focus`, `Chill`, `Workout`, `Romance`, `Party`, `Rainy day`, `Late drive`, `Sleep`, `Morning`) with **Play**, **Shuffle**, **New mix** rotation, and in-place mood switcher pills—without redirecting to Search.
+- **Negative feedback:** One tap for **Not interested** or **Hide \<artist\>** in track options, plus **Reset hidden items** in Settings.
+- **Home & Search:** Cold-start Home cache (`HomeFeedCache`), Spotlight hero cards, 3×2 **Speed dial**, **Mashup & Remixes**, direct deduplicated artist pages, and Search tabs for **`Songs`** · **`Artists`** · **`Suggestions`**.
+
+### Playback, video & widgets
+- **Decoupled Video Mode:** Switch between **Song** and **Video** inline or fullscreen while audio plays continuously via a synced secondary Media3 video follower, with graceful fallback to cover art if no official video is available.
+- **Twin-Harmonic Ribbon:** Smooth quadratic Bézier dual-wave progress bar with a glowing diamond thumb across Now Playing, Lyrics, MiniPlayer, and home-screen widgets.
+- **Unified Artwork Loader:** Shared LRU + disk-cached `ArtworkLoader` powering Media3 notifications, lockscreen controls, Bluetooth, and both home-screen widgets (**Orphic Glass Bar 4×1** and **Orphic Poster 4×2**).
+- **Audio controls:** Built-in **5-band Equalizer & Bass Boost** (7 presets + system EQ launcher), bounded **256 MB** stream cache, independent **speed** (`0.75×`–`2.0×`) and **pitch** (`0.75×`–`1.5×`), skip silence, loudness normalization, sleep timer, and live **Signal path** readout (`OPUS`, bitrate, sample rate, channels).
+
+### Lyrics, library & privacy
+- **Synced lyrics & shareable cards:** Time-synced lyrics from [LRCLIB](https://lrclib.net/docs) cached locally for offline replay, tap-to-seek, and **`1080×1350` PNG lyric cards** rendered with bundled **Pixelify Sans** and **Outfit**.
+- **Library & playlist import:** Local SAF audio files (stay in place), favourites, custom descriptions, track reordering, swipe-right to queue, and **one-tap Sync** for playlists imported from public links, optional **YouTube Music** sign-in, or native **Spotify** email one-time-code sign-in.
+- **Stats & backups:** SQLDelight `aura.db` (v3, non-destructive migrations) powers **Your recap** (30-day & all-time top tracks, artists, minutes, and shareable text recap), JSON backup/restore, redacted diagnostic log export, and optional encrypted **ListenBrainz** scrobbling.
+- **Updates & themes:** Launch-time GitHub Releases check with release notes and direct APK download link. Four themes (`System`, `Dark`, `AMOLED`, `Light`) honoring OS motion and Battery Saver settings.
+
+---
+
+## 🔗 Sources & Provenance
 
 | Source | Role |
 |---|---|
-| **Device** | Local audio files imported via Android Storage Access Framework (files stay in place). |
-| **YouTube** | Discovery, search, playlists, and on-demand audio streaming. |
-| **Spotify** | Discovery, metadata, and playlist import — never streams directly; matched tracks display **`Spotify · via YouTube`** provenance and pass independent YouTube verification before playback. |
+| **Device** | Local audio files imported through Android Storage Access Framework (files stay in place). |
+| **YouTube** | Discovery, search, playlists, related tracks, and on-demand audio/video playback. |
+| **Spotify** | Discovery, metadata, and playlist import — matched tracks are independently verified before playback. |
 | **LRCLIB** | Time-synced lyrics cached locally (`lyrics_cache.json`). |
 
 Only play audio you have permission to access.
 
-## Architecture & Storage
+---
+
+## 🧱 Architecture
 
 ```text
-app/                Android entry point, Media3 service, EQ, ArtworkLoader, widgets, Keystore & WebView
-ui/                 Compose Multiplatform screens, design system & Twin-Harmonic Ribbon
-shared/             KMP domain models, providers, matching, SQLDelight history & encrypted stores
+app/                Android entry point, Media3 service, VideoDeck, EQ, ArtworkLoader, widgets & Keystore
+ui/                 Compose Multiplatform screens, design system, Mood Stations & Twin-Harmonic Ribbon
+shared/             KMP domain models, recommendation engine, providers, SQLDelight & atomic stores
 core/designsystem/  Brand assets & SIL OFL font licenses
+docs/               STATUS.md & README screenshots
 ```
 
-| File | Contents |
+| Local File | Contents |
 |---|---|
-| `aura.db` | SQLDelight v2 — imported local audio + play event history |
-| `listening.json` | Playlists, favourites, recent tracks & settings (backup-safe) |
-| `home_cache.json` | Instant cold-start Home discovery snapshot |
+| `aura.db` | SQLDelight v3 — imported local audio + play history (with `hour_of_day`) |
+| `listening.json` | Playlists, favourites, recent tracks, hidden filters & settings (backup-safe) |
+| `home_cache.json` | Instant cold-start Home discovery snapshot (v2) |
 | `lyrics_cache.json` | Bounded offline synced lyrics cache |
-| `auth_session.bin` / `spotify_session.bin` / `scrobble_session.bin` | Encrypted optional tokens (excluded from backups & logs) |
+| `listener.bin` | Encrypted optional listener welcome profile (`noBackupFilesDir`) |
+| `auth_session.bin` / `spotify_session.bin` / `scrobble_session.bin` | Encrypted optional tokens (never included in backups or logs) |
 
-## Build
+---
+
+## 🛠️ Build
 
 Requires **JDK 17** and **Android SDK 35**.
 
 ```sh
-# Run offline unit tests and build the APK
+# Run deterministic unit tests and build the debug APK
 ./gradlew :shared:jvmTest :app:assembleDebug
 
-# Install or upgrade in place (keeps existing data & sessions)
+# Install or upgrade in place (preserves aura.db, playlists & sessions)
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Opt-in checks:
+Optional verification commands:
 
 ```sh
-./gradlew :shared:liveProviderTest       # live metadata checks (no audio)
-./gradlew :app:assembleDebugAndroidTest  # loopback-HTTPS playback test
+./gradlew :shared:liveProviderTest       # Opt-in live metadata checks (no audio)
+./gradlew :app:assembleDebugAndroidTest  # Loopback-HTTPS playback instrumentation test
 ```
 
-See [docs/STATUS.md](docs/STATUS.md) for verification logs and deferred items (Android Auto `MediaLibraryService`, dual-deck crossfade, offline downloads for remote streams).
+See [docs/STATUS.md](docs/STATUS.md) for recent milestones, verification results, and deferred roadmap items.
+
+---
+
+## 📬 Support
+
+Questions, bug reports, or feedback?
+- **Email:** [helloworldiamekansh@gmail.com](mailto:helloworldiamekansh@gmail.com) (also available in **Settings → Support → Contact us**)
+- **Issues:** [github.com/Anonymous-Ekansh/Orphic/issues](https://github.com/Anonymous-Ekansh/Orphic/issues)
+
+---
 
 ## Credits & License
 
