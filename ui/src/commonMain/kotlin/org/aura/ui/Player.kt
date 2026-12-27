@@ -556,7 +556,9 @@ private fun TwinHarmonicBar(
     state: Playback, engine: AudioEngine, collapse: () -> Unit, queue: () -> Unit,
     lyrics: Lyrics?, lyricsLoading: Boolean, related: List<Track>, artwork: Modifier,
     dynamicAccent: Int? = null,
-    videoStage: @Composable () -> Unit = {},
+    videoStage: @Composable () -> Unit,
+    fullscreenVideo: Boolean,
+    setFullscreen: (Boolean) -> Unit,
 ) {
     val p = O
     val track = state.current ?: return
@@ -564,10 +566,8 @@ private fun TwinHarmonicBar(
     val s = actions.saved
     val fontScale = LocalDensity.current.fontScale
     var showLyrics by rememberSaveable { mutableStateOf(false) }
-    var fullscreenVideo by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(state.videoMode, track.provider) {
-        if (!state.videoMode || track.provider == "Device") fullscreenVideo = false
-    }
+    val latestStage by rememberUpdatedState(videoStage)
+    val sharedStage = remember { movableContentOf { latestStage() } }
     var tools by remember { mutableStateOf(false) }
     var pickSpeed by remember { mutableStateOf(false) }
     var pickSleep by remember { mutableStateOf(false) }
@@ -671,18 +671,18 @@ private fun TwinHarmonicBar(
             }
         }
     ) {
-        BackHandler(fullscreenVideo) { fullscreenVideo = false }
+        BackHandler(fullscreenVideo) { setFullscreen(false) }
         BackHandler(showLyrics && !fullscreenVideo) { showLyrics = false }
-        if (fullscreenVideo && state.videoMode && track.provider != "Device") {
+        if (fullscreenVideo) {
             VideoModeScreen(
                 track = track,
                 state = state,
                 engine = engine,
                 accent = animatedAccent,
-                videoStage = videoStage,
-                onExitFullscreen = { fullscreenVideo = false },
+                videoStage = sharedStage,
+                onExitFullscreen = { setFullscreen(false) },
                 onSwitchToSong = {
-                    fullscreenVideo = false
+                    setFullscreen(false)
                     engine.setVideoMode(false)
                 },
             )
@@ -765,12 +765,11 @@ private fun TwinHarmonicBar(
                                     .border(1.dp, p.ink.copy(alpha = 0.14f), RoundedCornerShape(22.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                // Dedicated secondary muted TextureView; master audio never pauses or stutters.
-                                videoStage()
+                                Box(Modifier.aspectRatio(state.videoAspectRatio), propagateMinConstraints = true) { sharedStage() }
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = !state.videoRendered,
-                                    enter = fadeIn(tween(180)),
-                                    exit = fadeOut(tween(260)),
+                                    enter = if (motion) fadeIn(tween(180)) else EnterTransition.None,
+                                    exit = if (motion) fadeOut(tween(260)) else ExitTransition.None,
                                 ) {
                                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                         Cover(track, Modifier.fillMaxSize(), RoundedCornerShape(22.dp))
@@ -813,7 +812,7 @@ private fun TwinHarmonicBar(
                                             .size(36.dp)
                                             .clip(CircleShape)
                                             .background(Color(0xB30B0C0E))
-                                            .clickable { fullscreenVideo = true },
+                                            .clickable { setFullscreen(true) },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Symbol(Glyph.Fullscreen, "Fullscreen video", Color(0xFFEAF6FF), 18.dp)
@@ -1348,6 +1347,7 @@ private fun VideoModeScreen(
     onExitFullscreen: () -> Unit,
     onSwitchToSong: () -> Unit,
 ) {
+    val motion = LocalMotion.current
     var controlsVisible by remember { mutableStateOf(true) }
     var previewMs by remember(track.id, track.provider) { mutableStateOf<Long?>(null) }
     val displayTime = previewMs ?: state.elapsed
@@ -1369,8 +1369,8 @@ private fun VideoModeScreen(
     ) {
         Box(
             Modifier
-                .fillMaxWidth()
-                .aspectRatio(state.videoAspectRatio.coerceIn(0.75f, 2.3f)),
+                .aspectRatio(state.videoAspectRatio),
+            propagateMinConstraints = true,
             contentAlignment = Alignment.Center,
         ) {
             videoStage()
@@ -1382,8 +1382,8 @@ private fun VideoModeScreen(
         androidx.compose.animation.AnimatedVisibility(
             visible = state.videoError != null,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 54.dp),
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(180)),
+            enter = if (motion) fadeIn(tween(180)) else EnterTransition.None,
+            exit = if (motion) fadeOut(tween(180)) else ExitTransition.None,
         ) {
             Row(
                 Modifier
@@ -1401,8 +1401,8 @@ private fun VideoModeScreen(
         androidx.compose.animation.AnimatedVisibility(
             visible = controlsVisible,
             modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(260)),
+            enter = if (motion) fadeIn(tween(200)) else EnterTransition.None,
+            exit = if (motion) fadeOut(tween(260)) else ExitTransition.None,
         ) {
             Box(
                 Modifier

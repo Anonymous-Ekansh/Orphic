@@ -1,308 +1,259 @@
 package org.aura.player
 
 import android.content.Context
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import android.view.TextureView
+import android.view.SurfaceHolder
+import android.os.SystemClock
+import android.view.Surface
+import android.view.SurfaceView
 import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
-import org.aura.core.ResolvedStream
-import org.aura.core.SpotifyProvider
-import org.aura.core.Track
-import org.aura.core.YouTubeProvider
-import java.lang.ref.WeakReference
+import org.aura.core.*
 import kotlin.math.abs
 
-data class VideoDeckState(
+internal data class AudioClock(val position: Long, val playing: Boolean, val speed: Float, val ready: Boolean)
+
+internal data class VideoDeckState(
     val activeTrackKey: String? = null,
-    val loading: Boolean = false,
     val firstFrameRendered: Boolean = false,
     val error: String? = null,
     val aspectRatio: Float = 16f / 9f,
 )
 
-/**
- * Dedicated, reusable secondary muted ExoPlayer strictly for Video Mode.
- * The master Media3 PlaybackService audio engine remains the uninterrupted clock;
- * VideoDeck syncs playback state, speed, and position drift to it with zero audio glitches.
- */
-class VideoDeck(
+/** Main-looper owner of the silent player. Only a visible, attached stage may drive it. */
+internal class VideoDeck(
     private val context: Context,
     private val scope: CoroutineScope,
     private val httpClient: OkHttpClient,
     private val youtube: YouTubeProvider,
     private val spotify: SpotifyProvider,
-    private val diagnostics: (String) -> Unit = {},
-) {
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val _state = MutableStateFlow(VideoDeckState())
-    val state = _state.asStateFlow()
-
+    private val clock: (String) -> AudioClock?,
+    private val diagnostics: (String) -> Unit,
+) : SurfaceHolder.Callback {
+    private val status = MutableStateFlow(VideoDeckState())
+    val state = status.asStateFlow()
     private var player: ExoPlayer? = null
-    private var attachedView: WeakReference<TextureView>? = null
-    private var resolveJob: Job? = null
-    private var syncJob: Job? = null
-    private var currentKey: String? = null
-    private var resolvedHeaders: Map<String, String> = emptyMap()
-    private var masterPositionMs: () -> Long = { 0L }
-    private var masterPlaying: () -> Boolean = { false }
-    private var masterSpeed: () -> Float = { 1f }
+    private var view: SurfaceView? = null
+    private var output: Surface? = null
+    private var foreground = false
+    private var selected: Track? = null
+    private var job: Job? = null
+    private var loaded: MusicVideo? = null
+    @Volatile private var lastFrame = 0L
+    private var lastSeek = 0L
+    private var renderedKey: String? = null
+    private var unload: Job? = null
 
-    fun bindMasterClock(
-        positionMs: () -> Long,
-        playing: () -> Boolean,
-        speed: () -> Float,
-    ) {
-        masterPositionMs = positionMs
-        masterPlaying = playing
-        masterSpeed = speed
-    }
-
-    private fun ensurePlayer(): ExoPlayer {
+    private fun player(): ExoPlayer {
         player?.let { return it }
-        val trackSelector = DefaultTrackSelector(context).apply {
-            setParameters(
-                buildUponParameters()
-                    .setMaxVideoSize(1280, 720)
-                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                    .setForceLowestBitrate(false)
-            )
-        }
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ 4_000,
-                /* maxBufferMs = */ 20_000,
-                /* bufferForPlaybackMs = */ 1_000,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_800,
-            )
-            .build()
-        val httpFactory = OkHttpDataSource.Factory(httpClient)
-            .setDefaultRequestProperties(resolvedHeaders)
-        val dataFactory = DefaultDataSource.Factory(context, httpFactory)
-        return ExoPlayer.Builder(context)
-            .setTrackSelector(trackSelector)
-            .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataFactory))
-            .setHandleAudioBecomingNoisy(false)
-            .build()
-            .apply {
-                // Strictly silent secondary deck; master PlaybackService owns audio & focus.
-                volume = 0f
-                repeatMode = Player.REPEAT_MODE_OFF
-                addListener(object : Player.Listener {
-                    override fun onRenderedFirstFrame() {
-                        diagnostics("stage=video_deck_first_frame key=${currentKey?.takeLast(4) ?: "-"}")
-                        _state.value = _state.value.copy(loading = false, firstFrameRendered = true, error = null)
-                    }
-
-                    override fun onVideoSizeChanged(videoSize: VideoSize) {
-                        if (videoSize.width > 0 && videoSize.height > 0) {
-                            val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height
-                            if (ratio in 0.5f..3.0f) {
-                                _state.value = _state.value.copy(aspectRatio = ratio)
-                            }
-                        }
-                    }
-
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        when (playbackState) {
-                            Player.STATE_BUFFERING -> {
-                                if (!_state.value.firstFrameRendered) {
-                                    _state.value = _state.value.copy(loading = true)
-                                }
-                            }
-                            Player.STATE_READY -> {
-                                _state.value = _state.value.copy(loading = false, error = null)
-                                syncWithMaster()
-                            }
-                            Player.STATE_ENDED -> {
-                                // Keep last frame gracefully until master audio advances track.
-                                playWhenReady = false
-                            }
-                            else -> Unit
-                        }
-                    }
-
-                    override fun onPlayerError(error: PlaybackException) {
-                        diagnostics("stage=video_deck_err code=${error.errorCode} key=${currentKey?.takeLast(4) ?: "-"}")
-                        _state.value = _state.value.copy(
-                            loading = false,
-                            firstFrameRendered = false,
-                            error = "No music video available for this track.",
-                        )
-                    }
-                })
-            }
-            .also { player = it }
-    }
-
-    /** Attaches the active TextureView BEFORE preparing so hardware frames render immediately. */
-    fun attachSurface(view: TextureView) {
-        attachedView = WeakReference(view)
-        mainHandler.post {
-            val exo = ensurePlayer()
-            exo.setVideoTextureView(view)
-        }
-    }
-
-    fun detachSurface(view: TextureView) {
-        if (attachedView?.get() === view) attachedView = null
-        mainHandler.post {
-            player?.clearVideoTextureView(view)
-        }
-    }
-
-    /** Loads the video stream for [track] onto the reused ExoPlayer without interrupting audio. */
-    fun activateFor(track: Track) {
-        val key = "${track.provider}:${track.id}"
-        if (track.provider == "Device") {
-            currentKey = key
-            stopPlayback()
-            _state.value = VideoDeckState(activeTrackKey = key, error = "Video mode isn't available for local files.")
-            return
-        }
-        if (key == currentKey && _state.value.firstFrameRendered) {
-            attachedView?.get()?.let { ensurePlayer().setVideoTextureView(it) }
-            syncWithMaster()
-            startSyncLoop()
-            return
-        }
-        if (key == currentKey && _state.value.loading) {
-            startSyncLoop()
-            return
-        }
-
-        currentKey = key
-        resolveJob?.cancel()
-        _state.value = VideoDeckState(activeTrackKey = key, loading = true, firstFrameRendered = false, error = null)
-
-        resolveJob = scope.launch {
-            diagnostics("stage=video_deck_resolve ref=*${track.id.takeLast(4)}")
-            val stream: ResolvedStream? = withTimeoutOrNull(12_000L) {
-                withContext(Dispatchers.IO) {
-                    when (track.provider) {
-                        YouTubeProvider.NAME -> youtube.resolveVideoStream(track.id)
-                        SpotifyProvider.NAME -> spotify.resolveVideoStream(track)
-                        else -> null
-                    }
+        val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val buffers = DefaultLoadControl.Builder().setBufferDurationsMs(4_000, 20_000, 650, 1_200).build()
+        return ExoPlayer.Builder(context, renderers).setLoadControl(buffers).build().apply {
+            volume = 0f
+            trackSelectionParameters = trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                .setMaxVideoSize(1280, 720).build()
+            setVideoFrameMetadataListener { _, _, _, _ -> lastFrame = SystemClock.elapsedRealtime() }
+            addListener(object : Player.Listener {
+                override fun onVideoSizeChanged(size: VideoSize) {
+                    if (size.height <= 0 || size.width <= 0) return
+                    status.value = status.value.copy(aspectRatio = size.width * size.pixelWidthHeightRatio / size.height)
                 }
-            }
-            if (currentKey != key) return@launch
-            if (stream == null) {
-                diagnostics("stage=video_deck_unavailable ref=*${track.id.takeLast(4)}")
-                stopPlayback()
-                _state.value = VideoDeckState(
-                    activeTrackKey = key,
-                    loading = false,
-                    firstFrameRendered = false,
-                    error = "No music video available for this track.",
-                )
-                return@launch
-            }
-            resolvedHeaders = stream.headers
-            mainHandler.post {
-                if (currentKey != key) return@post
-                val exo = ensurePlayer()
-                // Guarantee surface is bound before prepare().
-                attachedView?.get()?.let { exo.setVideoTextureView(it) }
-                // Rebuild DataSource headers for this specific stream so CDN accepts requests.
-                val httpFactory = OkHttpDataSource.Factory(httpClient)
-                    .setDefaultRequestProperties(stream.headers)
-                val mediaSource = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory))
-                    .createMediaSource(MediaItem.fromUri(Uri.parse(stream.url)))
-                exo.setMediaSource(mediaSource, /* startPositionMs = */ masterPositionMs().coerceAtLeast(0L))
-                exo.playbackParameters = PlaybackParameters(masterSpeed().coerceIn(0.5f, 2.5f), 1.0f)
-                exo.playWhenReady = masterPlaying()
-                exo.prepare()
-                diagnostics("stage=video_deck_prepare ref=*${track.id.takeLast(4)} itag=${stream.itag} client=${stream.client}")
-            }
-            startSyncLoop()
-            // Guard against decoders/CDNs stalling indefinitely without rendering a first frame.
-            delay(10_000L)
-            if (currentKey == key && !_state.value.firstFrameRendered && _state.value.error == null) {
-                diagnostics("stage=video_deck_timeout ref=*${track.id.takeLast(4)}")
-                _state.value = _state.value.copy(
-                    loading = false,
-                    error = "Video took too long to load.",
-                )
+
+                override fun onRenderedFirstFrame() {
+                    if (loaded == null || output == null || currentMediaItem?.mediaId != status.value.activeTrackKey) return
+                    lastFrame = SystemClock.elapsedRealtime()
+                    renderedKey = currentMediaItem?.mediaId
+                    status.value = status.value.copy(firstFrameRendered = true)
+                    diagnostics("stage=video_first_frame")
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    diagnostics("stage=video_error code=${error.errorCode}")
+                    fail()
+                }
+            })
+        }.also { player = it }
+    }
+
+    fun select(track: Track?) {
+        if (selected == track) return
+        suspendOutput()
+        selected = track
+        val key = track?.let { "${it.provider}:${it.id}" }
+        if (key != null && player?.currentMediaItem?.mediaId != key) {
+            // Leave the paused decoder available for Media3 to reuse when replacing the source.
+            loaded = null
+            renderedKey = null
+        }
+        status.value = if (key != null && key == renderedKey) {
+            status.value.copy(activeTrackKey = key, firstFrameRendered = true)
+        } else VideoDeckState(key)
+        start()
+    }
+
+    fun setForeground(active: Boolean) {
+        foreground = active
+        if (active) start() else suspendOutput()
+    }
+
+    fun attach(target: SurfaceView) {
+        if (view === target) return
+        view?.let(::detach)
+        view = target
+        target.holder.addCallback(this)
+        if (target.holder.surface.isValid) surfaceCreated(target.holder)
+        start()
+    }
+
+    fun detach(target: SurfaceView) {
+        if (target !== view) return
+        target.holder.removeCallback(this)
+        surfaceDestroyed(target.holder)
+        view = null
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        if (view?.holder !== holder || output != null) return
+        output = holder.surface
+        player?.setVideoSurface(output)
+        start()
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        if (view?.holder !== holder) return
+        suspendOutput()
+        player?.clearVideoSurface(output)
+        output = null
+        renderedKey = null
+    }
+
+    private fun suspendOutput() {
+        job?.cancel()
+        job = null
+        player?.pause()
+        unload?.cancel()
+        unload = scope.launch {
+            delay(30_000)
+            clearSource()
+        }
+    }
+
+    private fun clearSource() {
+        loaded = null
+        renderedKey = null
+        status.value = status.value.copy(firstFrameRendered = false)
+        player?.stop()
+        player?.clearMediaItems()
+    }
+
+    private fun fail(message: String = "No music video available") {
+        suspendOutput()
+        loaded?.let(youtube::discardVideo)
+        clearSource()
+        status.value = VideoDeckState(status.value.activeTrackKey, error = message)
+    }
+
+    private fun start() {
+        val track = selected ?: return
+        val key = status.value.activeTrackKey ?: return
+        if (!foreground || view == null || job?.isActive == true || status.value.error != null) return
+        unload?.cancel()
+        job = scope.launch {
+            try {
+                val ready = withTimeoutOrNull(15_000) {
+                    // Spotify matching belongs to the audio path and finishes before READY.
+                    while (output == null || clock(key)?.ready != true) delay(50)
+                    if ((loaded?.stream?.expiresAtMs ?: 0L) <= System.currentTimeMillis()) {
+                        val video = withContext(Dispatchers.IO) {
+                            when (track.provider) {
+                                YouTubeProvider.NAME -> youtube.resolveMusicVideo(track, ::canDecodeVideo)
+                                SpotifyProvider.NAME -> spotify.resolveMusicVideo(track, ::canDecodeVideo)
+                                else -> null
+                            }
+                        } ?: return@withTimeoutOrNull false
+                        val audio = clock(key) ?: return@withTimeoutOrNull false
+                        val exo = player()
+                        exo.setVideoSurface(requireNotNull(output))
+                        loaded = video
+                        exo.setMediaSource(video.stream.videoSource(httpClient, key), video.positionMs(audio.position))
+                        exo.setPlaybackSpeed(audio.speed)
+                        exo.playWhenReady = audio.playing
+                        exo.prepare()
+                        diagnostics("stage=video_prepare itag=${video.stream.itag}")
+                    } else if (renderedKey == null) {
+                        // A new surface while paused needs a fresh frame even at the same position.
+                        val audio = clock(key) ?: return@withTimeoutOrNull false
+                        if (!audio.playing) player?.seekTo(requireNotNull(loaded).positionMs(audio.position))
+                    }
+                    true
+                }
+                if (ready != true) {
+                    fail()
+                    return@launch
+                }
+                lastFrame = SystemClock.elapsedRealtime()
+                lastSeek = 0L
+                while (isActive) {
+                    sync(key)
+                    delay(150)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                diagnostics("stage=video_unavailable reason=${error.javaClass.simpleName}")
+                fail()
             }
         }
     }
 
-    fun pause() {
-        syncJob?.cancel()
-        mainHandler.post { player?.playWhenReady = false }
-    }
-
-    private fun stopPlayback() {
-        syncJob?.cancel()
-        mainHandler.post {
-            player?.apply {
-                playWhenReady = false
-                stop()
-                clearMediaItems()
-            }
-        }
-    }
-
-    fun syncWithMaster() {
+    private fun sync(key: String) {
         val exo = player ?: return
-        val shouldPlay = masterPlaying()
-        val speed = masterSpeed().coerceIn(0.5f, 2.5f)
-        val masterPos = masterPositionMs().coerceAtLeast(0L)
-        if (exo.playWhenReady != shouldPlay) exo.playWhenReady = shouldPlay
-        if (abs(exo.playbackParameters.speed - speed) > 0.01f) {
-            exo.playbackParameters = PlaybackParameters(speed, 1.0f)
+        val video = loaded ?: return
+        val audio = clock(key)
+        val now = SystemClock.elapsedRealtime()
+        val playing = audio?.playing == true
+        if (exo.playWhenReady != playing) exo.playWhenReady = playing
+        if (!playing && state.value.firstFrameRendered) lastFrame = now
+        if (now - lastFrame > 10_000) {
+            fail("Video stalled")
+            return
         }
-        if (exo.playbackState == Player.STATE_READY) {
-            val drift = abs(exo.currentPosition - masterPos)
-            if (drift > 450L) {
-                diagnostics("stage=video_deck_sync_seek drift=${drift}ms")
-                exo.seekTo(masterPos)
-            }
+        if (audio == null || !audio.ready || exo.playbackState == Player.STATE_BUFFERING) return
+        val target = video.positionMs(audio.position)
+        if (exo.duration > 0 && target >= exo.duration) {
+            fail("Video has ended")
+            return
         }
-    }
-
-    private fun startSyncLoop() {
-        if (syncJob?.isActive == true) return
-        syncJob = scope.launch {
-            while (isActive) {
-                delay(450L)
-                withContext(Dispatchers.Main) { syncWithMaster() }
-            }
+        if (exo.playbackState != Player.STATE_READY && exo.playbackState != Player.STATE_ENDED) return
+        val drift = target - exo.currentPosition
+        // Avoid buffering/READY seek loops. Correct smaller offsets gradually while frames advance.
+        if (abs(drift) > (if (playing) 850L else 80L) && now - lastSeek >= 2_000) {
+            lastSeek = now
+            exo.seekTo(target)
+        } else {
+            val correction = if (!playing || abs(drift) < 50) 0f else (drift / 3500f).coerceIn(-.06f, .06f)
+            val speed = audio.speed * (1f + correction)
+            if (abs(speed - exo.playbackParameters.speed) > .003f) exo.setPlaybackSpeed(speed)
         }
     }
 
     fun release() {
-        resolveJob?.cancel()
-        syncJob?.cancel()
-        attachedView = null
-        currentKey = null
-        mainHandler.post {
-            player?.release()
-            player = null
-        }
+        foreground = false
+        suspendOutput()
+        view?.let(::detach)
+        unload?.cancel()
+        player?.release()
+        player = null
     }
 }

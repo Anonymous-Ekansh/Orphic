@@ -19,8 +19,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
-import android.view.TextureView
-import android.view.ViewGroup
+import android.view.SurfaceView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -35,6 +34,9 @@ import androidx.activity.result.contract.ActivityResultContracts.StartActivityFo
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -92,22 +94,13 @@ class MainActivity : ComponentActivity() {
             val playback by model.engine.state.collectAsStateWithLifecycle()
             val videoDeckState by model.videoDeck.state.collectAsStateWithLifecycle()
             val mergedPlayback = remember(playback, videoDeckState) {
+                val key = playback.current?.let { "${it.provider}:${it.id}" }
+                val active = playback.videoMode && videoDeckState.activeTrackKey == key
                 playback.copy(
-                    videoRendered = playback.videoMode && videoDeckState.activeTrackKey == playback.current?.let { "${it.provider}:${it.id}" } && videoDeckState.firstFrameRendered,
-                    videoError = if (playback.videoMode && videoDeckState.activeTrackKey == playback.current?.let { "${it.provider}:${it.id}" }) videoDeckState.error else null,
+                    videoRendered = active && videoDeckState.firstFrameRendered,
+                    videoError = videoDeckState.error.takeIf { active },
                     videoAspectRatio = videoDeckState.aspectRatio,
                 )
-            }
-            LaunchedEffect(playback.videoMode, playback.current?.provider, playback.current?.id) {
-                val track = playback.current
-                if (playback.videoMode && track != null) {
-                    model.videoDeck.activateFor(track)
-                } else {
-                    model.videoDeck.pause()
-                }
-            }
-            LaunchedEffect(playback.playing, playback.elapsed) {
-                if (playback.videoMode) model.videoDeck.syncWithMaster()
             }
             val dynamicAccent by model.dynamicAccent.collectAsStateWithLifecycle()
             LaunchedEffect(playback.current?.artwork) {
@@ -156,7 +149,7 @@ class MainActivity : ComponentActivity() {
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
                 picks = picks, retryPicks = model::refreshPicks,
-                mixes = mixes, retryMixes = model::refreshMixes,
+                mixes = mixes,
                 openSystemEq = {
                     val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
                         putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
@@ -183,28 +176,26 @@ class MainActivity : ComponentActivity() {
                     model.shareLyricCard(this@MainActivity, track, line)
                 },
                 dynamicAccent = dynamicAccent,
-                videoStage = {
-                    val viewRef = remember { mutableStateOf<TextureView?>(null) }
-                    DisposableEffect(Unit) {
+                immersiveVideo = {
+                    DisposableEffect(window) {
+                        val bars = WindowCompat.getInsetsController(window, window.decorView)
+                        val previous = bars.systemBarsBehavior
+                        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        bars.hide(WindowInsetsCompat.Type.systemBars())
                         onDispose {
-                            viewRef.value?.let { model.videoDeck.detachSurface(it) }
+                            bars.show(WindowInsetsCompat.Type.systemBars())
+                            bars.systemBarsBehavior = previous
                         }
                     }
+                },
+                videoStage = {
                     AndroidView(
-                        factory = { ctx ->
-                            TextureView(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                )
-                                keepScreenOn = true
-                                viewRef.value = this
-                                model.videoDeck.attachSurface(this)
-                            }
+                        factory = { ctx -> SurfaceView(ctx) },
+                        update = { surface ->
+                            surface.keepScreenOn = playback.playing && mergedPlayback.videoError == null
+                            model.videoDeck.attach(surface)
                         },
-                        update = { tv ->
-                            model.videoDeck.attachSurface(tv)
-                        },
+                        onRelease = { model.videoDeck.detach(it) },
                     )
                 },
                 permissions = permissions,
@@ -271,13 +262,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        model.videoDeck.setForeground(true)
         registerReceiver(power, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
         contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, motion)
         checkMotion()
     }
 
     override fun onStop() {
-        model.videoDeck.pause()
+        model.videoDeck.setForeground(false)
         unregisterReceiver(power)
         contentResolver.unregisterContentObserver(motion)
         super.onStop()
@@ -308,20 +300,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val updateChecker by inject<UpdateChecker>()
     val sources = catalogue.providers.map { it.name }
     val engine = AndroidEngine(app, viewModelScope, catalogue.providers)
-    val videoDeck = VideoDeck(
+    internal val videoDeck = VideoDeck(
         context = app,
         scope = viewModelScope,
         httpClient = (app as AuraApp).streamHttpClient,
         youtube = youtube,
         spotify = spotify,
         diagnostics = { msg -> (app as AuraApp).recordDiagnostic(msg) },
-    ).also { deck ->
-        deck.bindMasterClock(
-            positionMs = { engine.state.value.elapsed },
-            playing = { engine.state.value.playing && !engine.state.value.buffering },
-            speed = { listening.value.playbackSpeed },
-        )
-    }
+        clock = engine::audioClock,
+    )
     val discovery = Browser()
     val results = Browser()
 
@@ -884,45 +871,25 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             .map { it.artist.name.substringBefore(",").trim() }
             .firstOrNull { it.length in 2..28 && !it.equals("YouTube", true) && !it.equals("Spotify", true) }
         val queries = buildList {
-            if (seedArtist != null) add("$seedArtist official remix mashup")
-            add("official mashup remix")
-            add("best bollywood mashup remix")
+            if (seedArtist != null) add("$seedArtist official remix")
+            add("official Bollywood mashup")
+            add("official music remix")
         }
-        val spamFilter = Regex(
-            "\\b(slowed|reverb|sped\\s*up|8d|bass\\s*boosted|status|shorts?|whatsapp|ringtone|tiktok|reel|loop|1\\s*hour|nonstop\\s*jukebox|reaction|karaoke|nightcore|chipmunk|tutorial|teaser|promo|trailer)\\b",
-            RegexOption.IGNORE_CASE,
-        )
-        val qualityPositive = Regex(
-            "(\\bx\\b|mashup|remix|flip|rework|dj\\s*mix|unplugged|acoustic\\s*mix|megamix)",
-            RegexOption.IGNORE_CASE,
-        )
         mixes.value = Feed(queries.first(), loading = true)
         mixesJob = viewModelScope.launch {
             val found = LinkedHashMap<String, Track>()
-            withContext(Dispatchers.IO) {
-                for (q in queries) {
-                    val page = runCatching { youtube.browse(q, 0, SearchFilter.Songs) }.getOrNull() ?: continue
-                    page.tracks
-                        .asSequence()
-                        .filter { it.availability == Availability.Stream }
-                        .filter { !it.artwork.isNullOrBlank() }
-                        .filter { it.durationMs in 90_000L..480_000L }
-                        .filter { !spamFilter.containsMatchIn(it.title) }
-                        .filter { qualityPositive.containsMatchIn(it.title) }
-                        .forEach { found.putIfAbsent("${it.provider}:${it.id}", it) }
-                    if (found.size >= 12) break
+            for (query in queries) {
+                val tracks = try {
+                    withTimeoutOrNull(6_000) { withContext(Dispatchers.IO) { youtube.remixes(query) } }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
                 }
+                tracks.orEmpty().forEach { found.putIfAbsent(it.id, it) }
+                if (found.size >= 12) break
             }
-            val ranked = found.values
-                .sortedWith(
-                    compareByDescending<Track> {
-                        it.title.contains("official", ignoreCase = true) ||
-                            it.title.contains("mashup", ignoreCase = true) ||
-                            Regex("\\bx\\b", RegexOption.IGNORE_CASE).containsMatchIn(it.title)
-                    }.thenByDescending { it.durationMs in 150_000L..360_000L },
-                )
-                .take(12)
-            mixes.value = Feed(queries.first(), tracks = ranked, loading = false)
+            mixes.value = Feed(queries.first(), tracks = found.values.take(12))
         }
     }
 
@@ -1056,6 +1023,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     init {
+        viewModelScope.launch {
+            engine.state.map { if (it.videoMode) it.current else null }
+                .distinctUntilChanged()
+                .collect { videoDeck.select(it) }
+        }
         viewModelScope.launch {
             writes.withLock {
                 try {

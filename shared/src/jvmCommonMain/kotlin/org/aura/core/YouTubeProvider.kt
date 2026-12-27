@@ -38,7 +38,7 @@ import java.util.concurrent.ConcurrentHashMap
 const val BROWSER_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
-private val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
+internal val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
 private const val DISCOVERY_TTL_MS = 600_000L
 private const val SESSION_TTL_MS = 180_000L
 
@@ -152,7 +152,7 @@ class YouTubeProvider(
     private val playlists = LinkedHashMap<String, PlaylistSession>()
     private var discovery: Pair<Long, List<Track>>? = null
     private val data = ConcurrentHashMap<String, TrackData>()
-    private val videoData = ConcurrentHashMap<String, TrackData>()
+    private val videoData = ConcurrentHashMap<String, MusicVideo>()
     private val relatedCache = ConcurrentHashMap<String, Pair<Long, List<Track>>>()
     private val failures = ConcurrentHashMap<String, StreamFailure>()
     @Volatile var audioQuality: AudioQuality = AudioQuality.High
@@ -458,41 +458,23 @@ class YouTubeProvider(
         }
     }
 
-    /** Resolve a video ID to a validated progressive MP4 stream (audio+video). Exact ID only. */
-    suspend fun resolveVideoStream(id: String, force: Boolean = false): ResolvedStream? {
-        if (!VIDEO_ID.matches(id)) return null
-        return streamLock.withLock {
-            val cached = videoData[id]
-            val current = now()
-            if (
-                !force &&
-                cached != null &&
-                cached.stream.expiresAtMs > current + 120_000L &&
-                !isStreamUrlExpired(cached.stream.url, current, marginMs = 120_000L)
-            ) {
-                failures.remove(id)
-                return@withLock cached.stream
-            }
-            videoData.remove(id)
-            val stream = try {
-                withContext(Dispatchers.IO) { playback.resolveVideo(id) }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (error: Exception) {
-                val failure = if (error is ProviderFailureException) error.failure else classifyFailure(error)
-                diagnostics?.invoke("stage=video_resolve_err ref=*${id.takeLast(4)} err=${error::class.simpleName} failure=${failure.name}")
-                failures[id] = failure
-                return@withLock null
-            }
-            videoData[id] = TrackData(stream, now())
-            failures.remove(id)
-            if (videoData.size > 16) {
-                val oldest = videoData.entries.minByOrNull { it.value.fetchedAt }?.key
-                if (oldest != null) videoData.remove(oldest)
-            }
-            stream
-        }
+    // Video lookup must never hold the audio resolver lock or change its failure state.
+    suspend fun resolveMusicVideo(track: Track, supported: (String, Int, Int, Int) -> Boolean): MusicVideo? {
+        if (track.provider != name || !VIDEO_ID.matches(track.id)) return null
+        videoData[track.id]?.takeIf { it.stream.expiresAtMs > now() + 120_000L }?.let { return it }
+        val link = withTimeoutOrNull(4_000) { linkedVideo(innerTube.videoPanel(track.id), track.id) }
+            ?: matchOfficialVideo(track, innerTube.searchVideos("${track.title} ${track.artist.name} official music video"))
+            ?: return null
+        val stream = playback.resolveVideo(link.id, supported)
+        if (videoData.size >= 16) videoData.keys.firstOrNull()?.let { videoData.remove(it) }
+        return MusicVideo(stream, link).also { videoData[track.id] = it }
     }
+
+    fun discardVideo(video: MusicVideo) {
+        videoData.entries.firstOrNull { it.value === video }?.let { videoData.remove(it.key, video) }
+    }
+
+    suspend fun remixes(query: String): List<Track> = qualityRemixes(innerTube.searchVideos(query))
 
     /** Resolve a video ID to a full-length audio-only stream URL. Exact ID only. */
     suspend fun resolveId(id: String, force: Boolean = false): String? = resolveStream(id, force)?.url

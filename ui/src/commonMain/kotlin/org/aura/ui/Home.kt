@@ -337,52 +337,17 @@ internal fun ArtistSpotlightRow(tracks: List<Track>, onArtist: (String) -> Unit)
     }
 }
 
-private fun mixBadge(title: String): String = when {
-    title.contains("mashup", ignoreCase = true) || Regex("\\bx\\b", RegexOption.IGNORE_CASE).containsMatchIn(title) -> "MASHUP"
-    title.contains("remix", ignoreCase = true) || title.contains("flip", ignoreCase = true) || title.contains("rework", ignoreCase = true) -> "REMIX"
-    title.contains("unplugged", ignoreCase = true) || title.contains("acoustic", ignoreCase = true) -> "ACOUSTIC"
-    else -> "MIX"
-}
+private fun mixBadge(title: String) = if (title.contains("remix", true)) "REMIX" else "MASHUP"
 
-/**
- * Real mashup, remix, and "X × Y" video-style recommendations shelf on Home.
- * Renders widescreen 16:9 cards with subtle category tag, play trigger, and zero platform labels.
- */
 @Composable
 internal fun MixesForYou(
     mixes: List<Track>,
     current: Track?,
-    loading: Boolean,
     onPlay: (Track) -> Unit,
-    onRetry: () -> Unit = {},
 ) {
     val p = O
-    if (mixes.isEmpty() && !loading) return
     Column {
         Box(Modifier.padding(horizontal = Gut)) { Section("Mashup & Remixes") }
-        if (mixes.isEmpty() && loading) {
-            androidx.compose.foundation.lazy.LazyRow(
-                contentPadding = PaddingValues(horizontal = Gut),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(3) {
-                    Column(Modifier.width(224.dp)) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(p.panelFill),
-                        )
-                        Spacer(Modifier.height(9.dp))
-                        Box(Modifier.fillMaxWidth(0.76f).height(12.dp).clip(EdgeSmall).background(p.panelFill))
-                        Spacer(Modifier.height(5.dp))
-                        Box(Modifier.fillMaxWidth(0.45f).height(10.dp).clip(EdgeSmall).background(p.panelFill))
-                    }
-                }
-            }
-            return
-        }
         androidx.compose.foundation.lazy.LazyRow(
             contentPadding = PaddingValues(horizontal = Gut),
             horizontalArrangement = Arrangement.spacedBy(12.dp),

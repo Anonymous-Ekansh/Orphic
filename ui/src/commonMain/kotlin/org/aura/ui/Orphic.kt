@@ -86,7 +86,6 @@ fun Orphic(
     picks: Feed = Feed(),
     retryPicks: () -> Unit = {},
     mixes: Feed = Feed(),
-    retryMixes: () -> Unit = {},
     openSystemEq: () -> Unit = {},
     exportBackup: () -> Unit = {},
     importBackup: () -> Unit = {},
@@ -98,6 +97,7 @@ fun Orphic(
     },
     dynamicAccent: Int? = null,
     videoStage: @Composable () -> Unit = {},
+    immersiveVideo: @Composable () -> Unit = {},
     permissions: List<PermissionEntry> = emptyList(),
     requestPermission: (PermissionKey) -> Unit = {},
     authState: AuthState = AuthState.SignedOut,
@@ -134,6 +134,7 @@ fun Orphic(
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var reselect by remember { mutableIntStateOf(0) }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var fullscreenVideo by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
     var editingStep by rememberSaveable { mutableStateOf<OnboardingStep?>(null) }
     var showImport by rememberSaveable { mutableStateOf(false) }
@@ -164,6 +165,9 @@ fun Orphic(
     }
     val activePage = if (tab == Tab.Home) home else results
     val full = expanded && state.current != null
+    val immersive = full && fullscreenVideo && state.videoMode && state.current?.availability == Availability.Stream
+    if (immersive) immersiveVideo()
+    LaunchedEffect(immersive) { if (!immersive) fullscreenVideo = false }
     val hasMini = state.current != null
     val bottomClearance = when {
         ime -> 18.dp
@@ -206,7 +210,8 @@ fun Orphic(
                 return@CompositionLocalProvider
             }
             Box(Modifier.fillMaxSize().background(p.bg)) {
-                SharedTransitionLayout(Modifier.safeDrawingPadding().imePadding().widthIn(max = 760.dp).fillMaxSize().align(Alignment.TopCenter)) {
+                val bounds = if (immersive) Modifier else Modifier.safeDrawingPadding().imePadding().widthIn(max = 760.dp)
+                SharedTransitionLayout(bounds.fillMaxSize().align(Alignment.TopCenter)) {
                     AnimatedContent(
                         targetState = full,
                         transitionSpec = {
@@ -225,7 +230,7 @@ fun Orphic(
                             boundsTransform = { _, _ -> androidx.compose.animation.core.spring(.9f, 410f) },
                         ) else Modifier
                         if (isFull) {
-                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover, dynamicAccent, videoStage)
+                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover, dynamicAccent, videoStage, immersive) { fullscreenVideo = it }
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 AnimatedContent(
@@ -273,7 +278,6 @@ fun Orphic(
                                                     trending = home.feed.tracks,
                                                     forgotten = allStats.forgotten,
                                                     mixes = mixes,
-                                                    retryMixes = retryMixes,
                                                     onQuickSearch = { query ->
                                                         change { it.rememberedSearch(query) }
                                                         search(query)

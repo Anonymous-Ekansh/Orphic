@@ -277,6 +277,7 @@ internal object InnerTubeJson {
         val cipher: String?,
         val contentLength: Long?,
         val approxDurationMs: Long?,
+        val dash: VideoIndex? = null,
     )
 
     fun audioFormats(root: JsonObject, quality: AudioQuality = AudioQuality.High): List<AudioFormat> {
@@ -315,26 +316,39 @@ internal object InnerTubeJson {
         return parsed.sortedWith(comparator)
     }
 
-    /**
-     * Returns adaptive H.264 (`avc1`) MP4 video-only streams from `streamingData.adaptiveFormats`,
-     * sorted to prefer crisp mobile-friendly resolution (720p -> 480p -> 360p) for smooth playback.
-     */
-    fun adaptiveVideoFormats(root: JsonObject): List<AudioFormat> {
+    // Both standalone video MP4 and muxed MP4 are rendered by the muted follower.
+    fun videoFormats(root: JsonObject, supported: (String, Int, Int, Int) -> Boolean): List<AudioFormat> {
         val streaming = root["streamingData"] as? JsonObject ?: return emptyList()
-        val formats = streaming["adaptiveFormats"] as? JsonArray ?: return emptyList()
-        val parsed = formats.mapNotNull { element ->
-            val obj = element as? JsonObject ?: return@mapNotNull null
+        return listOf("adaptiveFormats", "formats").flatMap { key ->
+            (streaming[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        }.mapNotNull { obj ->
             val mime = str(obj, "mimeType") ?: return@mapNotNull null
-            // Prefer hardware-decoded H.264/MP4 (`avc1`) so every Android phone plays smoothly without stutter.
-            if (!mime.startsWith("video/mp4", ignoreCase = true)) return@mapNotNull null
-            if (!mime.contains("avc1", ignoreCase = true)) return@mapNotNull null
+            if (!mime.startsWith("video/mp4", true)) return@mapNotNull null
+            val codec = Regex("""avc1\.[0-9a-f]{6}""", RegexOption.IGNORE_CASE).find(mime)?.value ?: return@mapNotNull null
+            val width = str(obj, "width")?.toIntOrNull() ?: return@mapNotNull null
+            val height = str(obj, "height")?.toIntOrNull() ?: return@mapNotNull null
+            val fps = str(obj, "fps")?.toIntOrNull() ?: 30
+            if (width !in 1..1280 || height !in 1..720 || fps !in 1..60 ||
+                !supported(codec, width, height, fps)) return@mapNotNull null
             val url = str(obj, "url")
             val cipher = str(obj, "signatureCipher") ?: str(obj, "cipher")
             if (url == null && cipher == null) return@mapNotNull null
-            val height = (obj["height"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
-            if (height > 1080) return@mapNotNull null
-            AudioFormat(
-                itag = str(obj, "itag")?.toIntOrNull() ?: (obj["itag"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0,
+            fun range(key: String): LongRange? {
+                val objRange = obj[key] as? JsonObject ?: return null
+                val start = str(objRange, "start")?.toLongOrNull() ?: return null
+                val end = str(objRange, "end")?.toLongOrNull() ?: return null
+                return (start..end).takeIf { start >= 0 && end >= start }
+            }
+            val init = range("initRange")
+            val index = range("indexRange")
+            val duration = str(obj, "approxDurationMs")?.toLongOrNull()
+                ?: (root["videoDetails"] as? JsonObject)?.let { str(it, "lengthSeconds")?.toLongOrNull()?.times(1000) }
+            val dash = if (init != null && index != null && duration != null && duration > 0) {
+                VideoIndex(init, index, duration, codec, width, height, fps)
+            } else null
+            height to AudioFormat(
+                dash = dash,
+                itag = str(obj, "itag")?.toIntOrNull() ?: 0,
                 mimeType = mime,
                 bitrate = str(obj, "bitrate")?.toLongOrNull() ?: 0L,
                 url = url,
@@ -342,45 +356,7 @@ internal object InnerTubeJson {
                 contentLength = str(obj, "contentLength")?.toLongOrNull(),
                 approxDurationMs = str(obj, "approxDurationMs")?.toLongOrNull(),
             )
-        }
-        return parsed.sortedWith(
-            compareByDescending<AudioFormat> { it.url != null }
-                .thenByDescending { it.itag == 136 } // 720p avc1
-                .thenByDescending { it.itag == 135 } // 480p avc1
-                .thenByDescending { it.itag == 134 } // 360p avc1
-                .thenByDescending { it.itag == 137 } // 1080p avc1
-                .thenByDescending { it.bitrate in 300_000L..2_500_000L }
-                .thenByDescending { it.bitrate }
-        )
-    }
-
-    /** Returns progressive muxed MP4 (audio+video) formats from `streamingData.formats`, preferring 720p then 360p. */
-    fun videoFormats(root: JsonObject): List<AudioFormat> {
-        val streaming = root["streamingData"] as? JsonObject ?: return emptyList()
-        val formats = streaming["formats"] as? JsonArray ?: return emptyList()
-        val parsed = formats.mapNotNull { element ->
-            val obj = element as? JsonObject ?: return@mapNotNull null
-            val mime = str(obj, "mimeType") ?: return@mapNotNull null
-            if (!mime.startsWith("video/mp4", ignoreCase = true)) return@mapNotNull null
-            val url = str(obj, "url")
-            val cipher = str(obj, "signatureCipher") ?: str(obj, "cipher")
-            if (url == null && cipher == null) return@mapNotNull null
-            AudioFormat(
-                itag = str(obj, "itag")?.toIntOrNull() ?: (obj["itag"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0,
-                mimeType = mime,
-                bitrate = str(obj, "bitrate")?.toLongOrNull() ?: 0L,
-                url = url,
-                cipher = cipher,
-                contentLength = str(obj, "contentLength")?.toLongOrNull(),
-                approxDurationMs = str(obj, "approxDurationMs")?.toLongOrNull(),
-            )
-        }
-        return parsed.sortedWith(
-            compareByDescending<AudioFormat> { it.url != null }
-                .thenByDescending { it.itag == 22 }
-                .thenByDescending { it.itag == 18 }
-                .thenByDescending { it.bitrate }
-        )
+        }.sortedByDescending { it.first }.map { it.second }
     }
 
     /** Extracts YouTube's reported loudness offset in dB (`playerConfig.audioConfig.loudnessDb`). */
@@ -444,7 +420,7 @@ internal object InnerTubeJson {
         else -> null
     }
 
-    private fun columnText(renderer: JsonObject, index: Int): List<String> {
+    internal fun columnText(renderer: JsonObject, index: Int): List<String> {
         val columns = renderer["flexColumns"] as? JsonArray ?: return emptyList()
         val column = columns.getOrNull(index) as? JsonObject ?: return emptyList()
         val text = column["musicResponsiveListItemFlexColumnRenderer"] as? JsonObject ?: return emptyList()
@@ -599,6 +575,26 @@ class InnerTubeSession(
             }
         }
         return post("player", client, visitor, body)
+    }
+
+    internal suspend fun videoPanel(id: String): JsonObject {
+        val visitor = visitorData()
+        return post("next", YtClients.WEB_REMIX, visitor, buildJsonObject {
+            putJsonObject("context") { put("client", YtClients.WEB_REMIX.context(visitor)) }
+            put("videoId", id)
+            put("enablePersistentPlaylistPanel", true)
+            put("isAudioOnly", false)
+        })
+    }
+
+    internal suspend fun searchVideos(query: String): List<MusicVideoItem> {
+        val visitor = visitorData()
+        val body = buildJsonObject {
+            putJsonObject("context") { put("client", YtClients.WEB_REMIX.context(visitor)) }
+            put("query", query)
+            put("params", "EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D")
+        }
+        return musicVideos(post("search", YtClients.WEB_REMIX, visitor, body))
     }
 
     suspend fun searchSongs(query: String): List<Track> = searchSongsPage(query).tracks

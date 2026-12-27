@@ -47,16 +47,6 @@ class AndroidEngine(
                 playback.value = playback.value.copy(signal = signal)
             }
         }
-        scope.launch {
-            PlaybackService.videoRendered.collect { rendered ->
-                playback.value = playback.value.copy(videoRendered = rendered)
-            }
-        }
-        scope.launch {
-            PlaybackService.videoError.collect { err ->
-                playback.value = playback.value.copy(videoError = err)
-            }
-        }
         connection.addListener({
             if (scope.isActive) {
                 try {
@@ -138,8 +128,6 @@ class AndroidEngine(
             error = p.playerError?.userMessage(),
             signal = PlaybackService.activeSignal.value,
             videoMode = desiredVideoMode,
-            videoRendered = PlaybackService.videoRendered.value,
-            videoError = PlaybackService.videoError.value,
         )
         if (!p.isPlaying) ticker?.cancel()
         else if (ticker?.isActive != true) ticker = scope.launch {
@@ -150,7 +138,15 @@ class AndroidEngine(
         }
     }
 
-    private fun streamUri(track: Track, video: Boolean = false): Uri = when (track.provider) {
+    // Read MediaController on its application looper. UI progress is sampled only twice a second.
+    internal fun audioClock(key: String): AudioClock? {
+        val p = player ?: return null
+        if (p.currentMediaItem?.mediaId != key || p.playerError != null) return null
+        return AudioClock(p.currentPosition.coerceAtLeast(0), p.isPlaying, p.playbackParameters.speed,
+            p.playbackState == Player.STATE_READY)
+    }
+
+    private fun streamUri(track: Track): Uri = when (track.provider) {
         YouTubeProvider.NAME -> Uri.parse("aura://youtube/${track.id}")
         SpotifyProvider.NAME -> Uri.Builder().scheme("aura")
             .authority("spotify")

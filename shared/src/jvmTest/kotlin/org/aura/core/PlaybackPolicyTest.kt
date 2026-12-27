@@ -268,6 +268,37 @@ class PlaybackPolicyTest {
         assertFalse(health.isBlocked("video000001", "VISIONOS@0.1"))
     }
 
+    @Test fun videoRejectsMismatchedIdsAndAudioProbesWithoutPoisoningAudio() = runBlocking {
+        for (returnedId in listOf("visual00001", id)) {
+            var probes = 0
+            val http = client { request ->
+                when (request.url.encodedPath) {
+                    "/sw.js_data" -> respond(visitor)
+                    "/youtubei/v1/next" -> respond("""{"playlistPanelVideoRenderer":{
+                        "videoId":"$id","musicVideoType":"MUSIC_VIDEO_TYPE_OMV"}}""")
+                    "/youtubei/v1/player" -> respond("""{"playabilityStatus":{"status":"OK"},
+                        "videoDetails":{"videoId":"$returnedId"},"streamingData":{"formats":[{
+                        "mimeType":"video/mp4; codecs=avc1.4d401e","width":640,"height":360,
+                        "url":"https://media.invalid/video"}]}}""")
+                    "/video" -> {
+                        probes++
+                        respond("audio", HttpStatusCode.PartialContent, headersOf("Content-Type", "audio/mp4"))
+                    }
+                    else -> error("Unexpected request")
+                }
+            }
+            try {
+                val provider = YouTubeProvider(http, System::currentTimeMillis)
+                val track = Track(id, provider.name, "Calibration", Artist("Aura"), availability = Availability.Stream)
+                assertFailsWith<ProviderFailureException> { provider.resolveMusicVideo(track) { _, _, _, _ -> true } }
+                assertEquals(if (returnedId == id) 1 else 0, probes)
+                assertNull(provider.failure(id))
+            } finally {
+                http.close()
+            }
+        }
+    }
+
     @Test fun mismatchedIdAndHtmlChallengeAreNeverPlayed() = runBlocking {
         for (mismatch in listOf(true, false)) {
             var calls = 0

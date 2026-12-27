@@ -420,7 +420,6 @@ private fun SearchStart(
     trending: List<Track> = emptyList(),
     forgotten: List<Track> = emptyList(),
     mixes: Feed = Feed(),
-    retryMixes: () -> Unit = {},
     onQuickSearch: (String) -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
 ) {
@@ -770,16 +769,14 @@ private fun SearchStart(
                     }
                 }
             }
-            if (landing && (mixes.tracks.isNotEmpty() || mixes.loading)) item(key = "mashupRemixes") {
+            if (landing && !feed.loading && !picks.loading && mixes.tracks.isNotEmpty()) item(key = "mashupRemixes") {
                 Spacer(Modifier.height(10.dp))
                 MixesForYou(
                     mixes = mixes.tracks,
                     current = current,
-                    loading = mixes.loading,
                     onPlay = { track ->
                         a.engine.play(Playlist("Mashup & Remixes", mixes.tracks), track)
                     },
-                    onRetry = retryMixes,
                 )
             }
             if (!landing && feed.next.isNotEmpty()) item {

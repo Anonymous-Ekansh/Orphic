@@ -92,6 +92,7 @@ data class ResolvedStream(
     val bitrateBps: Long = 0L,
     val mimeType: String? = null,
     val loudnessDb: Float? = null,
+    val videoIndex: VideoIndex? = null,
 ) {
     override fun toString() = "ResolvedStream(itag=$itag, client=$client)"
 }
@@ -220,7 +221,7 @@ class YouTubePlaybackResolver(
                 // IOS clients accept bytes=0-1/0-65535 yet return HTTP 403 on ExoPlayer's open-ended
                 // reads, so probe fallback clients with a larger range (closing after reading headers).
                 val probeRange = if (client == YtClients.VISIONOS) "bytes=0-1" else "bytes=0-1048575"
-                val probeResult = probe(url, headers, videoId, label, format.itag, probeRange, allowVideo = true)
+                val probeResult = probe(url, headers, videoId, label, format.itag, probeRange)
                 if (probeResult == null) {
                     log("probe_ok", videoId, label, status = 206, itag = format.itag)
                     return ResolvedStream(
@@ -250,12 +251,7 @@ class YouTubePlaybackResolver(
         throw ProviderFailureException(lastFailure ?: StreamFailure.NoAudio)
     }
 
-    /**
-     * Resolves an H.264/MP4 video stream for the exact video ID, preferring adaptive `avc1`
-     * (paired with our reliable audio track via Media3 `MergingMediaSource`) and falling back
-     * to progressive muxed MP4 if present.
-     */
-    suspend fun resolveVideo(videoId: String): ResolvedStream {
+    internal suspend fun resolveVideo(videoId: String, supported: (String, Int, Int, Int) -> Boolean): ResolvedStream {
         var visitor = session.visitorData()
         var visitorRefreshes400 = 0
         var signatureTimestamp: Int? = null
@@ -304,12 +300,8 @@ class YouTubePlaybackResolver(
                 throw ProviderFailureException(playabilityFailure)
             }
             val returnedId = (response["videoDetails"] as? JsonObject)?.let { InnerTubeJson.str(it, "videoId") }
-            if (returnedId != null && returnedId != videoId) {
-                throw ProviderFailureException(StreamFailure.Missing)
-            }
-            val adaptive = InnerTubeJson.adaptiveVideoFormats(response)
-            val progressive = InnerTubeJson.videoFormats(response)
-            val candidates = adaptive + progressive
+            if (returnedId != videoId) throw ProviderFailureException(StreamFailure.Missing)
+            val candidates = InnerTubeJson.videoFormats(response, supported)
             val loudness = InnerTubeJson.loudnessDb(response)
             if (candidates.isEmpty()) {
                 log("video_empty", videoId, label, failure = StreamFailure.Unsupported)
@@ -324,10 +316,11 @@ class YouTubePlaybackResolver(
                 if (expiry <= now() + 5_000L) continue
                 attempts++
                 val probeRange = if (client == YtClients.VISIONOS) "bytes=0-1" else "bytes=0-262143"
-                val probeResult = probe(url, headers, videoId, label, format.itag, probeRange, allowVideo = true)
+                val probeResult = probe(url, headers, videoId, label, format.itag, probeRange, expectVideo = true)
                 if (probeResult == null) {
                     log("video_probe_ok", videoId, label, status = 206, itag = format.itag)
                     return ResolvedStream(
+                        videoIndex = format.dash,
                         url = url,
                         headers = headers,
                         expiresAtMs = expiry,
@@ -393,7 +386,7 @@ class YouTubePlaybackResolver(
         clientLabel: String,
         itag: Int,
         rangeHeader: String = "bytes=0-1",
-        allowVideo: Boolean = false,
+        expectVideo: Boolean = false,
     ): Pair<Int?, StreamFailure>? {
         return try {
             http.prepareGet(url) {
@@ -413,10 +406,9 @@ class YouTubePlaybackResolver(
                 }
                 val type = response.headers[HttpHeaders.ContentType].orEmpty().lowercase()
                 val mime = type.substringBefore(';')
-                val validAudio = type.startsWith("audio/") || mime == "application/octet-stream"
-                val validVideo = allowVideo && (type.startsWith("video/") || mime == "application/octet-stream")
-                if (!validAudio && !validVideo) {
-                    val err = if (allowVideo) StreamFailure.Unsupported else StreamFailure.NoAudio
+                val expected = if (expectVideo) "video/" else "audio/"
+                if (!mime.startsWith(expected) && mime != "application/octet-stream") {
+                    val err = if (expectVideo) StreamFailure.Unsupported else StreamFailure.NoAudio
                     log("probe_type", videoId, clientLabel, status = code, itag = itag, failure = err)
                     return@execute null to err
                 }
