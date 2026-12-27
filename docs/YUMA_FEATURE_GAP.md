@@ -88,7 +88,7 @@ Status key:
 | :--- | :--- | :--- |
 | Lossless FLAC streaming (`Monochrome`, `QBDLX`/Qobuz) | Missing | **Skip / Won't-Do** — unofficial piracy relays / reverse-engineered MD5 signing; broke repeatedly (`#245`). |
 | JS streaming addon runtime (`:addons` / QuickJS) | Missing | **Skip / Won't-Do** — high RAM risk (up to 768 MB heap), SSRF surface, legal exposure. |
-| YouTube Official Music Video mode (dual ExoPlayer) | Missing | **Skip (for now)** — heavy decoder/RAM/battery cost and OMV matching edge cases. |
+| YouTube Official Music Video mode (dual ExoPlayer) | Shipped in `35a687f` | The muted video player follows the audio clock inline and in fullscreen. See [playback verification](STATUS.md#video-playback-and-home-recommendations). |
 | Animated Canvas artwork loops (Apple/TIDAL/Spotify) | Missing | **Skip / Won't-Do** — Yuma scrapes Apple `AMPWebPlay` JWT tokens and relies on injected TIDAL tokens. |
 | Audius / Internet Archive / Radio Browser / OpenSubsonic / Jellyfin | Missing | **Recommended (High)** — authorized, zero-key, sustainable open providers (matches Orphic's research docs). |
 | YouTube / Spotify **user account login** & sync | Anonymous only | **Conditional** — keep anonymous-first; avoid storing raw cookies unencrypted. |

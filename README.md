@@ -30,6 +30,7 @@ No mandatory account. No ads. No tracking. No paid backend. Your library, play h
 
 - **Discovery & Search**
   - Instant cold-start Home cache (`HomeFeedCache`) with Spotlight, **Speed dial** (3×2 grid), **Forgotten favourites**, **Moods & vibes**, **Quick picks**, and **In rotation**.
+  - **Mashup & Remixes** appears below the main recommendations and filters for official videos or popular uploads with explicit remix or mashup tags.
   - Clean Search tabs: **`Songs`** · **`Artists`** · **`Suggestions`** (live top trending), with autocomplete hints, 10 pixel-art mood scenes, 12 quick-open artists, and persisted history.
   - Direct artist pages with **Top songs** above **Related artists** and automatic cross-provider deduplication.
 - **Library, Stats & Playlist Import**
@@ -37,6 +38,7 @@ No mandatory account. No ads. No tracking. No paid backend. Your library, play h
   - Import from public **Spotify / YouTube Music links**, optional **YouTube Music** sign-in, or native **Spotify** email one-time-code sign-in with non-destructive merge/replace/copy prompts.
   - SQLDelight play history (`aura.db` v2) powering **Your recap** (30-day & All-time top tracks, artists, minutes, and shareable text recap).
 - **Now Playing, Lyrics & Widgets**
+  - Switch between **Song** and **Video** for supported online tracks. Watch inline or in fullscreen while audio continues. If no official video is available, the player displays cover art.
   - **Twin-Harmonic Ribbon** progress bar with smooth Bézier dual counter-phasing waves and a glowing diamond thumb across Now Playing, Lyrics, MiniPlayer, and home-screen widgets.
   - Dynamic album-art ambient glow & accent extraction (paused automatically in AMOLED mode or reduced motion).
   - Synced lyrics from [LRCLIB](https://lrclib.net/docs) with offline cache, tap-to-seek, smooth distance fade, and **`1080×1350` PNG lyric cards** using bundled **Pixelify Sans** & **Outfit**.
