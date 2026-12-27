@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.view.View
 import android.widget.RemoteViews
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,8 +19,9 @@ import okhttp3.Request
 import org.aura.core.BROWSER_USER_AGENT
 
 /**
- * 4×1 Orphic frosted playback widget built on pure RemoteViews + PendingIntents.
- * Dispatches actions directly to the live PlaybackService when active, or launches the app.
+ * Shared engine behind Orphic's frosted album-art widgets:
+ * - 4×1 compact glass bar ([OrphicWidgetProvider])
+ * - 4×2 editorial poster card ([OrphicHeroWidgetProvider])
  */
 class OrphicWidgetProvider : AppWidgetProvider() {
 
@@ -28,21 +31,16 @@ class OrphicWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        val action = intent.action ?: return
-        if (action in listOf(ACTION_PREV, ACTION_TOGGLE, ACTION_NEXT)) {
-            if (!PlaybackService.dispatchWidgetAction(action)) {
-                val launch = Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                }
-                runCatching { context.startActivity(launch) }
-            }
-        }
+        handleAction(context, intent.action)
     }
 
     data class Snapshot(
         val title: String = "Orphic",
         val artist: String = "Tap to listen",
+        val source: String = "",
         val playing: Boolean = false,
+        val elapsedMs: Long = 0L,
+        val durationMs: Long = 0L,
         val artworkUrl: String? = null,
     )
 
@@ -51,21 +49,55 @@ class OrphicWidgetProvider : AppWidgetProvider() {
         const val ACTION_TOGGLE = "org.aura.player.WIDGET_TOGGLE"
         const val ACTION_NEXT = "org.aura.player.WIDGET_NEXT"
 
+        private val LIME = Color.parseColor("#B6FF3B")
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        @Volatile private var currentSnapshot = Snapshot()
+
+        @Volatile internal var currentSnapshot = Snapshot()
         @Volatile private var cachedUrl: String? = null
-        @Volatile private var cachedArt: Bitmap? = null
+        @Volatile private var cachedRawArt: Bitmap? = null
+        @Volatile private var cachedAccent: Int = LIME
+
+        @Volatile private var cachedBarBackdrop: Bitmap? = null
+        @Volatile private var cachedBarBackdropKey: String = ""
+        @Volatile private var cachedHeroBackdrop: Bitmap? = null
+        @Volatile private var cachedHeroBackdropKey: String = ""
+        @Volatile private var cachedBarCover: Bitmap? = null
+        @Volatile private var cachedHeroCover: Bitmap? = null
+        @Volatile private var cachedCoverKey: String = ""
+
+        fun hasAnyWidget(context: Context): Boolean {
+            val manager = AppWidgetManager.getInstance(context)
+            val barIds = manager.getAppWidgetIds(ComponentName(context, OrphicWidgetProvider::class.java))
+            val heroIds = manager.getAppWidgetIds(ComponentName(context, OrphicHeroWidgetProvider::class.java))
+            return barIds.isNotEmpty() || heroIds.isNotEmpty()
+        }
+
+        internal fun handleAction(context: Context, action: String?) {
+            if (action == null) return
+            if (action in listOf(ACTION_PREV, ACTION_TOGGLE, ACTION_NEXT)) {
+                if (!PlaybackService.dispatchWidgetAction(action)) {
+                    val launch = Intent(context, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                    runCatching { context.startActivity(launch) }
+                }
+            }
+        }
 
         fun updateAll(context: Context, snapshot: Snapshot) {
             currentSnapshot = snapshot
             val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(ComponentName(context, OrphicWidgetProvider::class.java))
-            if (ids.isEmpty()) return
-
-            val art = if (snapshot.artworkUrl != null && snapshot.artworkUrl == cachedUrl) cachedArt else null
-            pushViews(context, manager, ids, snapshot, art)
+            val barIds = manager.getAppWidgetIds(ComponentName(context, OrphicWidgetProvider::class.java))
+            val heroIds = manager.getAppWidgetIds(ComponentName(context, OrphicHeroWidgetProvider::class.java))
+            if (barIds.isEmpty() && heroIds.isEmpty()) return
 
             val url = snapshot.artworkUrl
+            val artMatches = url != null && url == cachedUrl && cachedRawArt != null
+            val activeArt = if (artMatches) cachedRawArt else null
+            val activeAccent = if (artMatches) cachedAccent else LIME
+
+            pushAll(context, manager, barIds, heroIds, snapshot, activeArt, activeAccent)
+
             if (url != null && url != cachedUrl && (url.startsWith("https://") || url.startsWith("http://"))) {
                 val app = context.applicationContext as? AuraApp ?: return
                 scope.launch {
@@ -74,30 +106,53 @@ class OrphicWidgetProvider : AppWidgetProvider() {
                         app.streamHttpClient.newCall(req).execute().use { res ->
                             if (!res.isSuccessful) return@use null
                             val bytes = res.body?.bytes() ?: return@use null
-                            val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@use null
-                            val scaled = Bitmap.createScaledBitmap(raw, 128, 128, true)
-                            if (scaled !== raw) raw.recycle()
-                            scaled
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                            var sample = 1
+                            while (bounds.outWidth / sample > 512 && bounds.outHeight / sample > 512) {
+                                sample *= 2
+                            }
+                            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                         }
                     }.getOrNull()
                     if (bmp != null) {
+                        val accent = WidgetArtRenderer.extractAccent(bmp)
                         cachedUrl = url
-                        cachedArt = bmp
+                        cachedRawArt = bmp
+                        cachedAccent = accent
+                        cachedBarBackdropKey = ""
+                        cachedHeroBackdropKey = ""
+                        cachedCoverKey = ""
                         if (currentSnapshot.artworkUrl == url) {
-                            pushViews(context, manager, ids, currentSnapshot, bmp)
+                            pushAll(context, manager, barIds, heroIds, currentSnapshot, bmp, accent)
                         }
                     }
                 }
             }
         }
 
-        private fun pushViews(
+        private fun pushAll(
             context: Context,
             manager: AppWidgetManager,
-            ids: IntArray,
+            barIds: IntArray,
+            heroIds: IntArray,
             snapshot: Snapshot,
             art: Bitmap?,
+            accent: Int,
         ) {
+            val coverKey = "${cachedUrl.orEmpty()}:${art != null}"
+            if (coverKey != cachedCoverKey || cachedBarCover == null || cachedHeroCover == null) {
+                cachedBarCover = WidgetArtRenderer.renderRoundedCover(144, 30f, art)
+                cachedHeroCover = WidgetArtRenderer.renderRoundedCover(180, 34f, art)
+                cachedCoverKey = coverKey
+            }
+            val brandBadge = WidgetArtRenderer.renderBrandBadge(context, accent, snapshot.playing)
+            val readable = WidgetArtRenderer.readableAccent(accent)
+            val fraction = if (snapshot.durationMs > 0L) {
+                (snapshot.elapsedMs.toFloat() / snapshot.durationMs).coerceIn(0f, 1f)
+            } else 0f
+
             val openIntent = PendingIntent.getActivity(
                 context,
                 100,
@@ -106,23 +161,86 @@ class OrphicWidgetProvider : AppWidgetProvider() {
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val views = RemoteViews(context.packageName, R.layout.widget_orphic).apply {
-                setTextViewText(R.id.widget_title, snapshot.title)
-                setTextViewText(R.id.widget_artist, snapshot.artist)
-                setImageViewResource(
-                    R.id.widget_toggle,
-                    if (snapshot.playing) R.drawable.ic_widget_pause else R.drawable.ic_widget_play,
-                )
-                if (art != null) setImageViewBitmap(R.id.widget_art, art)
-                else setImageViewResource(R.id.widget_art, R.mipmap.orphic)
-                setOnClickPendingIntent(R.id.widget_root, openIntent)
-                setOnClickPendingIntent(R.id.widget_meta, openIntent)
-                setOnClickPendingIntent(R.id.widget_art, openIntent)
-                setOnClickPendingIntent(R.id.widget_prev, actionIntent(context, ACTION_PREV, 101))
-                setOnClickPendingIntent(R.id.widget_toggle, actionIntent(context, ACTION_TOGGLE, 102))
-                setOnClickPendingIntent(R.id.widget_next, actionIntent(context, ACTION_NEXT, 103))
+
+            if (barIds.isNotEmpty()) {
+                val barKey = "${cachedUrl.orEmpty()}:${art != null}:${snapshot.playing}:$accent"
+                if (barKey != cachedBarBackdropKey || cachedBarBackdrop == null) {
+                    cachedBarBackdrop = WidgetArtRenderer.renderBackdrop(
+                        width = 600,
+                        height = 152,
+                        cornerRadius = 38f,
+                        artwork = art,
+                        accentArgb = accent,
+                        playing = snapshot.playing,
+                        hero = false,
+                    )
+                    cachedBarBackdropKey = barKey
+                }
+                val barPlayBtn = WidgetArtRenderer.renderPlayButton(128, snapshot.playing, accent)
+                val barProgress = WidgetArtRenderer.renderProgressBar(480, 10, fraction, accent)
+                val views = RemoteViews(context.packageName, R.layout.widget_orphic).apply {
+                    setImageViewBitmap(R.id.widget_backdrop, cachedBarBackdrop)
+                    setImageViewBitmap(R.id.widget_art, cachedBarCover)
+                    setImageViewBitmap(R.id.widget_brand, brandBadge)
+                    setTextViewText(R.id.widget_title, snapshot.title)
+                    setTextViewText(R.id.widget_artist, snapshot.artist)
+                    setImageViewBitmap(R.id.widget_toggle, barPlayBtn)
+                    setImageViewBitmap(R.id.widget_progress, barProgress)
+                    setOnClickPendingIntent(R.id.widget_root, openIntent)
+                    setOnClickPendingIntent(R.id.widget_meta, openIntent)
+                    setOnClickPendingIntent(R.id.widget_art, openIntent)
+                    setOnClickPendingIntent(R.id.widget_prev, actionIntent(context, ACTION_PREV, 101))
+                    setOnClickPendingIntent(R.id.widget_toggle, actionIntent(context, ACTION_TOGGLE, 102))
+                    setOnClickPendingIntent(R.id.widget_next, actionIntent(context, ACTION_NEXT, 103))
+                }
+                for (id in barIds) manager.updateAppWidget(id, views)
             }
-            for (id in ids) manager.updateAppWidget(id, views)
+
+            if (heroIds.isNotEmpty()) {
+                val heroKey = "${cachedUrl.orEmpty()}:${art != null}:${snapshot.playing}:$accent"
+                if (heroKey != cachedHeroBackdropKey || cachedHeroBackdrop == null) {
+                    cachedHeroBackdrop = WidgetArtRenderer.renderBackdrop(
+                        width = 500,
+                        height = 258,
+                        cornerRadius = 42f,
+                        artwork = art,
+                        accentArgb = accent,
+                        playing = snapshot.playing,
+                        hero = true,
+                    )
+                    cachedHeroBackdropKey = heroKey
+                }
+                val heroPlayBtn = WidgetArtRenderer.renderPlayButton(140, snapshot.playing, accent)
+                val heroProgress = WidgetArtRenderer.renderProgressBar(480, 12, fraction, accent)
+                val views = RemoteViews(context.packageName, R.layout.widget_orphic_hero).apply {
+                    setImageViewBitmap(R.id.hero_backdrop, cachedHeroBackdrop)
+                    setImageViewBitmap(R.id.hero_art, cachedHeroCover)
+                    setImageViewBitmap(R.id.hero_brand, brandBadge)
+                    setTextViewText(R.id.hero_title, snapshot.title)
+                    setTextViewText(R.id.hero_artist, snapshot.artist)
+                    if (snapshot.source.isNotBlank()) {
+                        setViewVisibility(R.id.hero_source, View.VISIBLE)
+                        setTextViewText(R.id.hero_source, snapshot.source.uppercase())
+                        setTextColor(R.id.hero_source, readable)
+                    } else {
+                        setViewVisibility(R.id.hero_source, View.GONE)
+                    }
+                    setImageViewBitmap(R.id.hero_progress, heroProgress)
+                    setTextViewText(R.id.hero_elapsed, WidgetArtRenderer.formatClock(snapshot.elapsedMs))
+                    setTextViewText(
+                        R.id.hero_duration,
+                        if (snapshot.durationMs > 0L) WidgetArtRenderer.formatClock(snapshot.durationMs) else "–:––",
+                    )
+                    setImageViewBitmap(R.id.hero_toggle, heroPlayBtn)
+                    setOnClickPendingIntent(R.id.hero_root, openIntent)
+                    setOnClickPendingIntent(R.id.hero_meta, openIntent)
+                    setOnClickPendingIntent(R.id.hero_art, openIntent)
+                    setOnClickPendingIntent(R.id.hero_prev, actionIntent(context, ACTION_PREV, 201))
+                    setOnClickPendingIntent(R.id.hero_toggle, actionIntent(context, ACTION_TOGGLE, 202))
+                    setOnClickPendingIntent(R.id.hero_next, actionIntent(context, ACTION_NEXT, 203))
+                }
+                for (id in heroIds) manager.updateAppWidget(id, views)
+            }
         }
 
         private fun actionIntent(context: Context, action: String, code: Int): PendingIntent =

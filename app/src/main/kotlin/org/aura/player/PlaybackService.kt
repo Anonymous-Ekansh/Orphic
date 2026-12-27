@@ -8,6 +8,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -60,6 +62,8 @@ class PlaybackService : MediaSessionService() {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private val widgetHandler = Handler(Looper.getMainLooper())
+    private var widgetTick: Runnable? = null
 
     private fun releaseEffects() {
         runCatching { equalizer?.release() }
@@ -198,15 +202,29 @@ class PlaybackService : MediaSessionService() {
         fun publishWidget(exo: ExoPlayer) {
             val item = exo.currentMediaItem
             val meta = item?.mediaMetadata
+            val provider = meta?.extras?.getString("provider").orEmpty()
+            val duration = exo.duration.takeIf { it > 0L }
+                ?: meta?.extras?.getLong("duration")?.takeIf { it > 0L }
+                ?: 0L
             OrphicWidgetProvider.updateAll(
                 this@PlaybackService,
                 OrphicWidgetProvider.Snapshot(
                     title = meta?.title?.toString()?.takeIf { it.isNotBlank() } ?: "Orphic",
                     artist = meta?.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Tap to listen",
+                    source = provider,
                     playing = exo.playWhenReady && exo.playbackState != Player.STATE_ENDED && exo.playerError == null,
+                    elapsedMs = exo.currentPosition.coerceAtLeast(0L),
+                    durationMs = duration,
                     artworkUrl = meta?.artworkUri?.toString(),
                 ),
             )
+            val tick = widgetTick
+            if (tick != null) widgetHandler.removeCallbacks(tick)
+            if (exo.isPlaying && OrphicWidgetProvider.hasAnyWidget(this@PlaybackService)) {
+                val next = Runnable { publishWidget(exo) }
+                widgetTick = next
+                widgetHandler.postDelayed(next, 4_000L)
+            }
         }
         activePlayerRef = java.lang.ref.WeakReference(player)
         // Handle HTTP stream failures inside the service so caches and client cooldowns stay
@@ -377,6 +395,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        widgetTick?.let { widgetHandler.removeCallbacks(it) }
+        widgetTick = null
         activePlayerRef = null
         releaseEffects()
         networkCallback?.let { callback ->

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_bar_label">Orphic Glass Bar</string>
+    <string name="widget_bar_desc">Compact frosted album-art bar with live progress &amp; controls.</string>
+    <string name="widget_hero_label">Orphic Poster</string>
+    <string name="widget_hero_desc">Editorial frosted album-art card with progress bar &amp; timestamps.</string>
+</resources>
