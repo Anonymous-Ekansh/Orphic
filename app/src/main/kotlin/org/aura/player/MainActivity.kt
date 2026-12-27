@@ -381,7 +381,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val updateLabel = MutableStateFlow("Check for updates")
     val version = BuildConfig.VERSION_NAME
     val update = MutableStateFlow<UpdateStatus.Available?>(null)
-    private val preferences = app.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private var checking = false
     private var manualCheck = false
     private var activeScrobbleToken: String? = null
@@ -474,8 +473,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun dismissUpdate() {
-        val version = update.value?.version ?: return
-        preferences.edit().putString("dismissed", version).apply()
+        // Dismiss for this visit only so users are prompted again on the next app open.
         update.value = null
     }
 
@@ -484,6 +482,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         foreground = true
         if (profileReady.value) {
             syncListener()
+            checkUpdates(automatic = true)
             if (RecommendationEngine.needsTasteRefresh(picksRefreshedAtMs, System.currentTimeMillis(), completedSincePicksRefresh)) {
                 refreshPicks()
             }
@@ -539,9 +538,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 when (val result = withContext(Dispatchers.IO) { updateChecker.check(version) }) {
                     is UpdateStatus.Available -> {
                         updateLabel.value = "View update · ${result.version}"
-                        if (manualCheck || preferences.getString("dismissed", null) != result.version) {
-                            update.value = result
-                        }
+                        update.value = result
                     }
                     is UpdateStatus.UpToDate -> updateLabel.value = "Up to date ($version)"
                     is UpdateStatus.Unavailable -> {

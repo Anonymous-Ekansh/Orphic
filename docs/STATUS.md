@@ -5,6 +5,7 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 ## Recent milestones
 
 ### Chunked offline downloads & v0.7.0 release prep
+- **Update prompt (`MainActivity.kt`):** Dismissing the update banner now clears it for the current session only, and `enterForeground()` checks GitHub Releases automatically so listeners are prompted on every app open whenever a newer version is available.
 - **`OfflineDownloads.kt`, `Music.kt`, `Library.kt`, `Orphic.kt`, `MainActivity.kt`, `AuraApp.kt`:** Switched downloads from un-ranged single `GET` (vulnerable to CDN throttling/drops) to chunked `512 KB` HTTP `Range` requests with per-chunk retry, `Content-Range` total progress tracking, and `200 OK` fallback. Added live progress bars and dismissible failure notices directly inside **Library → On device**.
 - **License, Privacy & Version:** Added canonical root `LICENSE` (GPL-3.0), concise **Privacy** section in `README.md`, and bumped app version to `0.7.0` (`versionCode = 7`).
 - **Verification:** `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) passed with **103/103** deterministic tests.
