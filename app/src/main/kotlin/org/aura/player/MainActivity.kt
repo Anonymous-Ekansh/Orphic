@@ -86,12 +86,6 @@ class MainActivity : ComponentActivity() {
                     model.message.value = "YouTube Music account connected."
                 }
             }
-            val spotifySignInLauncher = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
-                if (result.resultCode == Activity.RESULT_OK) {
-                    model.reloadAuth()
-                    model.message.value = "Spotify account connected."
-                }
-            }
             val playback by model.engine.state.collectAsStateWithLifecycle()
             val permissions by model.permissions.collectAsStateWithLifecycle()
             val authState by model.authState.collectAsStateWithLifecycle()
@@ -167,9 +161,9 @@ class MainActivity : ComponentActivity() {
                 onLoadYouTubePlaylists = model::loadYouTubePlaylists,
                 onLoadSpotifyPlaylists = model::loadSpotifyPlaylists,
                 onImportRemotePlaylist = model::importRemotePlaylist,
-                onConnectSpotify = {
-                    spotifySignInLauncher.launch(Intent(this@MainActivity, SpotifySignInActivity::class.java))
-                },
+                onStartSpotifyEmailLogin = model::startSpotifyEmailLogin,
+                onSubmitSpotifyCode = model::submitSpotifyCode,
+                onCancelSpotifyLogin = model::cancelSpotifyLogin,
                 onDisconnectSpotify = model::disconnectSpotify,
                 onResolveImportConflict = model::resolveImportConflict,
                 onDismissImportConflict = model::dismissImportConflict,
@@ -232,6 +226,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val authState = MutableStateFlow<AuthState>(AuthState.SignedOut)
     val spotifyAuthState = MutableStateFlow<SpotifyAuthState>(SpotifyAuthState.Disconnected)
     val importState = MutableStateFlow(ImportSheetState())
+    private var spotifyLoginJob: Job? = null
+    private var pendingSpotifyCode: CompletableDeferred<String>? = null
 
     fun refreshPermissions() {
         permissions.value = readPermissions(getApplication())
@@ -256,10 +252,60 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
+    fun startSpotifyEmailLogin(email: String) {
+        val clean = email.trim()
+        if (!clean.contains('@') || !clean.contains('.')) {
+            spotifyAuthState.value = SpotifyAuthState.Failed("Enter a valid email address.")
+            return
+        }
+        spotifyLoginJob?.cancel()
+        pendingSpotifyCode?.cancel()
+        pendingSpotifyCode = null
+        spotifyAuthState.value = SpotifyAuthState.SendingCode
+        spotifyLoginJob = viewModelScope.launch {
+            try {
+                val session = withContext(Dispatchers.IO) {
+                    spotifyConnect.signInWithEmail(clean) { codeLength ->
+                        val deferred = CompletableDeferred<String>()
+                        pendingSpotifyCode = deferred
+                        spotifyAuthState.value = SpotifyAuthState.AwaitingCode(clean, codeLength)
+                        val code = deferred.await()
+                        spotifyAuthState.value = SpotifyAuthState.VerifyingCode
+                        code
+                    }
+                }
+                withContext(Dispatchers.IO) { spotifyAuthStore.save(session) }
+                spotifyAuthState.value = SpotifyAuthState.Connected(session.profile)
+                message.value = "Spotify account connected."
+                loadSpotifyPlaylists()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                spotifyAuthState.value = SpotifyAuthState.Failed(
+                    (error as? ProviderFailureException)?.message ?: "Couldn’t sign in to Spotify."
+                )
+            } finally {
+                pendingSpotifyCode = null
+            }
+        }
+    }
+
+    fun submitSpotifyCode(code: String) {
+        pendingSpotifyCode?.complete(code.trim())
+    }
+
+    fun cancelSpotifyLogin() {
+        pendingSpotifyCode?.cancel()
+        pendingSpotifyCode = null
+        spotifyLoginJob?.cancel()
+        spotifyLoginJob = null
+        spotifyAuthState.value = SpotifyAuthState.Disconnected
+    }
+
     fun disconnectSpotify() {
+        cancelSpotifyLogin()
         viewModelScope.launch {
             withContext(Dispatchers.IO) { spotifyAuthStore.clear() }
-            runCatching { SpotifySignInActivity.clearSignInCookies() }
             spotifyAuthState.value = SpotifyAuthState.Disconnected
             importState.value = importState.value.copy(spotifyPlaylists = emptyList())
             message.value = "Disconnected Spotify account."
@@ -838,6 +884,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     override fun onCleared() {
+        spotifyLoginJob?.cancel()
+        pendingSpotifyCode?.cancel()
         sleepJob?.cancel()
         lyricJob?.cancel()
         relatedJob?.cancel()

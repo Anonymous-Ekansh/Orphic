@@ -19,9 +19,6 @@
         <activity android:name=".AuthSignInActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Orphic"/>
-        <activity android:name=".SpotifySignInActivity" android:exported="false"
-            android:windowSoftInputMode="adjustResize"
-            android:theme="@style/Orphic"/>
         <service android:name=".PlaybackService" android:exported="false"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>

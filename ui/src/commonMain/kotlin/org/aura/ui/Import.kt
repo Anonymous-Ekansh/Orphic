@@ -44,7 +44,9 @@ internal fun ImportPlaylistSheet(
     onLoadSpotify: () -> Unit,
     onImportRemote: (RemotePlaylistSummary) -> Unit,
     onConnectYouTube: () -> Unit,
-    onConnectSpotify: () -> Unit,
+    onStartSpotifyEmailLogin: (String) -> Unit,
+    onSubmitSpotifyCode: (String) -> Unit,
+    onCancelSpotifyLogin: () -> Unit,
     onDisconnectSpotify: () -> Unit,
     onResolveConflict: (PlaylistMergeMode) -> Unit,
     onDismissConflict: () -> Unit,
@@ -52,7 +54,10 @@ internal fun ImportPlaylistSheet(
 ) {
     val p = O
     var link by remember { mutableStateOf("") }
+    var spotifyEmail by remember { mutableStateOf("") }
+    var spotifyCode by remember { mutableStateOf("") }
     val validLink = remember(link) { PlaylistLinkParser.parse(link) != null }
+    val validEmail = remember(spotifyEmail) { spotifyEmail.trim().let { it.contains('@') && it.contains('.') } }
 
     LaunchedEffect(authState) {
         if (authState is AuthState.SignedIn && state.youtubePlaylists.isEmpty() && !state.youtubeLoading) {
@@ -238,7 +243,7 @@ internal fun ImportPlaylistSheet(
                     }
                 }
 
-                // 3. Spotify Account (Direct WebView sign-in — same model as YouTube Music)
+                // 3. Spotify Account (Native email one-time-code sign-in + spclient rootlist)
                 Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { Caption("Spotify", p.limeInk) }
@@ -262,28 +267,119 @@ internal fun ImportPlaylistSheet(
                             RemotePlaylistGroup(state.spotifyPlaylists, enabled = !state.busy, onImportRemote)
                         }
                     }
-                    SpotifyAuthState.Connecting -> LoadingCard("Checking your Spotify account…")
-                    is SpotifyAuthState.Failed -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-                            Box(Modifier.fillMaxWidth().surfacePanel(SegmentPos.First).padding(12.dp)) {
-                                Text(spotifyAuthState.reason, color = p.ink, fontSize = 13.sp, lineHeight = 18.sp)
-                            }
-                            ActionCard(
-                                title = "Try signing in again",
-                                subtitle = "Opens an isolated in-app Spotify login window.",
-                                icon = Glyph.Spark,
-                                pos = SegmentPos.Last,
-                                onClick = onConnectSpotify,
+                    SpotifyAuthState.SendingCode -> LoadingCard("Sending sign-in code to your email…")
+                    SpotifyAuthState.VerifyingCode -> LoadingCard("Verifying code and connecting Spotify…")
+                    is SpotifyAuthState.AwaitingCode -> {
+                        Column(
+                            Modifier.fillMaxWidth().surfacePanel(SegmentPos.Single).padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                "Enter the ${spotifyAuthState.codeLength}-digit code sent to ${spotifyAuthState.email}",
+                                color = p.ink,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.Medium,
                             )
+                            spotifyAuthState.error?.let { err ->
+                                Text(err, color = p.limeInk, fontSize = 12.sp)
+                            }
+                            OutlinedTextField(
+                                value = spotifyCode,
+                                onValueChange = { spotifyCode = it.filter(Char::isDigit).take(spotifyAuthState.codeLength) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                placeholder = { Text("6-digit code", color = p.sub, fontSize = 14.sp) },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = p.limeInk,
+                                    unfocusedBorderColor = p.hairlineStrong,
+                                    focusedTextColor = p.ink,
+                                    unfocusedTextColor = p.ink,
+                                    cursorColor = p.limeInk,
+                                ),
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton({
+                                    spotifyCode = ""
+                                    onCancelSpotifyLogin()
+                                }) { Text("Cancel", color = p.sub) }
+                                Spacer(Modifier.width(8.dp))
+                                val canSubmit = spotifyCode.length == spotifyAuthState.codeLength
+                                Box(
+                                    Modifier
+                                        .clip(EdgePill)
+                                        .background(if (canSubmit) p.lime else p.raised)
+                                        .pressScale(enabled = canSubmit, target = 0.96f) {
+                                            val code = spotifyCode
+                                            spotifyCode = ""
+                                            onSubmitSpotifyCode(code)
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                                ) {
+                                    Text(
+                                        "Verify",
+                                        color = if (canSubmit) p.onLime else p.sub,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
                         }
                     }
-                    SpotifyAuthState.Disconnected -> {
-                        ActionCard(
-                            title = "Connect Spotify",
-                            subtitle = "Sign in to browse and import your playlists.",
-                            icon = Glyph.Spark,
-                            onClick = onConnectSpotify,
-                        )
+                    else -> {
+                        Column(
+                            Modifier.fillMaxWidth().surfacePanel(SegmentPos.Single).padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                "Sign in with your Spotify email. A one-time code will be sent to your inbox — no password stored.",
+                                color = p.sub,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                            if (spotifyAuthState is SpotifyAuthState.Failed) {
+                                Text(spotifyAuthState.reason, color = p.limeInk, fontSize = 12.sp)
+                            }
+                            OutlinedTextField(
+                                value = spotifyEmail,
+                                onValueChange = { spotifyEmail = it.take(120) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                placeholder = { Text("Spotify email address", color = p.sub, fontSize = 14.sp) },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = p.limeInk,
+                                    unfocusedBorderColor = p.hairlineStrong,
+                                    focusedTextColor = p.ink,
+                                    unfocusedTextColor = p.ink,
+                                    cursorColor = p.limeInk,
+                                ),
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Box(
+                                    Modifier
+                                        .clip(EdgePill)
+                                        .background(if (validEmail) p.lime else p.raised)
+                                        .pressScale(enabled = validEmail, target = 0.96f) {
+                                            spotifyCode = ""
+                                            onStartSpotifyEmailLogin(spotifyEmail.trim())
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                                ) {
+                                    Text(
+                                        "Send code",
+                                        color = if (validEmail) p.onLime else p.sub,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

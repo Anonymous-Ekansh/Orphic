@@ -33,6 +33,21 @@ Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b)
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-27 (Native Spotify login5 email OTP + spclient rootlist, eliminating HTTP 429)
+
+- **Root cause found via `adb logcat`:** `stage=spotify_api http=429` — Spotify aggressively rate-limits Web API `v1` endpoints for web-player tokens, causing `"provider is busy"` even after sign-in succeeded.
+- **Original replacement architecture:**
+  - `SpotifyWire.kt`: minimal bounds-checked protobuf wire encoder/decoder (`WireEncoder`/`WireDecoder`), cancellable multi-core SHA-1 Hashcash solver (`ProofOfWork`), and `SpotifyDeviceProfile` Android identity payload (no external protobuf dependency).
+  - `SpotifyConnectClient.kt`: negotiates `clienttoken.spotify.com/v1/clienttoken` (solving Hashcash), authenticates via `login5.spotify.com/v4/login` **email one-time code** (zero password stored, zero WebView cookies), restores tokens silently via `login5.spotify.com/v3/login` encrypted credential exchange, fetches display name from `spclient.wg.spotify.com/user-profile-view/v3/profile/...`, lists saved playlists from `spclient.wg.spotify.com/playlist/v2/user/.../rootlist`, and loads full track metadata (including private playlists) through Pathfinder `fetchPlaylist` with the user's bearer token + matching Android `App-Platform` / `Spotify-App-Version` headers. Zero requests go to rate-limited Web API `v1`.
+  - `PlaylistImport.kt`: updated `SpotifySession` to store encrypted `username`, `storedCredentialBase64`, `accessToken`, `expiresAtMs`, `deviceId`, and `profile`; replaced `SpotifyAuthState` with `Disconnected`, `SendingCode`, `AwaitingCode(email, codeLength, error)`, `VerifyingCode`, `Connected`, and `Failed`.
+  - `Import.kt`, `Library.kt`, `Orphic.kt`, `AuraApp.kt`, `AndroidManifest.xml`, `MainActivity.kt`: removed `SpotifySignInActivity` WebView and built a sleek inline email + 6-digit OTP login flow directly inside `ImportPlaylistSheet` backed by a `CompletableDeferred<String>` coroutine handoff and real Android `Build`/display metrics.
+  - `PlaylistImportTest.kt`: 9 deterministic tests covering `WireDecoder` bounds checks, `ProofOfWork` SHA-1 trailing zeros, `SpotifyRootlistParser` (including skipping `404` entries), encrypted `SpotifyAuthStore` round-trip/corruption recovery, and full mock-engine `clienttoken` → `login5` email OTP → profile → `rootlist` → Pathfinder flow with redacted diagnostics.
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) → **BUILD SUCCESSFUL** (**68/68 deterministic tests passed**, 0 failed, 0 skipped).
+  - Zero leftover `SpotifySignInActivity`, `sp_dc`, `SpotifyPkce`, `api.spotify.com`, or forbidden reference-app names across `shared/src`, `ui/src`, `app/src`.
+  - Installed cleanly in-place onto **`7b9a9637` (`CPH2723`)** (`install -r`, `Success`, COLD launch `626 ms`, zero `AndroidRuntime` errors; user data preserved).
+  - APK SHA-256: `877f3ab540befad1feddf38d5c0977c1db9f65e7004f9a7c0304bc4f91fad62c`.
+
 ### Results on 2026-12-27 (Direct WebView Spotify sign-in matching YouTube Music)
 
 - Replaced Spotify's Client ID / OAuth PKCE setup and `orphic://spotify/callback` intent filter with an isolated in-app WebView sign-in flow mirroring YouTube Music's exact authentication model:

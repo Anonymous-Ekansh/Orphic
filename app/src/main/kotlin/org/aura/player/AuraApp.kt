@@ -78,8 +78,23 @@ class AuraApp : Application() {
                 single { AuthStore(app.filesDir.resolve("auth_session.bin"), get<KeystoreCipher>()) }
                 single { InnerTubeAuthClient(get(), System::currentTimeMillis, diagnostics) }
                 single { YouTubeLibraryClient(get(), System::currentTimeMillis, diagnostics) }
+                single {
+                    val dm = app.resources.displayMetrics
+                    SpotifyDeviceProfile(
+                        widthPx = dm.widthPixels.coerceAtLeast(320),
+                        heightPx = dm.heightPixels.coerceAtLeast(480),
+                        smallestWidthDp = app.resources.configuration.smallestScreenWidthDp.coerceAtLeast(320),
+                        densityDpi = dm.densityDpi.coerceAtLeast(160),
+                        osRelease = android.os.Build.VERSION.RELEASE ?: "14",
+                        sdkInt = android.os.Build.VERSION.SDK_INT,
+                        device = android.os.Build.DEVICE ?: "generic",
+                        model = android.os.Build.MODEL ?: "Android",
+                        brand = android.os.Build.BRAND ?: "android",
+                        manufacturer = android.os.Build.MANUFACTURER ?: "Android",
+                    )
+                }
                 single { SpotifyAuthStore(app.filesDir.resolve("spotify_session.bin"), get<KeystoreCipher>()) }
-                single { SpotifyConnectClient(get(), System::currentTimeMillis, diagnostics) }
+                single { SpotifyConnectClient(get(), System::currentTimeMillis, diagnostics, get<SpotifyDeviceProfile>()) }
                 single {
                     Catalogue(
                         defaults = listOf(provider, spotifyProvider, get<LocalAudio>().library),

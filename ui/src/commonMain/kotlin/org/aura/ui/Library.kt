@@ -1336,7 +1336,9 @@ private class QueuePreview(tracks: List<Track>) {
                 }
                 val spotifyValue = when (spotifyAuthState) {
                     is SpotifyAuthState.Connected -> spotifyAuthState.profile.displayName
-                    SpotifyAuthState.Connecting -> "Connecting…"
+                    SpotifyAuthState.SendingCode -> "Sending…"
+                    is SpotifyAuthState.AwaitingCode -> "Enter code"
+                    SpotifyAuthState.VerifyingCode -> "Checking…"
                     is SpotifyAuthState.Failed -> "Retry"
                     SpotifyAuthState.Disconnected -> "Import"
                 }
