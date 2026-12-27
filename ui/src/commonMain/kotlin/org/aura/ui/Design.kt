@@ -172,24 +172,87 @@ internal fun Modifier.pressScale(
         )
 }
 
+private fun segmentAlphas(pos: SegmentPos, dark: Boolean): Pair<Float, Float> {
+    val boost = if (dark) 1f else 0.72f
+    return when (pos) {
+        SegmentPos.Single -> (0.20f * boost) to (0.04f * boost)
+        SegmentPos.First -> (0.20f * boost) to (0.08f * boost)
+        SegmentPos.Middle -> (0.08f * boost) to (0.08f * boost)
+        SegmentPos.Last -> (0.08f * boost) to (0.04f * boost)
+    }
+}
+
 @Composable
 internal fun Modifier.surfacePanel(
     pos: SegmentPos = SegmentPos.Single,
     active: Boolean = false,
     shape: Shape = segmentShape(pos),
     fill: Color? = null,
+    bordered: Boolean = true,
 ): Modifier {
     val p = O
-    return clip(shape).background(fill ?: if (active) p.lime.copy(alpha = 0.12f) else p.panelFill)
+    val baseFill = fill ?: if (active) p.lime.copy(alpha = if (p.dark) 0.13f else 0.22f) else p.panelFill
+    val base = clip(shape).background(baseFill)
+    if (!bordered) return base
+    val (topA, botA) = segmentAlphas(pos, p.dark)
+    val rimColor = if (active) p.limeInk else if (p.dark) p.ink else Color(0xff0c0d12)
+    val rimBrush = Brush.verticalGradient(
+        0f to rimColor.copy(alpha = if (active) topA.coerceAtLeast(0.28f) else topA),
+        1f to rimColor.copy(alpha = if (active) botA.coerceAtLeast(0.12f) else botA),
+    )
+    return base.border(0.7.dp, rimBrush, shape)
 }
 
 @Composable
 internal fun Modifier.dockSurface(shape: Shape = EdgePill, elevation: Dp = 8.dp): Modifier {
     val p = O
     return shadow(elevation, shape, ambientColor = p.shadowColor, spotColor = p.shadowColor)
-        .clip(shape).background(p.dock.copy(alpha = .95f))
-        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (p.dark) .055f else .32f), Color.Transparent)))
-        .border(1.dp, Brush.linearGradient(listOf(p.hairlineStrong, p.hairline, p.hairlineStrong)), shape)
+        .clip(shape).background(p.dock.copy(alpha = if (p.dark) .94f else .96f))
+        .background(
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = if (p.dark) .075f else .46f),
+                0.5f to Color.Transparent,
+                1f to Color.Black.copy(alpha = if (p.dark) .14f else .025f),
+            )
+        )
+        .border(
+            0.8.dp,
+            Brush.verticalGradient(
+                0f to p.ink.copy(alpha = if (p.dark) .22f else .14f),
+                1f to p.ink.copy(alpha = if (p.dark) .06f else .08f),
+            ),
+            shape,
+        )
+}
+
+@Composable
+internal fun IconBadge(
+    icon: Glyph,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    size: Dp = 42.dp,
+) {
+    val p = O
+    val shape = RoundedCornerShape(13.dp)
+    val tint = when {
+        !enabled -> p.sub.copy(alpha = 0.42f)
+        active -> p.limeInk
+        else -> p.ink.copy(alpha = 0.88f)
+    }
+    val bg = when {
+        active -> p.lime.copy(alpha = if (p.dark) 0.14f else 0.24f)
+        else -> p.raised.copy(alpha = if (p.dark) 0.72f else 0.85f)
+    }
+    Box(
+        Modifier
+            .size(size)
+            .clip(shape)
+            .background(bg)
+            .border(0.7.dp, if (active) p.limeInk.copy(alpha = 0.26f) else p.hairline, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Symbol(icon, tint = tint, size = size * 0.48f)
+    }
 }
 
 internal fun plural(count: Long, singular: String, pluralForm: String = "${singular}s"): String =
@@ -680,7 +743,7 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
 }
 
 /**
- * Shared setting with a full-width toggle target.
+ * Shared setting with a full-width toggle target, matte squircle icon badge and YDS group lighting.
  */
 @Composable internal fun SettingsSwitchRow(
     icon: Glyph,
@@ -694,30 +757,36 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 70.dp)
             .surfacePanel(pos)
             .toggleable(checked, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Symbol(icon, tint = if (checked) p.limeInk else p.sub, size = 22.dp)
+        IconBadge(icon, active = checked)
         Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
-            Text(title, color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, color = p.sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(title, color = p.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = p.sub, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
         val position by animateFloatAsState(if (checked) 1f else 0f,
             tween(if (LocalMotion.current) 160 else 0), label = "switchPosition")
-        Canvas(Modifier.size(42.dp, 24.dp)) {
+        Canvas(Modifier.size(44.dp, 26.dp)) {
             val radius = size.height / 2f
             val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - position else position
             drawRoundRect(lerp(p.raised, p.lime, position), cornerRadius = CornerRadius(radius))
-            drawCircle(lerp(p.sub, p.onLime, position), radius - 3.dp.toPx(),
+            drawRoundRect(
+                if (checked) Color.Transparent else p.hairlineStrong,
+                cornerRadius = CornerRadius(radius),
+                style = Stroke(0.8.dp.toPx()),
+            )
+            drawCircle(lerp(p.sub, p.onLime, position), radius - 3.5.dp.toPx(),
                 Offset(radius + (size.width - size.height) * fraction, radius))
         }
     }
 }
 
 /**
- * Reusable segmented glass navigation/action row displaying a current value + chevron.
+ * Reusable segmented glass navigation/action row displaying a matte icon badge, value + chevron.
  */
 @Composable internal fun SettingsValueRow(
     icon: Glyph,
@@ -732,15 +801,16 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
     Row(
         Modifier
             .fillMaxWidth()
-            .pressScale(enabled = enabled, target = 0.98f, onClick = onClick)
+            .heightIn(min = 70.dp)
+            .pressScale(enabled = enabled, target = 0.965f, onClick = onClick)
             .surfacePanel(pos)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Symbol(icon, tint = if (enabled) p.limeInk else p.sub.copy(alpha = 0.5f), size = 22.dp)
+        IconBadge(icon, active = false, enabled = enabled)
         Column(Modifier.weight(1f).padding(horizontal = 13.dp)) {
-            Text(title, color = if (enabled) p.ink else p.sub, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, color = p.sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(title, color = if (enabled) p.ink else p.sub, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = p.sub, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
         }
         if (value != null) {
             Text(
@@ -752,12 +822,12 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
             )
         }
-        Symbol(Glyph.Right, tint = p.sub.copy(alpha = if (enabled) 0.7f else 0.3f), size = 18.dp)
+        Symbol(Glyph.Right, tint = p.sub.copy(alpha = if (enabled) 0.72f else 0.3f), size = 18.dp)
     }
 }
 
 /**
- * Single-choice sheet.
+ * Single-choice YDS segmented glass sheet with subtle top accent wash.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun <T> OptionSheet(
@@ -770,37 +840,46 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
     val p = O
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = p.sheetBg,
         contentColor = p.ink,
         dragHandle = {
-            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.32f), EdgePill))
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.34f), EdgePill))
         },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Gut).padding(bottom = 24.dp)) {
-            Heading(title, 22, Modifier.padding(vertical = 10.dp))
-            Spacer(Modifier.height(4.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-                items.forEachIndexed { idx, (value, label) ->
-                    val isSelected = value == selected
-                    val pos = segmentPos(idx, items.size)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .pressScale(target = 0.98f) { onSelect(value); onDismiss() }
-                            .surfacePanel(pos, active = isSelected, fill = if (isSelected) p.lime.copy(alpha = if (p.dark) 0.14f else 0.28f) else p.panelFill)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            label,
-                            Modifier.weight(1f),
-                            color = p.ink,
-                            fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                        if (isSelected) Symbol(Glyph.Check, "Selected", p.limeInk, 19.dp)
+        Box(
+            Modifier.fillMaxWidth().background(
+                Brush.verticalGradient(
+                    0f to p.lime.copy(alpha = if (p.dark) 0.08f else 0.06f),
+                    0.35f to Color.Transparent,
+                )
+            )
+        ) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Gut).padding(bottom = 26.dp)) {
+                Heading(title, 22, Modifier.padding(vertical = 10.dp))
+                Spacer(Modifier.height(4.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                    items.forEachIndexed { idx, (value, label) ->
+                        val isSelected = value == selected
+                        val pos = segmentPos(idx, items.size)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .pressScale(target = 0.97f) { onSelect(value); onDismiss() }
+                                .surfacePanel(pos, active = isSelected)
+                                .padding(horizontal = 16.dp, vertical = 15.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                label,
+                                Modifier.weight(1f),
+                                color = p.ink,
+                                fontSize = 15.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                            if (isSelected) Symbol(Glyph.Check, "Selected", p.limeInk, 19.dp)
+                        }
                     }
                 }
             }

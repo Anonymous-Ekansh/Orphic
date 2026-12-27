@@ -270,8 +270,11 @@ internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
             .combinedClickable(onClickLabel = "Expand player", onClick = expand,
                 onLongClickLabel = "Open queue", onLongClick = queue),
     ) {
+        Box(Modifier.fillMaxWidth().padding(top = 5.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(32.dp, 3.dp).clip(EdgePill).background(p.ink.copy(alpha = if (p.dark) 0.18f else 0.14f)))
+        }
         Row(
-            Modifier.padding(start = 8.dp, end = 5.dp, top = 7.dp, bottom = 6.dp),
+            Modifier.padding(start = 8.dp, end = 5.dp, top = 3.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlayerArt(track, Modifier.size(46.dp).then(artwork), Edge)
@@ -409,23 +412,40 @@ private fun OrphicSeekBar(
     val activeLyricLine = lyrics?.lines?.getOrNull(activeIndex)?.text
 
     if (tools) {
-        ModalBottomSheet(onDismissRequest = { tools = false }, containerColor = p.sheetBg, contentColor = p.ink) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Gut),
-                verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-                Heading("Playback", 24, Modifier.padding(bottom = 14.dp))
-                SettingsValueRow(Glyph.Speed, "Speed", "Playback rate", "${s.playbackSpeed}×", SegmentPos.First) {
-                    tools = false
-                    pickSpeed = true
+        ModalBottomSheet(
+            onDismissRequest = { tools = false },
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = p.sheetBg,
+            contentColor = p.ink,
+            dragHandle = {
+                Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.34f), EdgePill))
+            },
+        ) {
+            Box(
+                Modifier.fillMaxWidth().background(
+                    Brush.verticalGradient(
+                        0f to p.lime.copy(alpha = if (p.dark) 0.08f else 0.06f),
+                        0.35f to Color.Transparent,
+                    )
+                )
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Gut),
+                    verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                    Heading("Playback", 24, Modifier.padding(bottom = 10.dp))
+                    SettingsValueRow(Glyph.Speed, "Speed", "Playback rate", "${s.playbackSpeed}×", SegmentPos.First) {
+                        tools = false
+                        pickSpeed = true
+                    }
+                    SettingsValueRow(Glyph.Timer, "Sleep timer", "Stop playback automatically", actions.sleepTimer.label, SegmentPos.Middle) {
+                        tools = false
+                        pickSleep = true
+                    }
+                    SettingsValueRow(Glyph.Bars, "Signal path", "Audio format and output", state.signal.badge(), SegmentPos.Last) {
+                        tools = false
+                        showSignal = true
+                    }
+                    Box(Modifier.padding(vertical = 16.dp)) { SourceCredit(track) }
                 }
-                SettingsValueRow(Glyph.Timer, "Sleep timer", "Stop playback automatically", actions.sleepTimer.label, SegmentPos.Middle) {
-                    tools = false
-                    pickSleep = true
-                }
-                SettingsValueRow(Glyph.Bars, "Signal path", "Audio format and output", state.signal.badge(), SegmentPos.Last) {
-                    tools = false
-                    showSignal = true
-                }
-                Box(Modifier.padding(vertical = 16.dp)) { SourceCredit(track) }
             }
         }
     }
@@ -514,8 +534,11 @@ private fun OrphicSeekBar(
                 }
                 Column(Modifier.fillMaxSize().padding(horizontal = if (wide) 18.dp else 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(38.dp, 4.dp).clip(EdgePill).background(p.ink.copy(alpha = if (p.dark) 0.16f else 0.12f)))
+                    }
                     Row(
-                        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
+                        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
                         Arrangement.SpaceBetween,
                         Alignment.CenterVertically,
                     ) {
@@ -729,40 +752,49 @@ private fun OrphicSeekBar(
     }
     ModalBottomSheet(
         onDismiss,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = p.sheetBg,
         contentColor = p.ink,
         dragHandle = {
-            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.32f), EdgePill))
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.34f), EdgePill))
         },
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = Gut, vertical = 6.dp)) {
-            Heading("Signal path", 22)
-            Spacer(Modifier.height(4.dp))
-            Label("Reported directly by the active audio decoder.", p.sub)
-            Spacer(Modifier.height(14.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-                rows.forEachIndexed { idx, (k, v) ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .surfacePanel(segmentPos(idx, rows.size))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        Arrangement.SpaceBetween,
-                        Alignment.CenterVertically,
-                    ) {
-                        Text(k, color = p.sub, fontSize = 13.sp)
-                        Text(
-                            v,
-                            color = if (k == "Quality class" && signal.isLossless) p.limeInk else p.ink,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                        )
+        Box(
+            Modifier.fillMaxWidth().background(
+                Brush.verticalGradient(
+                    0f to p.lime.copy(alpha = if (p.dark) 0.08f else 0.06f),
+                    0.35f to Color.Transparent,
+                )
+            )
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Gut, vertical = 6.dp)) {
+                Heading("Signal path", 22)
+                Spacer(Modifier.height(4.dp))
+                Label("Reported directly by the active audio decoder.", p.sub)
+                Spacer(Modifier.height(14.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                    rows.forEachIndexed { idx, (k, v) ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .surfacePanel(segmentPos(idx, rows.size))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            Arrangement.SpaceBetween,
+                            Alignment.CenterVertically,
+                        ) {
+                            Text(k, color = p.sub, fontSize = 13.sp)
+                            Text(
+                                v,
+                                color = if (k == "Quality class" && signal.isLossless) p.limeInk else p.ink,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                            )
+                        }
                     }
                 }
+                Spacer(Modifier.height(22.dp))
             }
-            Spacer(Modifier.height(22.dp))
         }
     }
 }

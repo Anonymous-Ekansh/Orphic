@@ -48,37 +48,67 @@ internal fun Spotlight(
     val saved = actions.saved
     val glow = motion && supportsBlur && saved.ambientGlow && saved.glassBlur && saved.themeMode != ThemeMode.Amoled
     Column {
-        Row(Modifier.fillMaxWidth().padding(start = Gut, end = 10.dp, top = 8.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.heightIn(min = 48.dp).then(if (motion)
-                Modifier.pressScale(onClickLabel = "Replay opening", onClick = replay) else Modifier),
-                contentAlignment = Alignment.Center) { Brand() }
-            Spacer(Modifier.weight(1f))
-            if (loading) PixelPulse(true, Modifier.padding(end = 12.dp))
-            Tool(Glyph.Tune, "Personalise Home", action = preferences)
-            Tool(Glyph.Gear, "Settings", action = settings)
-        }
+            Row(Modifier.fillMaxWidth().padding(start = Gut, end = Gut, top = 8.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.heightIn(min = 48.dp).then(if (motion)
+                    Modifier.pressScale(onClickLabel = "Replay opening", onClick = replay) else Modifier),
+                    contentAlignment = Alignment.Center) { Brand() }
+                Spacer(Modifier.weight(1f))
+                if (loading) PixelPulse(true, Modifier.padding(end = 10.dp))
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .pressScale(target = 0.92f, onClickLabel = "Personalise Home", onClick = preferences)
+                        .surfacePanel(SegmentPos.Single, shape = RoundedCornerShape(13.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { Symbol(Glyph.Tune, "Personalise Home", p.ink, 19.dp) }
+                Spacer(Modifier.width(7.dp))
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .pressScale(target = 0.92f, onClickLabel = "Settings", onClick = settings)
+                        .surfacePanel(SegmentPos.Single, shape = RoundedCornerShape(13.dp)),
+                    contentAlignment = Alignment.Center,
+                ) { Symbol(Glyph.Gear, "Settings", p.ink, 19.dp) }
+            }
         if (tracks.isEmpty()) return@Column
         val pager = rememberPagerState { tracks.size }
         HorizontalPager(pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = Gut),
             pageSpacing = 12.dp, key = { tracks[it].let { t -> t.provider + ":" + t.id } }) { index ->
             val song = tracks[index]
             val edge = RoundedCornerShape(24.dp)
-            BoxWithConstraints(Modifier.fillMaxWidth().graphicsLayer {
-                val distance = if (motion) abs(pager.currentPage - index + pager.currentPageOffsetFraction) else 0f
-                scaleX = 1f - distance * .055f
-                scaleY = scaleX
-                alpha = 1f - distance.coerceAtMost(1f) * .45f
-            }.clip(edge).background(p.panel).border(1.dp, p.hairline, edge)) {
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val distance = if (motion) abs(pager.currentPage - index + pager.currentPageOffsetFraction) else 0f
+                        scaleX = 1f - distance * .055f
+                        scaleY = scaleX
+                        alpha = 1f - distance.coerceAtMost(1f) * .45f
+                    }
+                    .surfacePanel(SegmentPos.Single, shape = edge, fill = p.panel)
+            ) {
                 val compact = maxWidth < 315.dp
                 val inset = if (compact) 12.dp else 16.dp
                 val side = (maxWidth * .415f).coerceAtMost(196.dp)
-                if (glow) Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
-                    Cover(song, Modifier.fillMaxSize(.25f).graphicsLayer {
-                        scaleX = 4.5f
-                        scaleY = 4.5f
-                        alpha = if (p.dark) .33f else .22f
-                    }.blur(12.dp), RectangleShape)
+                if (glow) {
+                    Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+                        Cover(song, Modifier.fillMaxSize(.25f).graphicsLayer {
+                            scaleX = 4.5f
+                            scaleY = 4.5f
+                            alpha = if (p.dark) .36f else .22f
+                        }.blur(12.dp), RectangleShape)
+                    }
+                    // Keep text crisp and legible over bright/saturated blurred covers.
+                    Box(
+                        Modifier.matchParentSize().background(
+                            Brush.horizontalGradient(
+                                0f to p.panel.copy(alpha = if (p.dark) .28f else .35f),
+                                0.5f to p.panel.copy(alpha = if (p.dark) .58f else .68f),
+                                1f to p.panel.copy(alpha = if (p.dark) .76f else .84f),
+                            )
+                        )
+                    )
                 }
                 Row(Modifier.fillMaxWidth().padding(inset), verticalAlignment = Alignment.CenterVertically) {
                     Cover(song, Modifier.size(side).shadow(9.dp, Edge).clip(Edge)
@@ -128,11 +158,19 @@ internal fun QuickPicks(tracks: List<Track>, current: Track?, play: (Track) -> U
         Heading("Quick picks", 22, Modifier.weight(1f))
         PageMeter(pager)
     }
-    HorizontalPager(pager, pageSpacing = 24.dp, contentPadding = PaddingValues(horizontal = Gut),
+    HorizontalPager(pager, pageSpacing = 14.dp, contentPadding = PaddingValues(horizontal = Gut),
         verticalAlignment = Alignment.Top) { page ->
-        Column {
-            pages[page].forEach { track ->
-                TrackRow(track, track.sameAs(current), { play(track) })
+        val group = pages[page]
+        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+            group.forEachIndexed { i, track ->
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .surfacePanel(segmentPos(i, group.size), active = track.sameAs(current))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    TrackRow(track, track.sameAs(current), { play(track) }, pos = segmentPos(i, group.size), highlightSurface = false)
+                }
             }
         }
     }

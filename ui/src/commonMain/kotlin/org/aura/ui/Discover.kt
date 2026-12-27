@@ -130,9 +130,9 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
     Row(
         Modifier
             .fillMaxWidth()
-            .pressScale(target = 0.98f, onClick = open)
-            .clip(segmentShape(pos))
-            .padding(vertical = 8.dp),
+            .pressScale(target = 0.975f, onClick = open)
+            .surfacePanel(pos)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Sleeve(item.artwork, item.title, Modifier.size(54.dp), shape = RoundedCornerShape(12.dp))
@@ -173,9 +173,16 @@ private fun SearchHeader(
                 Tool(Glyph.Gear, "Settings", action = settings)
             }
         }
-        Row(Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(EdgeCover)
-            .background(p.panelFill).border(1.dp, ring, EdgeCover).heightIn(min = 54.dp).padding(start = 14.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .padding(vertical = 6.dp)
+                .fillMaxWidth()
+                .surfacePanel(SegmentPos.Single, shape = EdgeCover, fill = p.panelFill, bordered = false)
+                .border(if (editing) 1.dp else 0.7.dp, ring, EdgeCover)
+                .heightIn(min = 54.dp)
+                .padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Symbol(Glyph.Search, tint = if (editing) p.limeInk else p.sub, size = 20.dp)
             BasicTextField(
                 feed.query, search, Modifier.weight(1f).focusRequester(field).onFocusChanged { editing = it.isFocused }
@@ -229,16 +236,26 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     if (history.isNotEmpty()) {
         Section("Recent searches", "Clear") { a.change { it.copy(searchHistory = emptyList()) } }
-        history.take(if (expanded) history.size else 3).forEach { query ->
-            key(query) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).heightIn(min = 48.dp).pressScale { run(query) },
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Symbol(Glyph.History, tint = p.sub, size = 17.dp)
-                        Text(query, Modifier.padding(horizontal = 14.dp), color = p.ink, fontSize = 16.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val shown = history.take(if (expanded) history.size else 3)
+        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+            shown.forEachIndexed { idx, query ->
+                key(query) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .surfacePanel(segmentPos(idx, shown.size))
+                            .padding(start = 14.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(Modifier.weight(1f).heightIn(min = 48.dp).pressScale { run(query) },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Symbol(Glyph.History, tint = p.sub, size = 17.dp)
+                            Text(query, Modifier.padding(horizontal = 13.dp), color = p.ink, fontSize = 15.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Tool(Glyph.Remove, "Remove " + query, p.sub, 16.dp) { a.change { it.removeSearch(query) } }
                     }
-                    Tool(Glyph.Remove, "Remove " + query, p.sub, 16.dp) { a.change { it.removeSearch(query) } }
                 }
             }
         }
@@ -254,11 +271,27 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                 Scene.entries.chunked(columns).forEach { scenes ->
                     Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                         scenes.forEach { scene ->
-                            Box(Modifier.weight(1f).clip(EdgeCover).pressScale { run(scene.label + " music") }
-                                .heightIn(min = 96.dp, max = 150.dp).aspectRatio(1.6f)) {
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .pressScale(target = 0.965f) { run(scene.label + " music") }
+                                    .clip(EdgeCover)
+                                    .border(0.7.dp, Color.White.copy(alpha = 0.14f), EdgeCover)
+                                    .heightIn(min = 96.dp, max = 150.dp)
+                                    .aspectRatio(1.6f),
+                            ) {
                                 Landscape(scene, Modifier.matchParentSize())
+                                Box(
+                                    Modifier.matchParentSize().background(
+                                        Brush.verticalGradient(
+                                            0f to Color.Transparent,
+                                            0.55f to Color.Transparent,
+                                            1f to Color.Black.copy(alpha = 0.45f),
+                                        )
+                                    )
+                                )
                                 Text(scene.label, Modifier.align(Alignment.BottomStart).padding(13.dp),
-                                    color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                                    color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                             }
                         }
                     }
@@ -269,14 +302,24 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
     Section(if (filter == SearchFilter.Artists) "Try an artist" else "Explore genres")
     val ideas = if (filter == SearchFilter.Artists) listOf("Arijit Singh", "Ed Sheeran", "SZA", "Bad Bunny")
         else DiscoveryStyles
-    ideas.chunked(2).forEach { pair ->
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            pair.forEach { query ->
-                Row(Modifier.weight(1f).heightIn(min = 48.dp).pressScale { run(query) },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(query, Modifier.weight(1f), color = p.ink, fontWeight = FontWeight.Medium)
-                    Symbol(Glyph.Right, tint = p.sub, size = 15.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ideas.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { query ->
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .pressScale(target = 0.965f) { run(query) }
+                            .surfacePanel(SegmentPos.Single, shape = RoundedCornerShape(14.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(query, Modifier.weight(1f), color = p.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Symbol(Glyph.Right, tint = p.sub.copy(alpha = 0.72f), size = 15.dp)
+                    }
                 }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

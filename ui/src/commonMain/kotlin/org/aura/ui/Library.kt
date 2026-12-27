@@ -89,6 +89,7 @@ import kotlinx.coroutines.launch
     pos: SegmentPos = SegmentPos.Single,
     remove: (() -> Unit)? = null,
     status: String? = null,
+    highlightSurface: Boolean = true,
 ) {
     val p = O
     val actions = LocalActions.current
@@ -102,8 +103,11 @@ import kotlinx.coroutines.launch
                 onClickLabel = if (playable) "Play ${track.title}" else "Details for ${track.title}",
                 onClick = rowClick,
             )
-            .background(if (active) p.lime.copy(alpha = 0.09f) else Color.Transparent, segmentShape(pos))
-            .padding(start = if (active) 6.dp else 0.dp, top = 6.dp, bottom = 6.dp),
+            .then(
+                if (active && highlightSurface) Modifier.surfacePanel(pos, active = true)
+                else Modifier.clip(segmentShape(pos))
+            )
+            .padding(start = if (active && highlightSurface) 8.dp else 0.dp, end = if (active && highlightSurface) 4.dp else 0.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -1307,13 +1311,18 @@ private class QueuePreview(tracks: List<Track>) {
             }
         }
         if (category == null) Column(
-            Modifier.fillMaxWidth().padding(top = 36.dp, start = 12.dp, end = 12.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 24.dp)
+                .surfacePanel(SegmentPos.Single)
+                .padding(18.dp),
         ) {
             Brand()
-            Label("Version 0.4.0  ·  Free and open source", modifier = Modifier.padding(top = 10.dp))
+            Heading("Fall under the sound.", 20, Modifier.padding(top = 10.dp, bottom = 4.dp))
+            Label("Version 0.4.0  ·  Free & open source  ·  Pixelify Sans & Outfit")
             Spacer(Modifier.height(8.dp))
             Text(
-                "Your files stay on this device. Online discovery uses YouTube and Spotify metadata. Synced lyrics come from LRCLIB.",
+                "Your files stay on this device. Online discovery uses YouTube and Spotify metadata. Synced lyrics come from LRCLIB. Zero ads, zero telemetry.",
                 color = p.sub.copy(alpha = 0.88f),
                 fontSize = 12.sp,
                 lineHeight = 17.sp,

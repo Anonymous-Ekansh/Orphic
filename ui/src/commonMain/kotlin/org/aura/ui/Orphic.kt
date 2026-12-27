@@ -247,12 +247,26 @@ fun Orphic(
                 }
                 if (queue) ModalBottomSheet(
                     onDismissRequest = { queue = false },
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                     containerColor = p.sheetBg,
                     contentColor = p.ink,
+                    dragHandle = {
+                        Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.34f), EdgePill))
+                    },
                 ) {
                     CompositionLocalProvider(LocalBottomPadding provides 32.dp) {
-                        Box(Modifier.fillMaxWidth().heightIn(max = (LocalWindowInfo.current.containerSize.height / LocalDensity.current.density * 0.78f).dp)) { Queue(state, engine) }
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to p.lime.copy(alpha = if (p.dark) 0.06f else 0.04f),
+                                        0.28f to Color.Transparent,
+                                    )
+                                )
+                                .heightIn(max = (LocalWindowInfo.current.containerSize.height / LocalDensity.current.density * 0.78f).dp)
+                        ) { Queue(state, engine) }
                     }
                 }
                 options?.let { TrackOptions(it, origin, state, forget) { options = null } }
@@ -283,10 +297,13 @@ private fun NavigationStrip(selected: Tab, onSelect: (Tab) -> Unit) {
                 val width = size.width / Tab.entries.size
                 val radius = CornerRadius(size.height / 2)
                 val left = position * width
-                drawRoundRect(p.ink.copy(alpha = if (p.dark) .11f else .08f),
+                drawRoundRect(p.lime.copy(alpha = if (p.dark) .14f else .22f),
                     Offset(left, 0f), Size(width, size.height), radius)
-                drawRoundRect(p.hairline, Offset(left, .5f), Size(width, size.height - 1f), radius,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
+                drawRoundRect(
+                    p.limeInk.copy(alpha = if (p.dark) .28f else .22f),
+                    Offset(left, .5f), Size(width, size.height - 1f), radius,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(1f),
+                )
             }
             .pointerInput(rtl) {
                 detectHorizontalDragGestures(
