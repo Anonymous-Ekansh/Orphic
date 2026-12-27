@@ -1,5 +1,10 @@
 # Orphic status
 
+## Launch updates
+
+- Each new main activity model checks the latest stable GitHub release against the version compiled into the installed build. A dismissible banner offers notes and **Update Now**. The browser opens the matching APK, or the release page if there is no unambiguous APK. Android handles installation.
+- **Later** suppresses that version on subsequent launches. Settings can check manually and resurface the same release. Automatic failures stay quiet. JDK 17 JVM tests and the SDK 35 debug build passed, including mock release, tag and URL selection cases.
+
 ## Video playback and Home recommendations
 
 - Reviewed [YumaPlayer’s video UI](https://github.com/MuwMx/YumaPlayer/blob/420ff4b/app/src/main/kotlin/re/muwmix/yuma/ui/player/video/VideoModeScreen.kt) and [playback sessions](https://github.com/MuwMx/YumaPlayer/tree/420ff4b/app/src/main/kotlin/re/muwmix/yuma/playback/video). Orphic implements its own Media3 follower. The service owns audio, including for legacy video URIs. A muted ExoPlayer with its audio renderer disabled follows the live controller clock and the provider’s segment offsets. A SurfaceView hosts the picture in the 4:3 card and immersive fullscreen. Backgrounding pauses the follower and a 30 second idle period frees its media.

@@ -9,6 +9,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -94,6 +95,23 @@ class Batch4Test {
         val client = ListenBrainzClient(HttpClient(engine))
         val result = client.validateToken("invalid-token-value")
         assertTrue(result.isFailure)
+    }
+
+    @Test fun updateLinksStayOnTheReleaseRepository() {
+        HttpClient(MockEngine { error("Unexpected network request") }).use { client ->
+            val checker = UpdateChecker(client)
+            fun parse(tag: String, name: String) = checker.parse("0.5.0", Json.parseToJsonElement(
+                """{"tag_name":"$tag","html_url":"https://example.org","body":"New fixes",
+                    "assets":[{"name":"$name","state":"uploaded","browser_download_url":"https://example.org/other.apk"}]}"""
+            ).jsonObject)
+            val release = assertIs<UpdateStatus.Available>(parse("v0.6.0", "orphic-v0.6.0-android.apk"))
+            assertEquals("New fixes", release.notes)
+            assertEquals("https://github.com/Anonymous-Ekansh/AURA/releases/download/v0.6.0/orphic-v0.6.0-android.apk", release.url)
+            assertEquals("https://github.com/Anonymous-Ekansh/AURA/releases/tag/v0.6.0",
+                assertIs<UpdateStatus.Available>(parse("v0.6.0", "../other.apk")).url)
+            assertIs<UpdateStatus.Unavailable>(parse("v0.6.0-beta", "app.apk"))
+            assertIs<UpdateStatus.UpToDate>(parse("v0.5.0", "app.apk"))
+        }
     }
 
     @Test

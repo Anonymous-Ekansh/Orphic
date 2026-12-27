@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
             val lbUser by model.listenBrainzUser.collectAsStateWithLifecycle()
             val lbBusy by model.listenBrainzBusy.collectAsStateWithLifecycle()
             val lbError by model.listenBrainzError.collectAsStateWithLifecycle()
+            val update by model.update.collectAsStateWithLifecycle()
             val updateLabel by model.updateLabel.collectAsStateWithLifecycle()
             val home by model.discovery.feed.collectAsStateWithLifecycle()
             val results by model.results.feed.collectAsStateWithLifecycle()
@@ -235,7 +236,18 @@ class MainActivity : ComponentActivity() {
                 onConnectListenBrainz = model::connectListenBrainz,
                 onDisconnectListenBrainz = model::disconnectListenBrainz,
                 updateLabel = updateLabel,
-                onCheckUpdates = { model.checkUpdates(this@MainActivity) },
+                installedVersion = model.version,
+                onCheckUpdates = { model.checkUpdates() },
+                update = update,
+                dismissUpdate = model::dismissUpdate,
+                downloadUpdate = { release ->
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.url)))
+                        model.dismissUpdate()
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        model.message.value = "Install a browser to open the update."
+                    }
+                },
             )
             // One-shot launch intro honors explicit Off / OS animator scale == 0,
             // while still playing cleanly when Battery Saver is enabled.
@@ -323,7 +335,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val listenBrainzBusy = MutableStateFlow(false)
     val listenBrainzError = MutableStateFlow<String?>(null)
     val updateLabel = MutableStateFlow("Check for updates")
-    private var updateReleaseUrl: String? = null
+    val version = BuildConfig.VERSION_NAME
+    val update = MutableStateFlow<UpdateStatus.Available?>(null)
+    private val preferences = app.getSharedPreferences("updates", Context.MODE_PRIVATE)
+    private var checking = false
+    private var manualCheck = false
     private var activeScrobbleToken: String? = null
     val dynamicAccent = MutableStateFlow<Int?>(null)
 
@@ -371,35 +387,39 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         message.value = "Disconnected ListenBrainz."
     }
 
-    fun checkUpdates(context: Context) {
-        val pendingUrl = updateReleaseUrl
-        if (pendingUrl != null) {
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pendingUrl)))
-            }
-            return
-        }
+    fun dismissUpdate() {
+        val version = update.value?.version ?: return
+        preferences.edit().putString("dismissed", version).apply()
+        update.value = null
+    }
+
+    fun checkUpdates(automatic: Boolean = false) {
+        if (!automatic) manualCheck = true
+        if (checking) return
+        checking = true
         updateLabel.value = "Checking…"
         viewModelScope.launch {
-            val currentVersion = runCatching {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.5.0"
-            }.getOrDefault("0.5.0")
-            when (val status = withContext(Dispatchers.IO) { updateChecker.check(currentVersion) }) {
-                is UpdateStatus.Available -> {
-                    updateReleaseUrl = status.url
-                    updateLabel.value = "Update ${status.version} available — Tap to view"
-                    message.value = "Orphic ${status.version} is available on GitHub."
+            try {
+                when (val result = withContext(Dispatchers.IO) { updateChecker.check(version) }) {
+                    is UpdateStatus.Available -> {
+                        updateLabel.value = "View update · ${result.version}"
+                        if (manualCheck || preferences.getString("dismissed", null) != result.version) {
+                            update.value = result
+                        }
+                    }
+                    is UpdateStatus.UpToDate -> updateLabel.value = "Up to date ($version)"
+                    is UpdateStatus.Unavailable -> {
+                        updateLabel.value = "Check for updates"
+                        if (manualCheck) message.value = result.message
+                    }
                 }
-                is UpdateStatus.UpToDate -> {
-                    updateLabel.value = "Up to date (${status.currentVersion})"
-                }
-                is UpdateStatus.Unavailable -> {
-                    updateLabel.value = "Check for updates"
-                    message.value = status.message
-                }
+            } finally {
+                checking = false
+                manualCheck = false
             }
         }
     }
+
     private val artworkTheme by lazy { ArtworkTheme((getApplication<AuraApp>()).streamHttpClient) }
 
     fun updateArtworkAccent(url: String?) {
@@ -1023,6 +1043,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     init {
+        checkUpdates(automatic = true)
         viewModelScope.launch {
             engine.state.map { if (it.videoMode) it.current else null }
                 .distinctUntilChanged()

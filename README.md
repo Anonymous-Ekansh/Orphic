@@ -47,7 +47,7 @@ No mandatory account. No ads. No tracking. No paid backend. Your library, play h
 - **Audio & Privacy**
   - Built-in **5-band Equalizer & Bass Boost** with 7 presets + system EQ launcher.
   - Bounded **256 MB** Media3 stream cache (toggleable & clearable), speed (`0.75×`–`2.0×`), pitch (`0.75×`–`1.5×`), skip silence, loudness normalization, sleep timer, and live **Signal path** readout.
-  - Optional encrypted **ListenBrainz** scrobbling, **JSON backup/restore**, redacted **diagnostic log export**, and user-triggered **Check for updates**.
+  - Optional encrypted **ListenBrainz** scrobbling, **JSON backup/restore**, redacted **diagnostic log export**, and automatic **GitHub release checks** with release notes, direct APK links and manual checks in Settings.
   - Themes: `System`, `Dark`, `AMOLED`, and `Light` — respecting OS animation and Battery Saver settings.
 
 ## Sources & Provenance

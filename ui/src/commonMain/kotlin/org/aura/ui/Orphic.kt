@@ -128,6 +128,10 @@ fun Orphic(
     listenBrainzError: String? = null,
     onConnectListenBrainz: (String) -> Unit = {},
     onDisconnectListenBrainz: () -> Unit = {},
+    installedVersion: String,
+    update: UpdateStatus.Available?,
+    dismissUpdate: () -> Unit,
+    downloadUpdate: (UpdateStatus.Available) -> Unit,
     updateLabel: String = "Check for updates",
     onCheckUpdates: () -> Unit = {},
 ) {
@@ -263,6 +267,7 @@ fun Orphic(
                                         listenBrainzUser = listenBrainzUser,
                                         cacheSizeLabel = cacheSizeLabel,
                                         clearMediaCache = clearMediaCache,
+                                        installedVersion = installedVersion,
                                         updateLabel = updateLabel,
                                         onCheckUpdates = onCheckUpdates,
                                     ) { settings = false }
@@ -330,6 +335,11 @@ fun Orphic(
                             }
                         }
                     }
+                }
+                if (update != null && !immersive && !replay && !queue && !full) {
+                    UpdateBanner(update, dismissUpdate, { downloadUpdate(update) },
+                        Modifier.align(Alignment.TopCenter).safeDrawingPadding().widthIn(max = 520.dp)
+                            .padding(horizontal = Gut, vertical = 10.dp))
                 }
                 if (replay) {
                     BackHandler { replay = false }
@@ -493,6 +503,33 @@ private fun NavigationStrip(selected: Tab, onSelect: (Tab) -> Unit) {
                     modifier = Modifier.padding(top = 2.dp),
                     maxLines = 1,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateBanner(
+    release: UpdateStatus.Available,
+    dismiss: () -> Unit,
+    download: () -> Unit,
+    modifier: Modifier,
+) {
+    val p = O
+    Surface(modifier.fillMaxWidth(), shape = EdgeCover, color = p.sheetBg, shadowElevation = 8.dp) {
+        Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 10.dp)) {
+            Heading("Orphic ${release.version} is ready", 21)
+            Text(
+                release.notes ?: "A new version of Orphic is available on GitHub.",
+                modifier = Modifier.padding(vertical = 10.dp).heightIn(max = 140.dp).verticalScroll(rememberScrollState()),
+                color = p.sub, fontSize = 14.sp, lineHeight = 20.sp,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = dismiss) { Text("Later", color = p.sub) }
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = download, colors = ButtonDefaults.buttonColors(containerColor = p.lime, contentColor = p.onLime)) {
+                    Text("Update Now", fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

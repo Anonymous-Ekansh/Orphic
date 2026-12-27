@@ -1144,6 +1144,7 @@ private class QueuePreview(tracks: List<Track>) {
     listenBrainzUser: String? = null,
     cacheSizeLabel: String = "",
     clearMediaCache: () -> Unit = {},
+    installedVersion: String,
     updateLabel: String = "Check for updates",
     onCheckUpdates: () -> Unit = {},
     back: () -> Unit,
@@ -1518,7 +1519,7 @@ private class QueuePreview(tracks: List<Track>) {
         ) {
             Brand()
             Heading("Fall under the sound.", 20, Modifier.padding(top = 10.dp, bottom = 4.dp))
-            Label("Version 0.5.0  ·  Free & open source  ·  Pixelify Sans & Outfit")
+            Label("Version $installedVersion  ·  Free & open source  ·  Pixelify Sans & Outfit")
             Spacer(Modifier.height(8.dp))
             Text(
                 "Your files stay on this device. Synced lyrics come from LRCLIB. Zero ads, zero telemetry.",

@@ -9,47 +9,54 @@ import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
-sealed interface UpdateStatus {
-    data class UpToDate(val currentVersion: String) : UpdateStatus
-    data class Available(val version: String, val url: String, val notes: String?) : UpdateStatus
-    data class Unavailable(val message: String) : UpdateStatus
-}
-
-/**
- * User-triggered GitHub Releases update checker (never runs automatically in the background).
- */
 class UpdateChecker(
     private val http: HttpClient,
     private val repoSlug: String = "Anonymous-Ekansh/AURA",
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun check(currentVersion: String): UpdateStatus = runCatching {
-        val res = http.get("https://api.github.com/repos/$repoSlug/releases/latest") {
-            header(HttpHeaders.Accept, "application/vnd.github+json")
-            header(HttpHeaders.UserAgent, "Orphic-Android")
-        }
-        when (res.status) {
-            HttpStatusCode.NotFound -> return UpdateStatus.UpToDate(currentVersion)
-            HttpStatusCode.OK -> {
-                val root = json.parseToJsonElement(res.bodyAsText()).jsonObject
-                val tag = root["tag_name"]?.jsonPrimitive?.content?.trim().orEmpty()
-                val htmlUrl = root["html_url"]?.jsonPrimitive?.content?.trim()
-                    ?: "https://github.com/$repoSlug/releases"
-                val notes = root["body"]?.jsonPrimitive?.content?.trim()?.take(240)?.ifBlank { null }
-                if (tag.isBlank()) return UpdateStatus.UpToDate(currentVersion)
-                val cleanTag = tag.removePrefix("v").removePrefix("V")
-                if (compareVersions(currentVersion, cleanTag) < 0) {
-                    UpdateStatus.Available(cleanTag, htmlUrl, notes)
-                } else {
-                    UpdateStatus.UpToDate(currentVersion)
-                }
+    suspend fun check(currentVersion: String): UpdateStatus = try {
+        withTimeoutOrNull(8_000) {
+            val response = http.get("https://api.github.com/repos/$repoSlug/releases/latest") {
+                header(HttpHeaders.Accept, "application/vnd.github+json")
+                header(HttpHeaders.UserAgent, "Orphic-Android")
             }
-            else -> UpdateStatus.Unavailable("Update check returned HTTP ${res.status.value}.")
-        }
-    }.getOrElse {
+            when (response.status) {
+                HttpStatusCode.NotFound -> UpdateStatus.UpToDate(currentVersion)
+                HttpStatusCode.OK -> parse(currentVersion, json.parseToJsonElement(response.bodyAsText()).jsonObject)
+                else -> UpdateStatus.Unavailable("Update check returned HTTP ${response.status.value}.")
+            }
+        } ?: UpdateStatus.Unavailable("The update check timed out.")
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
         UpdateStatus.Unavailable("Couldn’t reach GitHub releases.")
+    }
+
+    internal fun parse(current: String, root: JsonObject): UpdateStatus {
+        val tag = root["tag_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val version = tag.removePrefix("v").removePrefix("V")
+        if (!Regex("""\d{1,9}(?:\.\d{1,9}){1,3}""").matches(version) ||
+            root["draft"]?.jsonPrimitive?.content == "true" || root["prerelease"]?.jsonPrimitive?.content == "true"
+        ) return UpdateStatus.Unavailable("No stable release information is available.")
+        if (compareVersions(current, version) >= 0) return UpdateStatus.UpToDate(current)
+
+        // Only construct links under the configured repository. Never launch arbitrary release text.
+        val releases = "https://github.com/$repoSlug/releases"
+        val apks = (root["assets"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            .filter { it["state"]?.jsonPrimitive?.content == "uploaded" }
+            .mapNotNull { it["name"]?.jsonPrimitive?.contentOrNull }
+            .filter { Regex("""[A-Za-z0-9_-][A-Za-z0-9_.-]*\.apk""").matches(it) && !it.contains("debug", true) }
+        val apk = apks.firstOrNull { it == "orphic-v$version-android.apk" } ?: apks.singleOrNull()
+        val url = if (apk != null) "$releases/download/$tag/$apk" else "$releases/tag/$tag"
+        val notes = root["body"]?.jsonPrimitive?.contentOrNull?.trim()?.take(3000)?.ifBlank { null }
+        return UpdateStatus.Available(version, url, notes)
     }
 
     companion object {
