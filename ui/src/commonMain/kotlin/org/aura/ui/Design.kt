@@ -50,11 +50,9 @@ internal data class OrphicPalette(
     val lime: Color,        // accent fill (always #B6FF3B)
     val limeInk: Color,     // readable accent for text/icons on bg/panel surfaces
     val onLime: Color,      // text/icons on top of lime fill
-    val glass: Color,       // translucent card fill (segmented lists)
-    val chromeGlass: Color, // frosted floating bar / pill fill
+    val panelFill: Color,       // translucent card fill (segmented lists)
+    val dock: Color, // frosted floating bar / pill fill
     val sheetBg: Color,     // elevated modal/sheet container
-    val rimTop: Color,      // top specular hairline
-    val rimBottom: Color,   // bottom chamfer hairline
     val hairline: Color,
     val hairlineStrong: Color,
     val shadowColor: Color,
@@ -62,21 +60,19 @@ internal data class OrphicPalette(
 
 private val DarkPalette = OrphicPalette(
     dark = true,
-    bg = Color(0xff050508),
-    panel = Color(0xff101014),
-    raised = Color(0xff1c1c24),
-    ink = Color(0xffeaf6ff),
-    sub = Color(0xffa7a3c2),
+    bg = Color(0xff090912),
+    panel = Color(0xff131320),
+    raised = Color(0xff202033),
+    ink = Color(0xfff6f5ff),
+    sub = Color(0xffafadc8),
     lime = LimeFill,
     limeInk = LimeFill,
     onLime = OnLime,
-    glass = Color(0xff121218).copy(alpha = 0.84f),
-    chromeGlass = Color(0xff16161f),
+    panelFill = Color(0xff161623).copy(alpha = 0.84f),
+    dock = Color(0xff141421),
     sheetBg = Color(0xff16161e),
-    rimTop = Color(0xffeaf6ff),
-    rimBottom = Color(0xff000000),
-    hairline = Color(0xffeaf6ff).copy(alpha = 0.08f),
-    hairlineStrong = Color(0xffeaf6ff).copy(alpha = 0.14f),
+    hairline = Color(0xfff6f5ff).copy(alpha = 0.08f),
+    hairlineStrong = Color(0xfff6f5ff).copy(alpha = 0.14f),
     shadowColor = Color.Black.copy(alpha = 0.55f),
 )
 
@@ -90,11 +86,9 @@ private val LightPalette = OrphicPalette(
     lime = LimeFill,
     limeInk = Color(0xff4c7c00), // WCAG AA (>4.8:1) on light surfaces
     onLime = OnLime,
-    glass = Color(0xffffffff).copy(alpha = 0.88f),
-    chromeGlass = Color(0xffffffff),
+    panelFill = Color(0xffffffff).copy(alpha = 0.88f),
+    dock = Color(0xffffffff),
     sheetBg = Color(0xfff8f9fc),
-    rimTop = Color.White,
-    rimBottom = Color(0xff0c0d12),
     hairline = Color(0xff0c0d12).copy(alpha = 0.08f),
     hairlineStrong = Color(0xff0c0d12).copy(alpha = 0.14f),
     shadowColor = Color(0xff0c0d12).copy(alpha = 0.12f),
@@ -104,11 +98,11 @@ private val AmoledPalette = DarkPalette.copy(
     bg = Color(0xff000000),
     panel = Color(0xff08080b),
     raised = Color(0xff14141a),
-    glass = Color(0xff09090d).copy(alpha = 0.94f),
-    chromeGlass = Color(0xff0c0c12),
+    panelFill = Color(0xff09090d).copy(alpha = 0.94f),
+    dock = Color(0xff0c0c12),
     sheetBg = Color(0xff0b0b10),
-    hairline = Color(0xffeaf6ff).copy(alpha = 0.07f),
-    hairlineStrong = Color(0xffeaf6ff).copy(alpha = 0.12f),
+    hairline = Color(0xfff6f5ff).copy(alpha = 0.07f),
+    hairlineStrong = Color(0xfff6f5ff).copy(alpha = 0.12f),
 )
 
 // Illustration colours only. All interactive elements use the theme's fixed lime.
@@ -123,14 +117,14 @@ internal val O: OrphicPalette
     @Composable @ReadOnlyComposable get() = LocalPalette.current
 
 // Geometry tokens (YDS-inspired segmented glass structure with Orphic restraint)
-internal val Gut = 16.dp
+internal val Gut = 18.dp
 internal val SegmentGap = 3.dp
-internal val SegmentLarge = 20.dp
-internal val SegmentSmall = 6.dp
-internal val Edge = RoundedCornerShape(10.dp)
-internal val EdgeCover = RoundedCornerShape(12.dp)
+internal val SegmentLarge = 12.dp
+internal val SegmentSmall = 3.dp
+internal val Edge = RoundedCornerShape(6.dp)
+internal val EdgeCover = RoundedCornerShape(7.dp)
 internal val EdgeSmall = RoundedCornerShape(5.dp)
-internal val EdgePill = RoundedCornerShape(28.dp)
+internal val EdgePill = RoundedCornerShape(12.dp)
 
 internal enum class SegmentPos { Single, First, Middle, Last }
 
@@ -150,7 +144,7 @@ internal fun segmentShape(pos: SegmentPos): RoundedCornerShape = when (pos) {
 
 /**
  * Tactile whole-card press compression (spring-damped when motion is allowed; instant snap otherwise).
- * Place BEFORE [glassCard] so background, border and content scale together cleanly.
+ * Place BEFORE [surfacePanel] so background, border and content scale together cleanly.
  */
 @Composable
 internal fun Modifier.pressScale(
@@ -182,33 +176,21 @@ internal fun Modifier.pressScale(
 }
 
 @Composable
-internal fun Modifier.glassCard(
+internal fun Modifier.surfacePanel(
     pos: SegmentPos = SegmentPos.Single,
     active: Boolean = false,
     shape: Shape = segmentShape(pos),
     fill: Color? = null,
 ): Modifier {
     val p = O
-    return clip(shape).background(fill ?: if (active) p.lime.copy(alpha = 0.12f) else p.glass)
+    return clip(shape).background(fill ?: if (active) p.lime.copy(alpha = 0.12f) else p.panelFill)
 }
 
-/**
- * Floating frosted chrome glass surface for bottom navigation pill, mini-player pill and overlays.
- * Uses an opaque elevated tint so scrolling content never bleeds through labels, with specular rim + clean outer shadow.
- */
 @Composable
-internal fun Modifier.floatingGlass(shape: Shape = EdgePill, elevation: Dp = 12.dp): Modifier {
+internal fun Modifier.dockSurface(shape: Shape = EdgePill, elevation: Dp = 8.dp): Modifier {
     val p = O
-    val rim = Brush.verticalGradient(
-        0f to p.rimTop.copy(alpha = if (p.dark) 0.24f else 0.95f),
-        0.55f to p.rimTop.copy(alpha = if (p.dark) 0.06f else 0.30f),
-        1f to p.rimBottom.copy(alpha = if (p.dark) 0.35f else 0.12f),
-    )
-    return this
-        .shadow(elevation, shape, ambientColor = p.shadowColor, spotColor = p.shadowColor)
-        .background(p.chromeGlass, shape)
-        .border(0.9.dp, rim, shape)
-        .clip(shape)
+    return shadow(elevation, shape, ambientColor = p.shadowColor, spotColor = p.shadowColor)
+        .clip(shape).background(p.dock)
 }
 
 internal fun plural(count: Long, singular: String, pluralForm: String = "${singular}s"): String =
@@ -628,16 +610,16 @@ internal enum class Glyph {
                 val sx = (seed % 67 + i * 29) % cols
                 val sy = (seed % 19 + i * i * 3) % 30
                 val alpha = if (i % 5 == 0) 0.78f else 0.35f
-                block(sx, sy, 1, 1, Color(0xffeaf6ff).copy(alpha = alpha))
+                block(sx, sy, 1, 1, Color(0xfff6f5ff).copy(alpha = alpha))
             }
             val moon = 14 + seed / 31 % 36
             for (y in -12..12) {
                 val half = sqrt((144 - y * y).coerceAtLeast(0).toFloat()).toInt()
-                block(moon - half, 19 + y, half * 2, 1, Color(0xffeaf6ff).copy(alpha = 0.08f))
+                block(moon - half, 19 + y, half * 2, 1, Color(0xfff6f5ff).copy(alpha = 0.08f))
             }
             for (y in -8..8) {
                 val half = sqrt((68 - y * y).coerceAtLeast(0).toFloat()).toInt()
-                block(moon - half, 19 + y, half * 2, 1, lerp(Color(0xffeaf6ff), dusk, 0.32f))
+                block(moon - half, 19 + y, half * 2, 1, lerp(Color(0xfff6f5ff), dusk, 0.32f))
             }
             for (x in 0 until cols) {
                 val ridge = 27 + (6 * sin(x * 0.16 + seed % 17) + 2 * sin(x * 0.49)).toInt()
@@ -645,13 +627,13 @@ internal enum class Glyph {
             }
             for (x in 0 until cols) {
                 val near = 34 + (5 * cos(x * 0.15 + seed % 11) + 2 * sin(x * 0.31)).toInt()
-                block(x, near, 1, 46 - near, lerp(Color(0xff101014), dusk, 0.09f))
+                block(x, near, 1, 46 - near, lerp(Color(0xff131320), dusk, 0.09f))
             }
             block(0, 44, cols, 21, Color(0xff0b0b12))
             repeat(9) { i ->
                 val w = (10 - i).coerceAtLeast(2)
                 val shift = ((seed + i * 3) % 3) - 1
-                block(moon - w / 2 + shift, 46 + i * 2, w, 1, Color(0xffa7a3c2).copy(alpha = 0.52f - i * 0.045f))
+                block(moon - w / 2 + shift, 46 + i * 2, w, 1, Color(0xffafadc8).copy(alpha = 0.52f - i * 0.045f))
             }
             for (x in 0 until cols) {
                 val shore = 63 - abs(x - cols / 2) / 3 + (1.5f * sin(x * 0.29)).toInt()
@@ -677,7 +659,7 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
         Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Heading(title, 22, Modifier.weight(1f))
+        Heading(title, 23, Modifier.weight(1f))
         if (action != null && onAction != null) {
             TextButton(onAction, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
                 Text(action, color = O.limeInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -699,7 +681,7 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(72.dp).glassCard(SegmentPos.Single, shape = RoundedCornerShape(22.dp)),
+            Modifier.size(72.dp).surfacePanel(SegmentPos.Single, shape = RoundedCornerShape(22.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -716,7 +698,7 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
             Box(
                 Modifier
                     .pressScale(onClick = onAction)
-                    .glassCard(SegmentPos.Single, shape = EdgePill, fill = p.lime)
+                    .surfacePanel(SegmentPos.Single, shape = EdgePill, fill = p.lime)
                     .padding(horizontal = 20.dp, vertical = 10.dp),
             ) {
                 Text(action, color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -731,7 +713,7 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
-            .floatingGlass(RoundedCornerShape(16.dp), elevation = 6.dp)
+            .dockSurface(RoundedCornerShape(16.dp), elevation = 6.dp)
             .height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -771,7 +753,7 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
     Row(
         Modifier
             .fillMaxWidth()
-            .glassCard(pos)
+            .surfacePanel(pos)
             .toggleable(checked, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -810,7 +792,7 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
         Modifier
             .fillMaxWidth()
             .pressScale(enabled = enabled, target = 0.98f, onClick = onClick)
-            .glassCard(pos)
+            .surfacePanel(pos)
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -866,7 +848,7 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
                         Modifier
                             .fillMaxWidth()
                             .pressScale(target = 0.98f) { onSelect(value); onDismiss() }
-                            .glassCard(pos, active = isSelected, fill = if (isSelected) p.lime.copy(alpha = if (p.dark) 0.14f else 0.28f) else p.glass)
+                            .surfacePanel(pos, active = isSelected, fill = if (isSelected) p.lime.copy(alpha = if (p.dark) 0.14f else 0.28f) else p.panelFill)
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

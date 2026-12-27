@@ -157,7 +157,7 @@ fun Orphic(
                             .height(340.dp)
                             .background(
                                 Brush.verticalGradient(
-                                    0f to p.lime.copy(alpha = if (p.dark) 0.055f else 0.14f),
+                                    0f to Color(0xff8274ff).copy(alpha = if (p.dark) 0.09f else 0.10f),
                                     0.45f to p.raised.copy(alpha = if (p.dark) 0.18f else 0.35f),
                                     1f to Color.Transparent,
                                 )
@@ -217,15 +217,8 @@ fun Orphic(
                                         Modifier
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    0f to Color.Transparent,
-                                                    0.38f to p.bg.copy(alpha = 0.72f),
-                                                    0.78f to p.bg.copy(alpha = 0.94f),
-                                                    1f to p.bg,
-                                                )
-                                            )
-                                            .padding(top = 18.dp, bottom = 10.dp),
+                                            .background(p.bg)
+                                            .padding(top = if (hasMini) 8.dp else 0.dp, bottom = 3.dp),
                                     ) {
                                         Column(
                                             Modifier.fillMaxWidth(),
@@ -238,8 +231,8 @@ fun Orphic(
                                                 if (message != null) dismiss else engine::toggle,
                                             )
                                             MiniPlayer(state, engine, cover) { expanded = true }
-                                            Spacer(Modifier.height(8.dp))
-                                            if (!settings) FloatingNavBar(
+                                            if (hasMini) Spacer(Modifier.height(4.dp))
+                                            if (!settings) NavigationStrip(
                                                 selected = tab,
                                                 onSelect = ::navigate,
                                             )
@@ -267,7 +260,7 @@ fun Orphic(
 }
 
 @Composable
-private fun FloatingNavBar(selected: Tab, onSelect: (Tab) -> Unit) {
+private fun NavigationStrip(selected: Tab, onSelect: (Tab) -> Unit) {
     val p = O
     val motion = LocalMotion.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -281,13 +274,13 @@ private fun FloatingNavBar(selected: Tab, onSelect: (Tab) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .floatingGlass(EdgePill, elevation = if (p.dark) 16.dp else 10.dp)
-            .padding(4.dp)
             .drawBehind {
                 val width = size.width / Tab.entries.size
-                drawRoundRect(p.lime.copy(alpha = 0.13f), Offset(width * position, 0f),
-                    Size(width, size.height), CornerRadius(size.height / 2f))
+                val center = width * (position + 0.5f)
+                val unit = 3.dp.toPx()
+                drawRect(p.hairline, size = Size(size.width, 1f))
+                drawRect(p.limeInk, Offset(center - 4 * unit, 0f), Size(8 * unit, unit))
+                drawRect(p.limeInk, Offset(center - 2 * unit, unit), Size(4 * unit, unit))
             }
             .pointerInput(rtl) {
                 detectHorizontalDragGestures(
@@ -316,10 +309,10 @@ private fun FloatingNavBar(selected: Tab, onSelect: (Tab) -> Unit) {
                     .weight(1f)
                     .clip(RoundedCornerShape(22.dp))
                     .selectable(isSelected, role = Role.Tab) { onSelect(item) }
-                    .padding(vertical = 6.dp),
+                    .padding(top = 12.dp, bottom = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Symbol(item.icon, tint = tint, size = 20.dp)
+                Symbol(item.icon, tint = tint, size = 22.dp)
                 Text(
                     item.name,
                     color = tint,

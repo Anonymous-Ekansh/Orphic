@@ -41,7 +41,7 @@ import org.aura.core.*
         items(labels) { label ->
             val selected = label == current
             val bg by animateColorAsState(
-                if (selected) p.lime.copy(alpha = 0.15f) else p.glass,
+                if (selected) p.lime.copy(alpha = 0.15f) else p.panelFill,
                 tween(if (LocalMotion.current) 180 else 0),
                 label = "chipBg",
             )
@@ -54,7 +54,7 @@ import org.aura.core.*
                 Text(
                     label,
                     Modifier
-                        .glassCard(
+                        .surfacePanel(
                             SegmentPos.Single,
                             active = selected,
                             shape = EdgePill,
@@ -189,7 +189,7 @@ import org.aura.core.*
         Modifier
             .fillMaxWidth()
             .pressScale(target = 0.98f, onClick = open)
-            .glassCard(pos)
+            .surfacePanel(pos)
             .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -301,7 +301,7 @@ import org.aura.core.*
                     }),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = p.panel,
-                        unfocusedContainerColor = p.glass,
+                        unfocusedContainerColor = p.panelFill,
                         focusedBorderColor = p.limeInk.copy(alpha = 0.75f),
                         unfocusedBorderColor = Color.Transparent,
                         focusedTextColor = p.ink,
@@ -377,7 +377,7 @@ import org.aura.core.*
                                         a.change { it.rememberedSearch(query) }
                                         search(query)
                                     }
-                                    .glassCard(SegmentPos.Single, shape = EdgePill)
+                                    .surfacePanel(SegmentPos.Single, shape = EdgePill)
                                     .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -401,7 +401,7 @@ import org.aura.core.*
                 Section("Explore")
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf("Hindi hits", "English hits", "Bollywood", "Punjabi", "Pop", "Lo-fi", "Arijit Singh", "Ed Sheeran")) { query ->
-                        Text(query, Modifier.clip(EdgePill).background(p.glass).clickable {
+                        Text(query, Modifier.clip(EdgePill).background(p.panelFill).clickable {
                             focus.clearFocus()
                             a.change { it.rememberedSearch(query) }
                             search(query)
@@ -437,7 +437,7 @@ import org.aura.core.*
                 Modifier
                     .fillMaxWidth()
                     .padding(top = 12.dp)
-                    .glassCard(SegmentPos.Single)
+                    .surfacePanel(SegmentPos.Single)
                     .padding(vertical = 36.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -571,7 +571,7 @@ import org.aura.core.*
                 Box(
                     Modifier
                         .pressScale(enabled = !feed.loading, onClick = more)
-                        .glassCard(SegmentPos.Single, shape = EdgePill)
+                        .surfacePanel(SegmentPos.Single, shape = EdgePill)
                         .padding(horizontal = 22.dp, vertical = 10.dp),
                 ) {
                     Text(

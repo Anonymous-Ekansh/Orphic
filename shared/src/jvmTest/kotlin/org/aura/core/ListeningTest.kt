@@ -39,7 +39,6 @@ class ListeningTest {
             val b = a.copy(provider = "Second")
             val saved = Listening(
                 themeMode = ThemeMode.Light,
-                playerStyle = PlayerStyle.FullBleed,
                 ambientGlow = false,
                 glassBlur = false,
                 inlineLyrics = false,
@@ -73,7 +72,13 @@ class ListeningTest {
             assertEquals(AccentPreset.Lime, loaded.accent)
             assertEquals(MotionMode.System, loaded.motionMode)
             assertTrue(loaded.marqueeEnabled)
-            assertEquals(PlayerStyle.Card, loaded.playerStyle)
+            for (retired in listOf("Card", "FullBleed")) {
+                val store = ListeningStore(file)
+                val old = store.decode("""{"playerStyle":"$retired","themeMode":"Light","searchHistory":["saved"]}""")
+                assertEquals(ThemeMode.Light, old.themeMode)
+                assertEquals(listOf("saved"), old.searchHistory)
+                assertFalse("playerStyle" in store.encode(old))
+            }
             assertEquals(1.0f, loaded.playbackSpeed)
             assertFalse(loaded.skipSilence)
             assertTrue(loaded.searchHistory.isEmpty())

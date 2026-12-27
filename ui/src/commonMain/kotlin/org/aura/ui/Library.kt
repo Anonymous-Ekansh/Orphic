@@ -205,7 +205,7 @@ import kotlinx.coroutines.launch
                     Box(
                         Modifier
                             .pressScale(enabled = valid, target = 0.96f) { save(name.trim()) }
-                            .glassCard(
+                            .surfacePanel(
                                 SegmentPos.Single,
                                 shape = EdgePill,
                                 fill = if (valid) p.lime else p.raised,
@@ -222,7 +222,7 @@ import kotlinx.coroutines.launch
                             Modifier
                                 .fillMaxWidth()
                                 .pressScale(enabled = !added, target = 0.98f) { save(list.name) }
-                                .glassCard(segmentPos(idx, a.saved.playlists.size), active = added)
+                                .surfacePanel(segmentPos(idx, a.saved.playlists.size), active = added)
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -250,7 +250,7 @@ import kotlinx.coroutines.launch
                     }
                 }
                 if (!playable) {
-                    Box(Modifier.fillMaxWidth().glassCard(SegmentPos.Single).padding(14.dp)) {
+                    Box(Modifier.fillMaxWidth().surfacePanel(SegmentPos.Single).padding(14.dp)) {
                         Text(
                             "This listing provides metadata only and cannot be played directly.",
                             color = p.sub, fontSize = 13.sp, lineHeight = 18.sp,
@@ -265,7 +265,7 @@ import kotlinx.coroutines.launch
                             Modifier
                                 .fillMaxWidth()
                                 .pressScale(enabled = !disabled, target = 0.98f, onClick = action)
-                                .glassCard(segmentPos(idx, actionsList.size))
+                                .surfacePanel(segmentPos(idx, actionsList.size))
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -442,7 +442,7 @@ import kotlinx.coroutines.launch
                         section == "Local" -> Box(
                             Modifier
                                 .pressScale(target = 0.96f, onClick = add)
-                                .glassCard(SegmentPos.Single, shape = EdgePill)
+                                .surfacePanel(SegmentPos.Single, shape = EdgePill)
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -454,7 +454,7 @@ import kotlinx.coroutines.launch
                         section == "Playlists" -> Box(
                             Modifier
                                 .pressScale(target = 0.96f) { creating = true }
-                                .glassCard(SegmentPos.Single, shape = EdgePill)
+                                .surfacePanel(SegmentPos.Single, shape = EdgePill)
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -485,7 +485,7 @@ import kotlinx.coroutines.launch
                         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             pair.forEach { (name, icon, count) ->
                                 Column(Modifier.weight(1f).pressScale { section = name }
-                                    .glassCard(shape = EdgeCover).padding(15.dp)) {
+                                    .surfacePanel(shape = EdgeCover).padding(15.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Symbol(icon, tint = p.limeInk, size = 20.dp)
                                         Spacer(Modifier.width(9.dp))
@@ -576,7 +576,7 @@ import kotlinx.coroutines.launch
                         Modifier
                             .fillMaxWidth()
                             .pressScale(target = 0.98f) { opened = pl.name }
-                            .glassCard(segmentPos(idx, a.saved.playlists.size))
+                            .surfacePanel(segmentPos(idx, a.saved.playlists.size))
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -613,7 +613,7 @@ import kotlinx.coroutines.launch
                         Box(
                             Modifier
                                 .pressScale(onClick = more)
-                                .glassCard(SegmentPos.Single, shape = EdgePill)
+                                .surfacePanel(SegmentPos.Single, shape = EdgePill)
                                 .padding(horizontal = 18.dp, vertical = 9.dp),
                         ) {
                             Text("Load more", color = p.limeInk, fontWeight = FontWeight.SemiBold)
@@ -715,7 +715,7 @@ import kotlinx.coroutines.launch
                             saveName = "Queue ${a.saved.playlists.size + 1}"
                             saving = true
                         }
-                        .glassCard(SegmentPos.Single, shape = EdgePill)
+                        .surfacePanel(SegmentPos.Single, shape = EdgePill)
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -860,7 +860,6 @@ import kotlinx.coroutines.launch
     BackHandler(category != null) { category = null }
     var pickTheme by remember { mutableStateOf(false) }
     var pickMotion by remember { mutableStateOf(false) }
-    var pickStyle by remember { mutableStateOf(false) }
     var pickSpeed by remember { mutableStateOf(false) }
     var pickPitch by remember { mutableStateOf(false) }
     var pickQuality by remember { mutableStateOf(false) }
@@ -885,15 +884,6 @@ import kotlinx.coroutines.launch
             selected = s.motionMode,
             onSelect = { mode -> a.change { it.copy(motionMode = mode) } },
             onDismiss = { pickMotion = false },
-        )
-    }
-    if (pickStyle) {
-        OptionSheet(
-            title = "Player style",
-            items = PlayerStyle.entries.map { it to it.label },
-            selected = s.playerStyle,
-            onSelect = { st -> a.change { it.copy(playerStyle = st) } },
-            onDismiss = { pickStyle = false },
         )
     }
     if (pickSpeed) {
@@ -981,14 +971,6 @@ import kotlinx.coroutines.launch
                         value = s.themeMode.label,
                         pos = SegmentPos.First,
                         onClick = { pickTheme = true },
-                    )
-                    SettingsValueRow(
-                        icon = if (s.playerStyle == PlayerStyle.FullBleed) Glyph.Fullscreen else Glyph.CardView,
-                        title = "Player style",
-                        subtitle = "Frame the cover or fill the screen.",
-                        value = s.playerStyle.label,
-                        pos = SegmentPos.Middle,
-                        onClick = { pickStyle = true },
                     )
                     SettingsValueRow(
                         icon = Glyph.Speed,

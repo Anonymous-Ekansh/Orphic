@@ -200,3 +200,9 @@ An isolated Orphic build used synthetic timestamps and silent loopback playback 
 A fresh profile chose Jazz with history off. The provider shelf and preferences persisted on restart. A separate fresh install skipped setup and opened the standard feed. The in-place upgrade went directly to Home and retained the imported file, playlist and favourites. The emulator history includes calibration tones from PlaybackTest.
 
 JDK 17 and SDK 35 passed 51 deterministic JVM tests, debug assembly and the Android PlaybackTest. Local screenshots are in `build/orphic-review/playback.html`.
+
+## After Hours
+
+See [design notes and research](AFTER_HOURS.md) for the visual system, artwork and references. Earlier player-style screenshots and settings notes above are historical.
+
+- After Hours player and navigation foundation. Old style keys are ignored on restore. JVM tests and debug assembly passed.
