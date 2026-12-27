@@ -564,6 +564,10 @@ private fun TwinHarmonicBar(
     val s = actions.saved
     val fontScale = LocalDensity.current.fontScale
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var fullscreenVideo by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(state.videoMode, track.provider) {
+        if (!state.videoMode || track.provider == "Device") fullscreenVideo = false
+    }
     var tools by remember { mutableStateOf(false) }
     var pickSpeed by remember { mutableStateOf(false) }
     var pickSleep by remember { mutableStateOf(false) }
@@ -667,7 +671,23 @@ private fun TwinHarmonicBar(
             }
         }
     ) {
-        BackHandler(showLyrics) { showLyrics = false }
+        BackHandler(fullscreenVideo) { fullscreenVideo = false }
+        BackHandler(showLyrics && !fullscreenVideo) { showLyrics = false }
+        if (fullscreenVideo && state.videoMode && track.provider != "Device") {
+            VideoModeScreen(
+                track = track,
+                state = state,
+                engine = engine,
+                accent = animatedAccent,
+                videoStage = videoStage,
+                onExitFullscreen = { fullscreenVideo = false },
+                onSwitchToSong = {
+                    fullscreenVideo = false
+                    engine.setVideoMode(false)
+                },
+            )
+            return@Box
+        }
         AnimatedContent(showLyrics, Modifier.fillMaxSize(), transitionSpec = {
             val sign = if (targetState) 1 else -1
             if (!motion) EnterTransition.None togetherWith ExitTransition.None
@@ -739,13 +759,13 @@ private fun TwinHarmonicBar(
                                 Modifier
                                     .widthIn(max = 460.dp)
                                     .fillMaxWidth()
-                                    .aspectRatio(16f / 9f)
+                                    .aspectRatio(4f / 3f)
                                     .clip(RoundedCornerShape(22.dp))
                                     .background(Color(0xFF0A0B0F))
                                     .border(1.dp, p.ink.copy(alpha = 0.14f), RoundedCornerShape(22.dp)),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                // Live video surface behind fade-out cover so switching never flashes black.
+                                // Dedicated secondary muted TextureView; master audio never pauses or stutters.
                                 videoStage()
                                 androidx.compose.animation.AnimatedVisibility(
                                     visible = !state.videoRendered,
@@ -757,21 +777,23 @@ private fun TwinHarmonicBar(
                                         Box(
                                             Modifier
                                                 .fillMaxSize()
-                                                .background(Color(0xFF050508).copy(alpha = 0.45f)),
+                                                .background(Color(0xFF050508).copy(alpha = 0.35f)),
                                         )
                                         Row(
                                             Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(top = 12.dp)
                                                 .clip(EdgePill)
                                                 .background(Color(0xD9111216))
                                                 .clickable(enabled = state.videoError != null) { engine.setVideoMode(false) }
-                                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             val err = state.videoError
                                             if (err == null) {
                                                 CircularProgressIndicator(
-                                                    modifier = Modifier.size(14.dp),
+                                                    modifier = Modifier.size(13.dp),
                                                     color = p.limeInk,
                                                     strokeWidth = 2.dp,
                                                 )
@@ -781,6 +803,20 @@ private fun TwinHarmonicBar(
                                                 Text("Song", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
+                                    }
+                                }
+                                if (state.videoRendered) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(10.dp)
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xB30B0C0E))
+                                            .clickable { fullscreenVideo = true },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Symbol(Glyph.Fullscreen, "Fullscreen video", Color(0xFFEAF6FF), 18.dp)
                                     }
                                 }
                             }
@@ -1301,3 +1337,153 @@ private fun RowScope.PlayerLink(icon: Glyph, text: String, onClick: () -> Unit) 
 }
 
 internal expect val supportsBlur: Boolean
+
+@Composable
+private fun VideoModeScreen(
+    track: Track,
+    state: Playback,
+    engine: AudioEngine,
+    accent: Color,
+    videoStage: @Composable () -> Unit,
+    onExitFullscreen: () -> Unit,
+    onSwitchToSong: () -> Unit,
+) {
+    var controlsVisible by remember { mutableStateOf(true) }
+    var previewMs by remember(track.id, track.provider) { mutableStateOf<Long?>(null) }
+    val displayTime = previewMs ?: state.elapsed
+    LaunchedEffect(controlsVisible, state.playing, previewMs) {
+        if (controlsVisible && state.playing && previewMs == null) {
+            delay(3500L)
+            controlsVisible = false
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFF050508))
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+            ) { controlsVisible = !controlsVisible },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(state.videoAspectRatio.coerceIn(0.75f, 2.3f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            videoStage()
+            if (!state.videoRendered) {
+                Cover(track, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
+                Box(Modifier.fillMaxSize().background(Color(0x80050508)))
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = state.videoError != null,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 54.dp),
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(180)),
+        ) {
+            Row(
+                Modifier
+                    .clip(EdgePill)
+                    .background(Color(0xE614161D))
+                    .clickable(onClick = onSwitchToSong)
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(state.videoError.orEmpty(), color = Color(0xFFEAF6FF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("Song", color = LimeFill, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = controlsVisible,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(260)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color(0xB8050508),
+                            0.25f to Color.Transparent,
+                            0.68f to Color.Transparent,
+                            1f to Color(0xD9050508),
+                        ),
+                    ),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Tool(Glyph.Down, "Exit fullscreen", Color(0xFFEAF6FF), 24.dp, action = onExitFullscreen)
+                    Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                        Text(track.title, color = Color(0xFFEAF6FF), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(track.artist.name, color = Color(0xFFC2C6D6), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Box(
+                        Modifier
+                            .clip(EdgePill)
+                            .background(Color(0x801C1E26))
+                            .clickable(onClick = onSwitchToSong)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("Song", color = Color(0xFFEAF6FF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                ) {
+                    OrphicSeekBar(
+                        positionMs = displayTime,
+                        durationMs = state.duration,
+                        running = state.playing && !state.buffering,
+                        enabled = state.seekable && state.duration > 0,
+                        onSeek = { engine.seek(it) },
+                        onPreview = { previewMs = it },
+                        accent = accent,
+                    )
+                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                        Text(clock(displayTime), color = Color(0xFFC8CCE0), fontSize = 12.sp)
+                        Text(if (state.duration > 0) clock(state.duration) else "–:––", color = Color(0xFFC8CCE0), fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        Arrangement.Center,
+                        Alignment.CenterVertically,
+                    ) {
+                        Tool(Glyph.Previous, "Previous", Color(0xFFEAF6FF), 28.dp, enabled = state.index > 0 || state.seekable) {
+                            if (state.index > 0 && state.elapsed <= 3000) engine.jump(state.index - 1) else engine.seek(0)
+                        }
+                        Spacer(Modifier.width(24.dp))
+                        Box(
+                            Modifier
+                                .size(58.dp)
+                                .clip(CircleShape)
+                                .background(LimeFill)
+                                .pressScale(target = 0.9f, onClick = engine::toggle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PlaybackGlyph(state.playing, Color(0xFF0B0C0E), 28.dp)
+                        }
+                        Spacer(Modifier.width(24.dp))
+                        Tool(Glyph.Next, "Next", Color(0xFFEAF6FF), 28.dp, enabled = state.index < state.queue.lastIndex) {
+                            engine.jump(state.index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

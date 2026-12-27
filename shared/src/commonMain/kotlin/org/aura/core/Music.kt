@@ -142,6 +142,7 @@ data class Playback(
     val videoMode: Boolean = false,
     val videoRendered: Boolean = false,
     val videoError: String? = null,
+    val videoAspectRatio: Float = 4f / 3f,
 ) {
     val current get() = queue.getOrNull(index)
 }

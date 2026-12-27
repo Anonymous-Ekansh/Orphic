@@ -150,10 +150,10 @@ class AndroidEngine(
         }
     }
 
-    private fun streamUri(track: Track, video: Boolean = desiredVideoMode): Uri = when (track.provider) {
-        YouTubeProvider.NAME -> Uri.parse(if (video) "aura://youtube-video/${track.id}" else "aura://youtube/${track.id}")
+    private fun streamUri(track: Track, video: Boolean = false): Uri = when (track.provider) {
+        YouTubeProvider.NAME -> Uri.parse("aura://youtube/${track.id}")
         SpotifyProvider.NAME -> Uri.Builder().scheme("aura")
-            .authority(if (video) "spotify-video" else "spotify")
+            .authority("spotify")
             .appendPath(track.id)
             .appendQueryParameter("title", track.title)
             .appendQueryParameter("artist", track.artist.name)
@@ -329,21 +329,6 @@ class AndroidEngine(
     override fun setVideoMode(enabled: Boolean) {
         if (desiredVideoMode == enabled) return
         desiredVideoMode = enabled
-        PlaybackService.clearVideoError()
-        val p = player ?: run {
-            playback.value = playback.value.copy(videoMode = enabled, videoRendered = false, videoError = null)
-            return
-        }
-        val idx = p.currentMediaItemIndex
-        val current = playback.value.current
-        if (current != null && current.provider != "Device" && idx in 0 until p.mediaItemCount) {
-            val pos = p.currentPosition.coerceAtLeast(0L)
-            val wasPlaying = p.playWhenReady
-            p.replaceMediaItem(idx, item(current))
-            p.seekTo(idx, pos)
-            p.prepare()
-            p.playWhenReady = wasPlaying
-        }
-        sync()
+        playback.value = playback.value.copy(videoMode = enabled)
     }
 }

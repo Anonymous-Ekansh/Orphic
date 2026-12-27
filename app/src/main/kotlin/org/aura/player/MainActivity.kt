@@ -90,6 +90,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val playback by model.engine.state.collectAsStateWithLifecycle()
+            val videoDeckState by model.videoDeck.state.collectAsStateWithLifecycle()
+            val mergedPlayback = remember(playback, videoDeckState) {
+                playback.copy(
+                    videoRendered = playback.videoMode && videoDeckState.activeTrackKey == playback.current?.let { "${it.provider}:${it.id}" } && videoDeckState.firstFrameRendered,
+                    videoError = if (playback.videoMode && videoDeckState.activeTrackKey == playback.current?.let { "${it.provider}:${it.id}" }) videoDeckState.error else null,
+                    videoAspectRatio = videoDeckState.aspectRatio,
+                )
+            }
+            LaunchedEffect(playback.videoMode, playback.current?.provider, playback.current?.id) {
+                val track = playback.current
+                if (playback.videoMode && track != null) {
+                    model.videoDeck.activateFor(track)
+                } else {
+                    model.videoDeck.pause()
+                }
+            }
+            LaunchedEffect(playback.playing, playback.elapsed) {
+                if (playback.videoMode) model.videoDeck.syncWithMaster()
+            }
             val dynamicAccent by model.dynamicAccent.collectAsStateWithLifecycle()
             LaunchedEffect(playback.current?.artwork) {
                 model.updateArtworkAccent(playback.current?.artwork)
@@ -132,7 +151,7 @@ class MainActivity : ComponentActivity() {
                 remember(home) { model.discovery.page(home) },
                 remember(results) { model.results.page(results) },
                 model.sources, model.results::selectSource, model.results::selectFilter, model::search,
-                library, playback, model.engine,
+                library, mergedPlayback, model.engine,
                 { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
@@ -168,7 +187,7 @@ class MainActivity : ComponentActivity() {
                     val viewRef = remember { mutableStateOf<TextureView?>(null) }
                     DisposableEffect(Unit) {
                         onDispose {
-                            viewRef.value?.let { PlaybackService.detachVideoView(it) }
+                            viewRef.value?.let { model.videoDeck.detachSurface(it) }
                         }
                     }
                     AndroidView(
@@ -178,12 +197,13 @@ class MainActivity : ComponentActivity() {
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                 )
+                                keepScreenOn = true
                                 viewRef.value = this
-                                PlaybackService.attachVideoView(this)
+                                model.videoDeck.attachSurface(this)
                             }
                         },
                         update = { tv ->
-                            PlaybackService.attachVideoView(tv)
+                            model.videoDeck.attachSurface(tv)
                         },
                     )
                 },
@@ -257,6 +277,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        model.videoDeck.pause()
         unregisterReceiver(power)
         contentResolver.unregisterContentObserver(motion)
         super.onStop()
@@ -287,6 +308,20 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val updateChecker by inject<UpdateChecker>()
     val sources = catalogue.providers.map { it.name }
     val engine = AndroidEngine(app, viewModelScope, catalogue.providers)
+    val videoDeck = VideoDeck(
+        context = app,
+        scope = viewModelScope,
+        httpClient = (app as AuraApp).streamHttpClient,
+        youtube = youtube,
+        spotify = spotify,
+        diagnostics = { msg -> (app as AuraApp).recordDiagnostic(msg) },
+    ).also { deck ->
+        deck.bindMasterClock(
+            positionMs = { engine.state.value.elapsed },
+            playing = { engine.state.value.playing && !engine.state.value.buffering },
+            speed = { listening.value.playbackSpeed },
+        )
+    }
     val discovery = Browser()
     val results = Browser()
 
@@ -849,9 +884,18 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             .map { it.artist.name.substringBefore(",").trim() }
             .firstOrNull { it.length in 2..28 && !it.equals("YouTube", true) && !it.equals("Spotify", true) }
         val queries = buildList {
-            if (seedArtist != null) add("$seedArtist mashup remix")
-            add("mashup x remix songs")
+            if (seedArtist != null) add("$seedArtist official remix mashup")
+            add("official mashup remix")
+            add("best bollywood mashup remix")
         }
+        val spamFilter = Regex(
+            "\\b(slowed|reverb|sped\\s*up|8d|bass\\s*boosted|status|shorts?|whatsapp|ringtone|tiktok|reel|loop|1\\s*hour|nonstop\\s*jukebox|reaction|karaoke|nightcore|chipmunk|tutorial|teaser|promo|trailer)\\b",
+            RegexOption.IGNORE_CASE,
+        )
+        val qualityPositive = Regex(
+            "(\\bx\\b|mashup|remix|flip|rework|dj\\s*mix|unplugged|acoustic\\s*mix|megamix)",
+            RegexOption.IGNORE_CASE,
+        )
         mixes.value = Feed(queries.first(), loading = true)
         mixesJob = viewModelScope.launch {
             val found = LinkedHashMap<String, Track>()
@@ -859,13 +903,25 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 for (q in queries) {
                     val page = runCatching { youtube.browse(q, 0, SearchFilter.Songs) }.getOrNull() ?: continue
                     page.tracks
+                        .asSequence()
                         .filter { it.availability == Availability.Stream }
+                        .filter { !it.artwork.isNullOrBlank() }
+                        .filter { it.durationMs in 90_000L..480_000L }
+                        .filter { !spamFilter.containsMatchIn(it.title) }
+                        .filter { qualityPositive.containsMatchIn(it.title) }
                         .forEach { found.putIfAbsent("${it.provider}:${it.id}", it) }
-                    if (found.size >= 14) break
+                    if (found.size >= 12) break
                 }
             }
-            val mixRegex = Regex("(\\bx\\b|mashup|remix|lofi|slowed|reverb|flip|bootleg|mix|unplugged)", RegexOption.IGNORE_CASE)
-            val ranked = found.values.sortedByDescending { mixRegex.containsMatchIn(it.title) }.take(14)
+            val ranked = found.values
+                .sortedWith(
+                    compareByDescending<Track> {
+                        it.title.contains("official", ignoreCase = true) ||
+                            it.title.contains("mashup", ignoreCase = true) ||
+                            Regex("\\bx\\b", RegexOption.IGNORE_CASE).containsMatchIn(it.title)
+                    }.thenByDescending { it.durationMs in 150_000L..360_000L },
+                )
+                .take(12)
             mixes.value = Feed(queries.first(), tracks = ranked, loading = false)
         }
     }
@@ -1288,6 +1344,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     override fun onCleared() {
+        mixesJob?.cancel()
+        videoDeck.release()
         spotifyLoginJob?.cancel()
         pendingSpotifyCode?.cancel()
         sleepJob?.cancel()

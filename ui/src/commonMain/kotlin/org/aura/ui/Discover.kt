@@ -623,17 +623,6 @@ private fun SearchStart(
                         }
                     }
                 }
-                if (mixes.tracks.isNotEmpty() || mixes.loading) item(key = "mixes") {
-                    MixesForYou(
-                        mixes = mixes.tracks,
-                        current = current,
-                        loading = mixes.loading,
-                        onPlay = { track ->
-                            a.engine.play(Playlist("Mixes for you", mixes.tracks), track)
-                        },
-                        onRetry = retryMixes,
-                    )
-                }
                 if (feed.tracks.isNotEmpty()) item(key = "moods") {
                     MoodStrip(onQuickSearch)
                 }
@@ -780,6 +769,18 @@ private fun SearchStart(
                         repeat(columns - chunk.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
+            }
+            if (landing && (mixes.tracks.isNotEmpty() || mixes.loading)) item(key = "mashupRemixes") {
+                Spacer(Modifier.height(10.dp))
+                MixesForYou(
+                    mixes = mixes.tracks,
+                    current = current,
+                    loading = mixes.loading,
+                    onPlay = { track ->
+                        a.engine.play(Playlist("Mashup & Remixes", mixes.tracks), track)
+                    },
+                    onRetry = retryMixes,
+                )
             }
             if (!landing && feed.next.isNotEmpty()) item {
                 Box(Modifier.fillMaxWidth().padding(top = 14.dp), contentAlignment = Alignment.Center) {

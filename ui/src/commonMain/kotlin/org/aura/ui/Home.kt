@@ -339,9 +339,8 @@ internal fun ArtistSpotlightRow(tracks: List<Track>, onArtist: (String) -> Unit)
 
 private fun mixBadge(title: String): String = when {
     title.contains("mashup", ignoreCase = true) || Regex("\\bx\\b", RegexOption.IGNORE_CASE).containsMatchIn(title) -> "MASHUP"
-    title.contains("slowed", ignoreCase = true) || title.contains("reverb", ignoreCase = true) -> "SLOWED"
-    title.contains("lofi", ignoreCase = true) -> "LOFI"
-    title.contains("remix", ignoreCase = true) || title.contains("flip", ignoreCase = true) -> "REMIX"
+    title.contains("remix", ignoreCase = true) || title.contains("flip", ignoreCase = true) || title.contains("rework", ignoreCase = true) -> "REMIX"
+    title.contains("unplugged", ignoreCase = true) || title.contains("acoustic", ignoreCase = true) -> "ACOUSTIC"
     else -> "MIX"
 }
 
@@ -360,7 +359,7 @@ internal fun MixesForYou(
     val p = O
     if (mixes.isEmpty() && !loading) return
     Column {
-        Box(Modifier.padding(horizontal = Gut)) { Section("Mixes for you") }
+        Box(Modifier.padding(horizontal = Gut)) { Section("Mashup & Remixes") }
         if (mixes.isEmpty() && loading) {
             androidx.compose.foundation.lazy.LazyRow(
                 contentPadding = PaddingValues(horizontal = Gut),
