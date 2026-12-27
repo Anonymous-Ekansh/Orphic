@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity() {
             val related by model.related.collectAsStateWithLifecycle()
             val profileReady by model.profileReady.collectAsStateWithLifecycle()
             val picks by model.picks.collectAsStateWithLifecycle()
+            val mixes by model.mixes.collectAsStateWithLifecycle()
             val listening by model.listening.collectAsStateWithLifecycle()
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
             val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -136,6 +137,7 @@ class MainActivity : ComponentActivity() {
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
                 picks = picks, retryPicks = model::refreshPicks,
+                mixes = mixes, retryMixes = model::refreshMixes,
                 openSystemEq = {
                     val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
                         putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
@@ -838,6 +840,35 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val profileReady = MutableStateFlow(false)
     val picks = MutableStateFlow(Feed())
     private var picksJob: Job? = null
+    val mixes = MutableStateFlow(Feed())
+    private var mixesJob: Job? = null
+
+    fun refreshMixes() {
+        mixesJob?.cancel()
+        val seedArtist = (listening.value.recent + listening.value.favourites)
+            .map { it.artist.name.substringBefore(",").trim() }
+            .firstOrNull { it.length in 2..28 && !it.equals("YouTube", true) && !it.equals("Spotify", true) }
+        val queries = buildList {
+            if (seedArtist != null) add("$seedArtist mashup remix")
+            add("mashup x remix songs")
+        }
+        mixes.value = Feed(queries.first(), loading = true)
+        mixesJob = viewModelScope.launch {
+            val found = LinkedHashMap<String, Track>()
+            withContext(Dispatchers.IO) {
+                for (q in queries) {
+                    val page = runCatching { youtube.browse(q, 0, SearchFilter.Songs) }.getOrNull() ?: continue
+                    page.tracks
+                        .filter { it.availability == Availability.Stream }
+                        .forEach { found.putIfAbsent("${it.provider}:${it.id}", it) }
+                    if (found.size >= 14) break
+                }
+            }
+            val mixRegex = Regex("(\\bx\\b|mashup|remix|lofi|slowed|reverb|flip|bootleg|mix|unplugged)", RegexOption.IGNORE_CASE)
+            val ranked = found.values.sortedByDescending { mixRegex.containsMatchIn(it.title) }.take(14)
+            mixes.value = Feed(queries.first(), tracks = ranked, loading = false)
+        }
+    }
 
     fun refreshPicks() {
         picksJob?.cancel()
@@ -975,6 +1006,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     val loaded = ready.await()
                     listening.value = loaded
                     refreshPicks()
+                    refreshMixes()
                     engine.setSpeed(loaded.playbackSpeed)
                     engine.setPitch(loaded.playbackPitch)
                     youtube.audioQuality = loaded.audioQuality

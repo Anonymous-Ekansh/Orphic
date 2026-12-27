@@ -419,6 +419,8 @@ private fun SearchStart(
     picks: Feed, retryPicks: () -> Unit, reselect: Int, replay: () -> Unit, preferences: () -> Unit,
     trending: List<Track> = emptyList(),
     forgotten: List<Track> = emptyList(),
+    mixes: Feed = Feed(),
+    retryMixes: () -> Unit = {},
     onQuickSearch: (String) -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
 ) {
@@ -621,15 +623,15 @@ private fun SearchStart(
                         }
                     }
                 }
-                if (feed.tracks.isNotEmpty()) item(key = "mixes") {
+                if (mixes.tracks.isNotEmpty() || mixes.loading) item(key = "mixes") {
                     MixesForYou(
-                        recent = recent,
-                        favourites = a.saved.favourites,
-                        forgotten = forgotten,
-                        catalogue = feed.tracks,
-                        onPlayMix = { title, list ->
-                            a.engine.play(Playlist(title, list), list.first())
+                        mixes = mixes.tracks,
+                        current = current,
+                        loading = mixes.loading,
+                        onPlay = { track ->
+                            a.engine.play(Playlist("Mixes for you", mixes.tracks), track)
                         },
+                        onRetry = retryMixes,
                     )
                 }
                 if (feed.tracks.isNotEmpty()) item(key = "moods") {

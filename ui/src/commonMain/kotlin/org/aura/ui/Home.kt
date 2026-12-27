@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -336,191 +337,158 @@ internal fun ArtistSpotlightRow(tracks: List<Track>, onArtist: (String) -> Unit)
     }
 }
 
-private data class HomeMix(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val tracks: List<Track>,
-    val tint: Color,
-)
+private fun mixBadge(title: String): String = when {
+    title.contains("mashup", ignoreCase = true) || Regex("\\bx\\b", RegexOption.IGNORE_CASE).containsMatchIn(title) -> "MASHUP"
+    title.contains("slowed", ignoreCase = true) || title.contains("reverb", ignoreCase = true) -> "SLOWED"
+    title.contains("lofi", ignoreCase = true) -> "LOFI"
+    title.contains("remix", ignoreCase = true) || title.contains("flip", ignoreCase = true) -> "REMIX"
+    else -> "MIX"
+}
 
 /**
- * Curated horizontal mixes shelf built strictly from real loaded library & discovery tracks.
- * Zero platform attribution labels; tapping any card starts playing the full mix immediately.
+ * Real mashup, remix, and "X × Y" video-style recommendations shelf on Home.
+ * Renders widescreen 16:9 cards with subtle category tag, play trigger, and zero platform labels.
  */
 @Composable
 internal fun MixesForYou(
-    recent: List<Track>,
-    favourites: List<Track>,
-    forgotten: List<Track>,
-    catalogue: List<Track>,
-    onPlayMix: (String, List<Track>) -> Unit,
+    mixes: List<Track>,
+    current: Track?,
+    loading: Boolean,
+    onPlay: (Track) -> Unit,
+    onRetry: () -> Unit = {},
 ) {
     val p = O
-    val mixes = remember(recent, favourites, forgotten, catalogue, p.dark) {
-        val streamableCatalogue = catalogue.filter { it.availability == Availability.Stream }
-        val result = mutableListOf<HomeMix>()
-        val replayPool = (recent + favourites + streamableCatalogue)
-            .distinctBy { it.provider to it.id }
-            .take(15)
-        if (replayPool.size >= 4) {
-            result += HomeMix(
-                id = "replay",
-                title = "Your Replay Mix",
-                subtitle = "${replayPool.size} songs · On repeat",
-                tracks = replayPool,
-                tint = Color(0xFFB6FF3B),
-            )
-        }
-        val topArtist = (recent + favourites + streamableCatalogue)
-            .map { it.artist.name.substringBefore(",").trim() }
-            .firstOrNull { it.length in 2..24 && !it.equals("YouTube", true) && !it.equals("Spotify", true) }
-        if (topArtist != null) {
-            val artistPool = (recent + favourites + streamableCatalogue)
-                .filter { it.artist.name.contains(topArtist, ignoreCase = true) || streamableCatalogue.indexOf(it) % 3 == 0 }
-                .distinctBy { it.provider to it.id }
-                .take(14)
-            if (artistPool.size >= 4) {
-                result += HomeMix(
-                    id = "artist",
-                    title = "$topArtist Mix",
-                    subtitle = "${artistPool.size} songs · Inspired by you",
-                    tracks = artistPool,
-                    tint = Color(0xFF70D6FF),
-                )
-            }
-        }
-        val freshPool = streamableCatalogue
-            .filter { t -> recent.none(t::sameAs) }
-            .distinctBy { it.provider to it.id }
-            .take(15)
-        if (freshPool.size >= 4) {
-            result += HomeMix(
-                id = "fresh",
-                title = "Fresh Discovery",
-                subtitle = "${freshPool.size} songs · Unheard picks",
-                tracks = freshPool,
-                tint = Color(0xFFFF8C6B),
-            )
-        }
-        val chillPool = streamableCatalogue
-            .drop(4)
-            .distinctBy { it.provider to it.id }
-            .take(12)
-        if (chillPool.size >= 4) {
-            result += HomeMix(
-                id = "chill",
-                title = "Late Night Mix",
-                subtitle = "${chillPool.size} songs · Smooth flow",
-                tracks = chillPool,
-                tint = Color(0xFFA78BFA),
-            )
-        }
-        if (forgotten.size >= 3) {
-            result += HomeMix(
-                id = "forgotten",
-                title = "Rediscover Mix",
-                subtitle = "${forgotten.size} songs · Past favourites",
-                tracks = forgotten,
-                tint = Color(0xFFF4B942),
-            )
-        }
-        result.take(5)
-    }
-    if (mixes.isEmpty()) return
+    if (mixes.isEmpty() && !loading) return
     Column {
         Box(Modifier.padding(horizontal = Gut)) { Section("Mixes for you") }
+        if (mixes.isEmpty() && loading) {
+            androidx.compose.foundation.lazy.LazyRow(
+                contentPadding = PaddingValues(horizontal = Gut),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(3) {
+                    Column(Modifier.width(224.dp)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(p.panelFill),
+                        )
+                        Spacer(Modifier.height(9.dp))
+                        Box(Modifier.fillMaxWidth(0.76f).height(12.dp).clip(EdgeSmall).background(p.panelFill))
+                        Spacer(Modifier.height(5.dp))
+                        Box(Modifier.fillMaxWidth(0.45f).height(10.dp).clip(EdgeSmall).background(p.panelFill))
+                    }
+                }
+            }
+            return
+        }
         androidx.compose.foundation.lazy.LazyRow(
             contentPadding = PaddingValues(horizontal = Gut),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(mixes.size, key = { mixes[it].id }) { idx ->
-                val mix = mixes[idx]
-                val covers = remember(mix.tracks) { mix.tracks.mapNotNull { it.artwork }.distinct().take(4) }
+            items(mixes.size, key = { mixes[it].provider + ":" + mixes[it].id }) { idx ->
+                val track = mixes[idx]
+                val active = track.sameAs(current)
+                val tag = remember(track.title) { mixBadge(track.title) }
                 Column(
                     Modifier
-                        .width(168.dp)
-                        .pressScale(target = 0.96f, onClickLabel = "Play ${mix.title}") {
-                            onPlayMix(mix.title, mix.tracks)
-                        }
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                0f to mix.tint.copy(alpha = if (p.dark) 0.16f else 0.14f),
-                                0.55f to p.panelFill,
-                                1f to p.panelFill,
-                            ),
-                        )
-                        .border(0.8.dp, mix.tint.copy(alpha = if (p.dark) 0.24f else 0.20f), RoundedCornerShape(20.dp))
-                        .padding(10.dp),
+                        .width(228.dp)
+                        .pressScale(target = 0.96f, onClickLabel = "Play ${track.title}") { onPlay(track) },
                 ) {
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(p.raised),
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(p.raised)
+                            .border(
+                                width = if (active) 1.5.dp else 0.7.dp,
+                                color = if (active) p.lime else p.hairlineStrong,
+                                shape = RoundedCornerShape(16.dp),
+                            ),
                     ) {
-                        if (covers.size >= 4) {
-                            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Sleeve(covers[0], mix.title, Modifier.weight(1f).fillMaxHeight(), RoundedCornerShape(0.dp))
-                                    Sleeve(covers[1], mix.title, Modifier.weight(1f).fillMaxHeight(), RoundedCornerShape(0.dp))
-                                }
-                                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Sleeve(covers[2], mix.title, Modifier.weight(1f).fillMaxHeight(), RoundedCornerShape(0.dp))
-                                    Sleeve(covers[3], mix.title, Modifier.weight(1f).fillMaxHeight(), RoundedCornerShape(0.dp))
-                                }
-                            }
-                        } else {
-                            Sleeve(covers.firstOrNull(), mix.title, Modifier.fillMaxSize(), RoundedCornerShape(14.dp))
-                        }
+                        Sleeve(track.artwork, track.title, Modifier.fillMaxSize(), RoundedCornerShape(16.dp))
                         Box(
                             Modifier
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
-                                        0.55f to Color.Transparent,
-                                        1f to Color(0xFF050508).copy(alpha = 0.55f),
+                                        0f to Color(0xFF050508).copy(alpha = 0.25f),
+                                        0.45f to Color.Transparent,
+                                        1f to Color(0xFF050508).copy(alpha = 0.72f),
                                     ),
                                 ),
                         )
+                        Box(
+                            Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .clip(EdgePill)
+                                .background(Color(0xB80B0C0E))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                tag,
+                                color = LimeFill,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.9.sp,
+                            )
+                        }
+                        if (track.durationMs > 0) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(horizontal = 9.dp, vertical = 8.dp)
+                                    .clip(EdgeSmall)
+                                    .background(Color(0xB80B0C0E))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    clock(track.durationMs),
+                                    color = Color(0xFFEAF6FF),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                        }
                         Box(
                             Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(8.dp)
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(50))
-                                .background(mix.tint),
+                                .background(if (active) p.lime else Color(0xCCFFFFFF)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Symbol(Glyph.Play, "Play mix", Color(0xFF0B0C0E), 16.dp)
+                            Symbol(
+                                if (active) Glyph.Bars else Glyph.Play,
+                                if (active) "Playing" else "Play",
+                                Color(0xFF0B0C0E),
+                                15.dp,
+                            )
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
                     Text(
-                        "MIX",
-                        color = if (p.dark) mix.tint else p.limeInk,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.1.sp,
-                    )
-                    Text(
-                        mix.title,
-                        color = p.ink,
-                        fontSize = 15.sp,
+                        track.title,
+                        color = if (active) p.limeInk else p.ink,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 1.dp),
+                        modifier = Modifier.padding(top = 8.dp),
                     )
                     Text(
-                        mix.subtitle,
+                        track.artist.name,
                         color = p.sub,
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                     )
                 }
             }

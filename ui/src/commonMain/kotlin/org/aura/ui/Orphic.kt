@@ -85,6 +85,8 @@ fun Orphic(
     dismiss: () -> Unit,
     picks: Feed = Feed(),
     retryPicks: () -> Unit = {},
+    mixes: Feed = Feed(),
+    retryMixes: () -> Unit = {},
     openSystemEq: () -> Unit = {},
     exportBackup: () -> Unit = {},
     importBackup: () -> Unit = {},
@@ -270,6 +272,8 @@ fun Orphic(
                                                     reselect, { replay = true }, { editingStep = OnboardingStep.Personalise },
                                                     trending = home.feed.tracks,
                                                     forgotten = allStats.forgotten,
+                                                    mixes = mixes,
+                                                    retryMixes = retryMixes,
                                                     onQuickSearch = { query ->
                                                         change { it.rememberedSearch(query) }
                                                         search(query)
