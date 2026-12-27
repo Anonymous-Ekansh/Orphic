@@ -30,7 +30,7 @@ import coil3.compose.AsyncImage
 import org.aura.core.*
 import org.aura.resources.*
 import org.jetbrains.compose.resources.Font
-import org.jetbrains.compose.resources.painterResource
+import androidx.compose.ui.draw.drawWithCache
 import org.jetbrains.compose.resources.imageResource
 import kotlin.math.*
 
@@ -105,10 +105,6 @@ private val AmoledPalette = DarkPalette.copy(
     hairline = Color(0xfffafaf9).copy(alpha = 0.07f),
     hairlineStrong = Color(0xfffafaf9).copy(alpha = 0.12f),
 )
-
-// Illustration colours only. All interactive elements use the theme's fixed lime.
-private val sleeveTints = listOf(LimeFill, Color(0xff46e8ff), Color(0xffff786b), Color(0xffb794ff))
-internal fun artworkTint(index: Int) = sleeveTints[index % sleeveTints.size]
 
 internal val LocalPalette = staticCompositionLocalOf { DarkPalette }
 internal val LocalMotion = staticCompositionLocalOf { true }
@@ -587,72 +583,13 @@ internal enum class Glyph {
 @Composable internal fun Sleeve(url: String?, key: String, modifier: Modifier, shape: Shape = Edge) {
     val p = O
     Box(modifier.clip(shape).background(p.raised).border(0.8.dp, p.hairline, shape)) {
-        // Seed each missing sleeve with its own clean twilight landscape (zero subpixel striping).
-        val seed = (key.hashCode() * 2654435761L).ushr(16).toInt().ushr(1)
-        val dusk = artworkTint(key.hashCode().ushr(1) xor seed)
-        Canvas(Modifier.matchParentSize().graphicsLayer()) {
-            val cols = 64
-            val step = size.maxDimension / cols.toFloat()
-            val left = (size.width - step * cols) / 2f
-            val overlap = 1.35f
-            fun block(x: Int, y: Int, w: Int, h: Int, color: Color) {
-                if (w <= 0 || h <= 0) return
-                drawRect(
-                    color,
-                    Offset(left + x * step - 0.25f, y * step - 0.25f),
-                    Size(w * step + overlap, h * step + overlap),
-                )
-            }
-            drawRect(
-                Brush.verticalGradient(
-                    0f to Color(0xff0d0d16),
-                    0.55f to lerp(Color(0xff19192b), dusk, 0.32f),
-                    1f to Color(0xff08080e),
-                )
-            )
-            repeat(32) { i ->
-                val sx = (seed % 67 + i * 29) % cols
-                val sy = (seed % 19 + i * i * 3) % 30
-                val alpha = if (i % 5 == 0) 0.78f else 0.35f
-                block(sx, sy, 1, 1, Color(0xfffafaf9).copy(alpha = alpha))
-            }
-            val moon = 14 + seed / 31 % 36
-            for (y in -12..12) {
-                val half = sqrt((144 - y * y).coerceAtLeast(0).toFloat()).toInt()
-                block(moon - half, 19 + y, half * 2, 1, Color(0xfffafaf9).copy(alpha = 0.08f))
-            }
-            for (y in -8..8) {
-                val half = sqrt((68 - y * y).coerceAtLeast(0).toFloat()).toInt()
-                block(moon - half, 19 + y, half * 2, 1, lerp(Color(0xfffafaf9), dusk, 0.32f))
-            }
-            for (x in 0 until cols) {
-                val ridge = 27 + (6 * sin(x * 0.16 + seed % 17) + 2 * sin(x * 0.49)).toInt()
-                block(x, ridge, 1, 46 - ridge, lerp(Color(0xff19192b), dusk, 0.20f))
-            }
-            for (x in 0 until cols) {
-                val near = 34 + (5 * cos(x * 0.15 + seed % 11) + 2 * sin(x * 0.31)).toInt()
-                block(x, near, 1, 46 - near, lerp(Color(0xff151619), dusk, 0.09f))
-            }
-            block(0, 44, cols, 21, Color(0xff0b0b12))
-            repeat(9) { i ->
-                val w = (10 - i).coerceAtLeast(2)
-                val shift = ((seed + i * 3) % 3) - 1
-                block(moon - w / 2 + shift, 46 + i * 2, w, 1, Color(0xffa6a8ae).copy(alpha = 0.52f - i * 0.045f))
-            }
-            for (x in 0 until cols) {
-                val shore = 63 - abs(x - cols / 2) / 3 + (1.5f * sin(x * 0.29)).toInt()
-                block(x, shore, 1, 65 - shore, Color(0xff050508))
-            }
-            for (x in listOf(4, 9, 14, 52, 57, 61)) {
-                val y = 32 + (seed % 11 + x * 3) % 9
-                for (level in 0..4) block(x - level, y + level * 3, 1 + level * 2, 3, Color(0xff050508))
-                block(x, y + 14, 1, 12, Color(0xff050508))
-            }
-            val beaconX = if (moon < cols / 2) 44 else 14
-            block(beaconX, 46, 4, 1, LimeFill)
-            block(beaconX + 1, 45, 2, 1, LimeFill.copy(alpha = 0.8f))
+        var failed by remember(url) { mutableStateOf(false) }
+        if (url.isNullOrBlank() || failed) {
+            CoverPrint(key.hashCode().ushr(1), Modifier.matchParentSize())
+        } else {
+            AsyncImage(url, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop,
+                onError = { failed = true })
         }
-        if (url != null) AsyncImage(url, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
     }
 }
 
@@ -863,53 +800,41 @@ internal fun clock(ms: Long) = "${ms / 60000}:${(ms / 1000 % 60).toString().padS
     }
 }
 
-@Composable internal fun Skyline(modifier: Modifier) {
-    Box(modifier) {
-        Image(painterResource(Res.drawable.after_hours), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = .36f), .36f to Color.Transparent,
-            .68f to Color.Transparent, 1f to O.bg
-        )))
-    }
-}
+// Original abstract prints for unillustrated music and browsing by mood.
+// Build paths at the actual display size and reuse them between frames.
+private val inks = listOf(
+    listOf(Color(0xff651435), Color(0xfff5503d), Color(0xffffdf86)),
+    listOf(Color(0xff102843), Color(0xff3671ff), Color(0xff96fff2)),
+    listOf(Color(0xff2d195e), Color(0xff816de5), Color(0xffffccec)),
+    listOf(Color(0xff003532), Color(0xff00b58c), Color(0xffd3ff62)),
+    listOf(Color(0xff580731), Color(0xffec4381), Color(0xffffb6a0)),
+    listOf(Color(0xff260e4a), Color(0xff9136ca), Color(0xffff9064)),
+)
 
-@Composable internal fun RecordSleeve(url: String?, title: String, side: Dp) {
-    Box(Modifier.size(side * 1.27f, side)) {
-        Canvas(Modifier.align(Alignment.CenterEnd).size(side * .97f)) {
-            val rim = size.minDimension / 2
-            val black = Color(0xff0a0910)
-            val light = Color(0xff514e67)
-            drawCircle(Brush.sweepGradient(listOf(black, light, black, black, light, black, black)))
-            for (i in 8..22) drawCircle(Color.White.copy(alpha = if (i % 4 == 0) .18f else .07f),
-                rim * i / 22, style = Stroke(1.dp.toPx()))
-            drawCircle(LimeFill, rim * .33f)
-            drawCircle(black, rim * .055f)
+@Composable internal fun CoverPrint(seed: Int, modifier: Modifier) {
+    Box(modifier.clip(RectangleShape).drawWithCache {
+        val colors = inks[seed % inks.size]
+        val ground = Brush.linearGradient(colors.reversed(), Offset.Zero, Offset(size.width, size.height))
+        val w = size.width
+        val h = size.height
+        val waves = List(4) { index ->
+            val y = h * (.18f + index * .21f)
+            val depth = h * (.42f + (seed % 9) * .055f)
+            val wave = Path().apply {
+                moveTo(-w * .1f, y)
+                cubicTo(w * .35f, y + depth, w * .5f, y - depth, w * 1.1f, y - h * .08f)
+                lineTo(w * 1.1f, h * 1.2f)
+                lineTo(-w * .1f, h * 1.2f)
+                close()
+            }
+            wave to Brush.linearGradient(listOf(colors[0], colors[1], colors[2], colors[0]),
+                Offset(0f, y), Offset(w, y + h * (.4f - .21f * index)))
         }
-        Sleeve(url, title, Modifier.size(side), EdgeSmall)
-    }
-}
-
-// Ten cells per side. One palette per mood, shared with library index marks.
-internal val posterColors = listOf(Color(0xffffc45c), LimeFill, Color(0xffb2a0ff),
-    Color(0xff67d9ff), Color(0xffff87ae), Color(0xffff965a))
-
-private val stamps = listOf(
-    "078/0fc/1fe/3ff/399/399/3ff/1ce/0fc/078",
-    "000/030/0b4/1b6/3ff/3ff/1b6/0b4/030/000",
-    "030/070/0e2/1c7/1c2/1e0/0f1/0ff/07e/01c",
-    "01e/03c/078/0f0/1fe/03c/078/070/060/040",
-    "000/0cc/1fe/3ff/3ff/1fe/0fc/078/030/000",
-    "020/022/077/0fa/3fe/0f8/070/022/027/002"
-).map { mask -> mask.split('/').map { it.toInt(16) } }
-
-@Composable internal fun Stamp(index: Int, modifier: Modifier) {
-    val color = posterColors[index]
-    Canvas(modifier) {
-        val unit = size.minDimension / 11
-        stamps[index].forEachIndexed { row, bits ->
-            for (x in 0..9) if (bits and (512 shr x) != 0) {
-                drawRect(color, Offset(unit * x, unit * row), Size(unit + .5f, unit + .5f))
+        onDrawBehind {
+            drawRect(ground)
+            rotate((seed % 5 - 2) * 9f) {
+                waves.forEach { (path, brush) -> drawPath(path, brush) }
             }
         }
-    }
+    })
 }

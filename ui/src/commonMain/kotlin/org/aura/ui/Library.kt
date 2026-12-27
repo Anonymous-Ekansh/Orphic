@@ -484,7 +484,7 @@ import kotlinx.coroutines.launch
                     )
                     Spacer(Modifier.height(14.dp))
                     tiles.forEachIndexed { index, (name, icon, count) ->
-                        val color = posterColors[listOf(4, 2, 3, 1)[index]]
+                        val color = p.limeInk
                         Row(Modifier.fillMaxWidth().pressScale { section = name }.padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(44.dp).background(color.copy(alpha = .14f), Edge),
@@ -506,7 +506,7 @@ import kotlinx.coroutines.launch
                                     section = "Playlists"
                                     opened = playlist.name
                                 }, verticalAlignment = Alignment.CenterVertically) {
-                                    RecordSleeve(playlist.tracks.firstOrNull()?.artwork, playlist.name, 68.dp)
+                                    Sleeve(playlist.tracks.firstOrNull()?.artwork, playlist.name, Modifier.size(68.dp))
                                     Column(Modifier.padding(horizontal = 12.dp)) {
                                         Text(playlist.name, color = p.ink, fontWeight = FontWeight.SemiBold,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1121,10 +1121,6 @@ import kotlinx.coroutines.launch
                 }
 
             else -> Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-                Box(Modifier.fillMaxWidth().padding(bottom = 16.dp).clip(EdgeCover)) {
-                    Skyline(Modifier.fillMaxWidth().heightIn(max = 186.dp).aspectRatio(2.5f))
-                    Box(Modifier.padding(14.dp)) { Brand(overArt = true) }
-                }
                 SettingsValueRow(Glyph.Spark, "Appearance", "Theme, motion and lyrics", pos = SegmentPos.First) { category = "Appearance" }
                 SettingsValueRow(Glyph.Heart, "Music preferences", "Home picks and listening history",
                     value = s.discoveryStyle, pos = SegmentPos.Middle, onClick = preferences)

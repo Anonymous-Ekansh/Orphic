@@ -220,3 +220,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - New type scale, light and dark surfaces, sliding navigation highlight and floating dock.
 
 - Replaced full bleed with a square cover, adaptive two-pane player, floating mini-player, and continuous scrubbing that respects cancellation. Android debug assembly succeeded.
+
+- Home galleries avoid duplicate picks. Artwork, collection detail, mood searches and setup have a new visual system. Archived the old skyline outside app resources.

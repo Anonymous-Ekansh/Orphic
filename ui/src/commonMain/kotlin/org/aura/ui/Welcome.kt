@@ -11,6 +11,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -52,28 +54,37 @@ internal fun Welcome(editing: Boolean, error: String?, dismiss: () -> Unit, clos
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
                 when (step) {
                     0 -> {
-                        Skyline(Modifier.fillMaxWidth().heightIn(max = 278.dp).aspectRatio(1.55f).clip(EdgeCover))
-                        Spacer(Modifier.height(26.dp))
-                        Heading("Welcome to Orphic", 32)
-                        IntroText("Pick a sound for your Home shelf, or bring your own music from this device.")
-                        IntroText("No account needed. You can change your choices in Settings.")
+                        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(max = 260.dp).aspectRatio(1.52f),
+                            contentAlignment = Alignment.Center) {
+                            val side = minOf(maxHeight * .76f, maxWidth * .48f)
+                            for (i in listOf(-1, 1, 0)) {
+                                CoverPrint(2 + i, Modifier.size(side).graphicsLayer {
+                                    rotationZ = i * 14f
+                                    translationX = size.width * .4f * i
+                                    translationY = size.height * .07f * kotlin.math.abs(i)
+                                }.shadow(14.dp, EdgeCover).clip(EdgeCover))
+                            }
+                        }
+                        Spacer(Modifier.height(22.dp))
+                        Heading("Your music, your way", 31)
+                        IntroText("Choose a sound for Home or play files from your device. No account needed.")
                         Spacer(Modifier.height(24.dp))
-                        Caption("On the player artwork", p.limeInk)
+                        Caption("Swipe the cover", p.limeInk)
                         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Symbol(Glyph.Lyrics, tint = p.sub, size = 19.dp)
                             Spacer(Modifier.width(10.dp))
-                            Text("Swipe up on the left for lyrics", color = p.ink)
+                            Text("Up on the left for lyrics", color = p.ink)
                         }
                         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Symbol(Glyph.Queue, tint = p.sub, size = 19.dp)
                             Spacer(Modifier.width(10.dp))
-                            Text("Swipe up on the right for the queue", color = p.ink)
+                            Text("Up on the right for the queue", color = p.ink)
                         }
                     }
                     1 -> {
                         Caption("Music preferences", p.limeInk)
                         Heading("What sounds good?", 30, Modifier.padding(top = 12.dp))
-                        IntroText("Choose one style for a new shelf on Home. Tap it again to turn the shelf off.")
+                        IntroText("Pick a style to shape Home. Tap it again to clear your choice.")
                         Spacer(Modifier.height(14.dp))
                         DiscoveryStyles.chunked(2).forEach { pair ->
                             Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
