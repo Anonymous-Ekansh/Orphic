@@ -198,9 +198,12 @@ class MainActivity : ComponentActivity() {
                 updateLabel = updateLabel,
                 onCheckUpdates = { model.checkUpdates(this@MainActivity) },
             )
+            // One-shot launch intro honors explicit Off / OS animator scale == 0,
+            // while still playing cleanly when Battery Saver is enabled.
+            val introAnimate = ValueAnimator.areAnimatorsEnabled() && listening.motionMode != MotionMode.Off
             OrphicOpening(
                 ready = profileReady,
-                animate = motionAllowed && listening.motionMode == MotionMode.System,
+                animate = introAnimate,
                 freshLaunch = freshLaunch,
                 windowReady = windowReady,
             )

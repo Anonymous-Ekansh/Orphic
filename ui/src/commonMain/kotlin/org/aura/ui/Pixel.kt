@@ -54,13 +54,13 @@ fun OrphicOpening(
         // instead of blocking indefinitely on onWindowFocusChanged quirks.
         withFrameNanos { }
         if (animate) {
-            delay(120)
-            time.animateTo(1f, tween(1480, easing = LinearEasing))
+            delay(180)
+            time.animateTo(1f, tween(2050, easing = LinearEasing))
         } else {
-            // Respect reduced-motion / battery-saver: show a calm static brand card briefly, no particle burst.
+            // Respect reduced-motion / animator-scale=0: show a calm static brand card briefly, no particle burst.
             time.snapTo(0.76f)
-            delay(420)
-            time.animateTo(1f, tween(260, easing = LinearEasing))
+            delay(850)
+            time.animateTo(1f, tween(320, easing = LinearEasing))
         }
         dismissed = true
         finish()
