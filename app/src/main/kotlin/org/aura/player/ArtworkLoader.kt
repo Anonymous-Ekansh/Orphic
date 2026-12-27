@@ -13,6 +13,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.aura.core.BROWSER_USER_AGENT
+import org.aura.core.writeAtomic
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.Callable
@@ -44,6 +45,7 @@ class ArtworkLoader(
         if (uriString.isNullOrBlank()) return null
         val mem = memory.get(uriString)
         if (mem != null && !mem.isRecycled) return mem
+        if (mem != null) memory.remove(uriString)
         return null
     }
 
@@ -130,10 +132,7 @@ class ArtworkLoader(
                 }
             }.getOrNull()
             if (fetched != null) {
-                runCatching {
-                    cacheFile.parentFile?.mkdirs()
-                    cacheFile.writeBytes(fetched)
-                }
+                runCatching { writeAtomic(cacheFile, fetched) }
                 trimDiskCache()
                 return fetched
             }

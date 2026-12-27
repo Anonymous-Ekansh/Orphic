@@ -45,7 +45,6 @@ import org.aura.core.StreamFailure
 import org.aura.core.Track
 import org.aura.core.YouTubeProvider
 import org.aura.core.normalizedVolume
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 class PlaybackService : MediaSessionService() {
@@ -53,7 +52,17 @@ class PlaybackService : MediaSessionService() {
     private var connectivity: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val lastNetworkId = AtomicReference<String?>(null)
-    private val streamMeta = ConcurrentHashMap<String, ResolvedStream>()
+    private val streamMeta = LinkedHashMap<String, ResolvedStream>(24, 0.75f, true)
+    private fun putStreamMeta(key: String, stream: ResolvedStream) {
+        synchronized(streamMeta) {
+            streamMeta[key] = stream
+            while (streamMeta.size > 24) {
+                val oldest = streamMeta.keys.firstOrNull() ?: break
+                streamMeta.remove(oldest)
+            }
+        }
+    }
+    private fun getStreamMeta(key: String): ResolvedStream? = synchronized(streamMeta) { streamMeta[key] }
     @Volatile private var normalizeLoudness: Boolean = false
     @Volatile private var mediaCacheEnabled: Boolean = true
     @Volatile private var eqEnabled: Boolean = false
@@ -130,7 +139,7 @@ class PlaybackService : MediaSessionService() {
                     if (stream == null) {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
                     }
-                    streamMeta["${YouTubeProvider.NAME}:$id"] = stream
+                    putStreamMeta("${YouTubeProvider.NAME}:$id", stream)
                     spec.buildUpon()
                         .setUri(Uri.parse(stream.url))
                         .setHttpRequestHeaders(stream.headers)
@@ -152,7 +161,7 @@ class PlaybackService : MediaSessionService() {
                     if (stream == null) {
                         throw StreamException(spotify.failure(id) ?: StreamFailure.NoMatch)
                     }
-                    streamMeta["${SpotifyProvider.NAME}:$id"] = stream
+                    putStreamMeta("${SpotifyProvider.NAME}:$id", stream)
                     spec.buildUpon()
                         .setUri(Uri.parse(stream.url))
                         .setHttpRequestHeaders(stream.headers)
@@ -173,13 +182,13 @@ class PlaybackService : MediaSessionService() {
             .build()
         fun applyLoudness(exo: ExoPlayer) {
             val mediaId = exo.currentMediaItem?.mediaId
-            val db = mediaId?.let(streamMeta::get)?.loudnessDb
+            val db = mediaId?.let(::getStreamMeta)?.loudnessDb
             exo.volume = if (normalizeLoudness) normalizedVolume(db) else 1.0f
         }
         fun publishSignal(exo: ExoPlayer) {
             applyLoudness(exo)
             val mediaId = exo.currentMediaItem?.mediaId
-            val meta = mediaId?.let(streamMeta::get)
+            val meta = mediaId?.let(::getStreamMeta)
             val fmt = exo.audioFormat
             val bitrateKbps = when {
                 fmt != null && fmt.bitrate > 0 -> fmt.bitrate / 1000
@@ -398,6 +407,7 @@ class PlaybackService : MediaSessionService() {
         widgetTick?.let { widgetHandler.removeCallbacks(it) }
         widgetTick = null
         activePlayerRef = null
+        synchronized(streamMeta) { streamMeta.clear() }
         releaseEffects()
         networkCallback?.let { callback ->
             runCatching { connectivity?.unregisterNetworkCallback(callback) }

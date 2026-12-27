@@ -2,9 +2,6 @@ package org.aura.core
 
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 /**
  * Dedicated encrypted persistence for optional account credentials.
@@ -40,14 +37,7 @@ class AuthStore(
         require(CookieTools.hasAuthCookie(session.cookie)) { "Missing required session cookie" }
         val encoded = json.encodeToString(AuthSession.serializer(), session).toByteArray(Charsets.UTF_8)
         val sealed = cipher.encrypt(encoded)
-        file.parentFile?.mkdirs()
-        val pending = File(file.parentFile, "${file.name}.tmp")
-        pending.writeBytes(sealed)
-        try {
-            Files.move(pending.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-        } catch (_: Exception) {
-            Files.move(pending.toPath(), file.toPath(), REPLACE_EXISTING)
-        }
+        writeAtomic(file, sealed)
     }
 
     fun clear() {

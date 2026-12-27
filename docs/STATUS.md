@@ -1,5 +1,12 @@
 # Orphic status
 
+## Codebase audit & reliability hardening (2026-12-27)
+
+- **Unified atomic file writes (`AtomicFile.kt`):** Replaced 7 duplicated temp-file/rename paths (`ListeningStore`, `ListenerProfileStore`, `AuthStore`, `SpotifyAuthStore`, `ScrobbleAuthStore`, `LyricsDiskCache`, `HomeFeedCache`) plus direct writes in `ArtworkLoader` and `LocalAudio` with shared `writeAtomic`/`writeAtomicText` (`mkdirs()`, `ATOMIC_MOVE` + `REPLACE_EXISTING` fallback, temp cleanup on error). Fixes `ListeningStore.write` failing on existing targets without `REPLACE_EXISTING` and prevents corrupt/half-written cache images or session tokens.
+- **Fail-closed token loading (`ListenBrainzClient.kt`):** `ScrobbleAuthStore.load()` now clears corrupt/invalidated ciphertext (matching `AuthStore` and `SpotifyAuthStore`) and deletes sibling `.tmp` files on `clear()`.
+- **Bounded playback metadata & bitmap cache (`PlaybackService.kt`, `ArtworkLoader.kt`):** Converted `PlaybackService.streamMeta` from an unbounded `ConcurrentHashMap` to a synchronized 24-entry LRU map cleared in `onDestroy()`. `ArtworkLoader.getCached()` now evicts recycled bitmaps.
+- **Verification:** `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) passed with 101/101 deterministic tests (including new `AtomicFileTest`).
+
 ## Graph-based recommendations, taste seeds & negative feedback (2026-12-27)
 
 - **Non-destructive schema v2 → v3 (`2.sqm`, `History.sq`, `History.kt`):** Added `hour_of_day INTEGER NOT NULL DEFAULT -1` to `play_event`, `updatePlayTime` (extends play duration via `MAX` without double-counting plays), and `recentEvents(limit)`. Existing `local_file` and `play_event` rows are preserved across migration.

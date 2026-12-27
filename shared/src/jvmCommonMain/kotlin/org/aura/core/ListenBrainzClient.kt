@@ -30,26 +30,25 @@ class ScrobbleAuthStore(
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    fun load(): ScrobbleSession? = runCatching {
+    fun load(): ScrobbleSession? {
         if (!file.exists()) return null
-        val plain = cipher.decrypt(file.readBytes())
-        json.decodeFromString(ScrobbleSession.serializer(), plain.decodeToString())
-    }.getOrNull()
+        return try {
+            val plain = cipher.decrypt(file.readBytes())
+            json.decodeFromString(ScrobbleSession.serializer(), plain.decodeToString())
+        } catch (_: Exception) {
+            clear()
+            null
+        }
+    }
 
     fun save(session: ScrobbleSession) {
-        file.parentFile?.mkdirs()
         val encoded = json.encodeToString(ScrobbleSession.serializer(), session).encodeToByteArray()
-        val encrypted = cipher.encrypt(encoded)
-        val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeBytes(encrypted)
-        if (!tmp.renameTo(file)) {
-            file.writeBytes(encrypted)
-            tmp.delete()
-        }
+        writeAtomic(file, cipher.encrypt(encoded))
     }
 
     fun clear() {
         runCatching { file.delete() }
+        runCatching { File(file.parentFile, "${file.name}.tmp").delete() }
     }
 }
 

@@ -3,9 +3,6 @@ package org.aura.core
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 @Serializable
 private data class CachedCollection(
@@ -65,14 +62,7 @@ class HomeFeedCache(private val file: File) {
             },
         )
         runCatching {
-            file.parentFile?.mkdirs()
-            val pending = File(file.parentFile, "${file.name}.tmp")
-            pending.writeText(json.encodeToString(CachedHomeSnapshot.serializer(), snap))
-            try {
-                Files.move(pending.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-            } catch (_: Exception) {
-                Files.move(pending.toPath(), file.toPath(), REPLACE_EXISTING)
-            }
+            writeAtomicText(file, json.encodeToString(CachedHomeSnapshot.serializer(), snap))
         }
     }
 

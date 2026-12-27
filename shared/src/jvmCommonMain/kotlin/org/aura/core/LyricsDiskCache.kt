@@ -3,8 +3,6 @@ package org.aura.core
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
  * Bounded atomic on-disk cache for fetched lyrics so repeat listens work offline and
@@ -44,15 +42,7 @@ class LyricsDiskCache(
             map.remove(oldest)
         }
         runCatching {
-            file.parentFile?.mkdirs()
-            val temp = File(file.parentFile, "${file.name}.tmp")
-            temp.writeText(json.encodeToString<Map<String, Lyrics>>(map))
-            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        }.onFailure {
-            runCatching {
-                val temp = File(file.parentFile, "${file.name}.tmp")
-                if (temp.exists()) Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
+            writeAtomicText(file, json.encodeToString<Map<String, Lyrics>>(map))
         }
         Unit
     }

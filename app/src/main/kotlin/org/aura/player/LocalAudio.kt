@@ -6,6 +6,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import org.aura.core.DeviceLibrary
+import org.aura.core.writeAtomic
 import org.aura.db.AuraDatabase
 import java.io.File
 import java.util.UUID
@@ -34,7 +35,7 @@ class LocalAudio(private val context: Context, db: AuraDatabase) {
             resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             val artwork = reader.embeddedPicture?.takeIf { it.size <= 4_000_000 }?.let {
                 val cover = cover(uri)
-                cover.writeBytes(it)
+                writeAtomic(cover, it)
                 Uri.fromFile(cover).toString()
             }
             library.save(uri.toString(), title, tag(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: "Unknown artist",

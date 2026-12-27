@@ -11,9 +11,6 @@ import kotlinx.serialization.json.*
 import java.io.File
 import java.math.BigInteger
 import java.net.URLEncoder
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.Base64
 import java.util.UUID
 
@@ -65,14 +62,7 @@ class SpotifyAuthStore(
         }
         val encoded = json.encodeToString(SpotifySession.serializer(), session).toByteArray(Charsets.UTF_8)
         val sealed = cipher.encrypt(encoded)
-        file.parentFile?.mkdirs()
-        val pending = File(file.parentFile, "${file.name}.tmp")
-        pending.writeBytes(sealed)
-        try {
-            Files.move(pending.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-        } catch (_: Exception) {
-            Files.move(pending.toPath(), file.toPath(), REPLACE_EXISTING)
-        }
+        writeAtomic(file, sealed)
     }
 
     fun clear() {
