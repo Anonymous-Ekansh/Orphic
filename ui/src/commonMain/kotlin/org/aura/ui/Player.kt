@@ -590,6 +590,8 @@ private fun TwinHarmonicBar(
     val activeIndex = timedLine(lyrics, displayTime, s.playbackSpeed,
         state.playing && !state.buffering && previewMs == null && (showLyrics || s.inlineLyrics))
     val activeLyricLine = lyrics?.lines?.getOrNull(activeIndex)?.text
+    val shareableLyric = activeLyricLine?.takeIf { it.isNotBlank() }
+        ?: lyrics?.lines?.firstOrNull { it.text.isNotBlank() }?.text
 
     if (tools) {
         ModalBottomSheet(
@@ -706,6 +708,11 @@ private fun TwinHarmonicBar(
                         Tool(Glyph.Down, "Close lyrics") { showLyrics = false }
                         PlayerArt(track, Modifier.size(42.dp), Edge)
                         TrackTitle(track, false, Modifier.weight(1f).padding(horizontal = 12.dp), marquee = true)
+                        if (!shareableLyric.isNullOrBlank()) {
+                            Tool(Glyph.Share, "Share lyrics card", tint = p.limeInk, size = 20.dp) {
+                                actions.shareLyricCard(track, shareableLyric)
+                            }
+                        }
                         Tool(Glyph.More, "Track options") { actions.options(track, null) }
                     }
                     LyricsPanel(lyrics, lyricsLoading, activeIndex, previewMs != null,
@@ -1019,8 +1026,16 @@ private fun TwinHarmonicBar(
                             Row(Modifier.fillMaxWidth().background(p.panelFill, EdgePill).padding(3.dp),
                                 horizontalArrangement = Arrangement.SpaceEvenly) {
                                 PlayerLink(Glyph.Lyrics, "Lyrics") { showLyrics = true }
+                                PlayerLink(
+                                    Glyph.Share,
+                                    "Card",
+                                    accent = !shareableLyric.isNullOrBlank(),
+                                ) {
+                                    if (!shareableLyric.isNullOrBlank()) actions.shareLyricCard(track, shareableLyric)
+                                    else showLyrics = true
+                                }
                                 PlayerLink(Glyph.Speed, "Tools") { tools = true }
-                                PlayerLink(Glyph.Queue, "Queue", queue)
+                                PlayerLink(Glyph.Queue, "Queue", onClick = queue)
                             }
 
                             val activeTools = listOfNotNull(
@@ -1267,13 +1282,14 @@ private fun LyricsPanel(
                         if (!shareableLine.isNullOrBlank()) {
                             Row(Modifier
                                 .clip(EdgePill)
-                                .background(p.panelFill)
+                                .background(p.lime.copy(alpha = if (p.dark) 0.16f else 0.24f))
+                                .border(0.8.dp, p.limeInk.copy(alpha = 0.36f), EdgePill)
                                 .clickable { onShareLine(shareableLine) }
                                 .padding(horizontal = 15.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                Symbol(Glyph.Share, tint = p.ink, size = 15.dp)
+                                Symbol(Glyph.Share, tint = p.limeInk, size = 15.dp)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Share card", color = p.ink, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                Text("Share card", color = p.limeInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             }
                         }
                     }
@@ -1325,13 +1341,25 @@ private fun LyricsPanel(
 }
 
 @Composable
-private fun RowScope.PlayerLink(icon: Glyph, text: String, onClick: () -> Unit) {
+private fun RowScope.PlayerLink(
+    icon: Glyph,
+    text: String,
+    accent: Boolean = false,
+    onClick: () -> Unit,
+) {
     Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(EdgePill).pressScale(onClick = onClick),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically) {
-        Symbol(icon, tint = O.sub, size = 18.dp)
-        Spacer(Modifier.width(6.dp))
-        Text(text, color = O.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Symbol(icon, tint = if (accent) O.limeInk else O.sub, size = 17.dp)
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text,
+            color = if (accent) O.limeInk else O.ink,
+            fontSize = 12.5.sp,
+            fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
