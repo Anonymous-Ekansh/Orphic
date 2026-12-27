@@ -49,6 +49,10 @@ internal enum class Scene(val label: String, val sky: Long, val horizon: Long, v
     Circuit("Workout", 0xff07404a, 0xff41c89d, 0xffcaff69, 0xff052626),
     Dusk("Romance", 0xff8f1b53, 0xfffa7194, 0xffffb9c0, 0xff460e32),
     City("Party", 0xff340c73, 0xffbe50c6, 0xfffc976d, 0xff170432),
+    Rainy("Rainy day", 0xff132238, 0xff466b8c, 0xffc7e4ff, 0xff0a1320),
+    Drive("Late drive", 0xff1b1033, 0xffa6345d, 0xffff9e7d, 0xff0d071b),
+    Sleep("Sleep", 0xff0b0e26, 0xff2d2f66, 0xffe2e8ff, 0xff060714),
+    Morning("Morning", 0xffd97f5c, 0xffffd59e, 0xfffff7d6, 0xff4f2c33),
 }
 
 // Paint one tiny print per scene. Nearest-neighbour scaling keeps the edges crisp.
@@ -104,6 +108,34 @@ private fun DrawScope.drawScene(scene: Scene) {
         Scene.Summit -> {
             for (i in 0..13) block(82 - i * 2, 6 + i, 2, 1, light.copy(alpha = (i + 1) / 14f))
         }
+        Scene.Rainy -> {
+            repeat(18) { i ->
+                val rx = (i * 19 + 7) % 94
+                val ry = (i * 11) % 36
+                block(rx, ry, 1, 5, light.copy(alpha = 0.55f))
+                block(rx - 1, ry + 5, 1, 4, light.copy(alpha = 0.35f))
+            }
+        }
+        Scene.Sleep -> {
+            circle(26, 15, 6, light.copy(alpha = 0.9f))
+            circle(29, 13, 5, lerp(sky, horizon, 0.25f))
+            repeat(12) { i ->
+                val sx = (i * 29 + 13) % 92
+                val sy = (i * 17 + 5) % 26
+                block(sx, sy, 2, 2, light.copy(alpha = if (i % 2 == 0) 0.85f else 0.45f))
+            }
+        }
+        Scene.Morning -> {
+            circle(48, 32, 14, light)
+            circle(48, 32, 10, Color(0xffffffff).copy(alpha = 0.65f))
+            repeat(6) { i ->
+                block(10 + i * 15, 16 + (i % 2) * 5, 12, 2, light.copy(alpha = 0.35f))
+            }
+        }
+        Scene.Drive -> {
+            circle(48, 28, 10, horizon)
+            circle(48, 29, 6, light)
+        }
         else -> {
             circle(68, 20, 12, light)
             if (scene == Scene.Circuit || scene == Scene.City) {
@@ -144,6 +176,20 @@ private fun DrawScope.drawScene(scene: Scene) {
                     block(84 + i / 2, 21 + i * i / 11, 2, 2, land)
                 }
             }
+        }
+        Scene.Drive -> {
+            for (y in 36..59) {
+                block(0, y, 96, 1, land)
+                val spread = ((y - 35) * 1.4f).roundToInt()
+                block(48 - spread, y, 2, 1, horizon.copy(alpha = 0.72f))
+                block(47 + spread, y, 2, 1, horizon.copy(alpha = 0.72f))
+                if (y % 4 < 2) block(47, y, 2, 1, light.copy(alpha = 0.85f))
+            }
+        }
+        Scene.Rainy -> repeat(14) { i ->
+            val h = 6 + (i * 13) % 16
+            block(i * 7, 45 - h, 6, h, land)
+            for (j in 0 until h / 4) block(i * 7 + 2, 43 - j * 4, 2, 1, light.copy(alpha = 0.7f))
         }
         else -> for (x in 0..95 step 5) {
             val base = 40 - x * 17 % 7

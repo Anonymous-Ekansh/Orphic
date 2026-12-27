@@ -236,6 +236,12 @@ fun Orphic(
                                                     search, browser.more, browser.open, browser.back,
                                                     state.current, { settings = true }, browser.retry, picks, retryPicks,
                                                     reselect, { replay = true }, { editingStep = OnboardingStep.Personalise },
+                                                    trending = home.feed.tracks,
+                                                    onQuickSearch = { query ->
+                                                        change { it.rememberedSearch(query) }
+                                                        search(query)
+                                                        navigate(Tab.Search)
+                                                    },
                                                 )
                                             }
                                             Tab.Library -> Library(

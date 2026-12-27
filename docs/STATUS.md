@@ -33,6 +33,26 @@ Design study used [YumaPlayer](https://github.com/MuwMx/YumaPlayer/tree/420ff4b)
 - Run `./gradlew :shared:jvmTest :app:assembleDebug` for deterministic checks and the debug build. The request-count tests cover the session, player, probe, Spotify handoff and cached stream invalidation.
 - For Android playback, build `:app:assembleDebugAndroidTest`. Install the debug and test APKs on an isolated emulator and run `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner`. The test uses a mock catalogue and a loopback HTTPS server with synthetic PCM. Only the test process trusts the temporary server certificate.
 
+### Results on 2026-12-27 (Home & Search redesign, Pixelify Sans headers, expanded moods & artists)
+
+- **Typography (`Design.kt`, `Library.kt`, `Discover.kt`):**
+  - Added optional `pixel: Boolean = false` to `Heading(...)` and enabled `Pixelify Sans` on the **Library** and **Search** screen headers.
+- **Search (`Discover.kt`, `BrowseArt.kt`):**
+  - Removed the **Playlists** filter tab from Search UI (`SearchBrowseFilters = Songs, Albums, Artists`; internal enum preserved for catalogue/import APIs).
+  - Added a **Suggestions** section on empty Search showing the top 5 live trending tracks (`#1 Trending`–`#3 Trending`) with one-tap playback.
+  - Expanded pixel-art **Moods** (`Scene`) from 6 → **10** original nearest-neighbour landscapes (`Rainy day`, `Late drive`, `Sleep`, `Morning`), adding trailing spacer padding for balanced 3-column tablet rows.
+  - Expanded **Try an artist** from 4 → **12** curated artists.
+- **Home (`Home.kt`, `Discover.kt`, `Orphic.kt`):**
+  - Trimmed **In rotation** to a tight curated **5 rows** (removing the dangling Load more button on Home).
+  - Added original discovery shelves: **Speed dial** (3×2 square artwork tile grid with bottom legibility scrim), **Moods & vibes** horizontal pixel-scene strip, **Rediscover favourites** shelf, and **Artists to explore** circular avatar strip — with zero-duplicate filtering across `Spotlight`, `Speed dial`, `Keep listening`, `Quick picks` (6 tracks), and `In rotation`.
+  - Wired `onQuickSearch` in `Orphic.kt` so tapping any mood or artist on Home jumps directly to Search with that query.
+- **Verification:**
+  - `./gradlew :shared:jvmTest :app:assembleDebug` (JDK 17 toolchain) → **BUILD SUCCESSFUL** (**68/68 deterministic tests passed**, 0 failed, 0 skipped).
+  - Cleanliness check: zero forbidden reference-app names across `shared/src`, `ui/src`, `app/src`.
+  - Visually inspected **Home** and **Search** live on **`7b9a9637` (`CPH2723`)** (upgraded `Speed dial` from cramped 2-column horizontal cards to a clean 3×2 square artwork grid after the first visual check).
+  - Installed in-place (`install -r` → `Success`, `360 ms`, zero `AndroidRuntime` errors; user data preserved).
+  - APK SHA-256: `53d7c878ed0b9b422b1de72c93de0c015f03af4342248c94dc547b95a6f50118`.
+
 ### Results on 2026-12-27 (Fix Spotify playlist import HTTP 403 via spclient extended-metadata)
 
 - **Diagnosis from `adb logcat`:** Authentication and `rootlist` succeeded, but tapping **Import** failed with `stage=spotify_playlist_gql http=403` because Pathfinder rejected the Android `client-token`.

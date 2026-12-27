@@ -145,6 +145,14 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
     }
 }
 
+private val SearchBrowseFilters = listOf(SearchFilter.Songs, SearchFilter.Albums, SearchFilter.Artists)
+
+private val SuggestedArtists = listOf(
+    "Arijit Singh", "The Weeknd", "Taylor Swift", "Diljit Dosanjh",
+    "SZA", "Kendrick Lamar", "Ed Sheeran", "Shreya Ghoshal",
+    "Billie Eilish", "Bad Bunny", "Tame Impala", "Pritam",
+)
+
 @Composable
 private fun SearchHeader(
     feed: Feed, search: (String) -> Unit, selectFilter: (SearchFilter) -> Unit,
@@ -169,7 +177,7 @@ private fun SearchHeader(
         AnimatedVisibility(!keyboard, enter = if (motion) expandVertically() + fadeIn() else EnterTransition.None,
             exit = if (motion) shrinkVertically() + fadeOut() else ExitTransition.None) {
             Row(Modifier.padding(top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Heading("Search", 32, Modifier.weight(1f))
+                Heading("Search", 32, Modifier.weight(1f), pixel = true)
                 Tool(Glyph.Gear, "Settings", action = settings)
             }
         }
@@ -218,8 +226,9 @@ private fun SearchHeader(
             }
         }
         if (feed.source != "Device") {
-            BrowseTabs(SearchFilter.entries.map { it.label }, feed.filter.label) { selected ->
-                selectFilter(SearchFilter.entries.first { it.label == selected })
+            val activeFilter = feed.filter.takeIf { it in SearchBrowseFilters } ?: SearchFilter.Songs
+            BrowseTabs(SearchBrowseFilters.map { it.label }, activeFilter.label) { selected ->
+                selectFilter(SearchBrowseFilters.first { it.label == selected })
             }
         }
         val online = feed.source ?: "YouTube and Spotify"
@@ -229,7 +238,13 @@ private fun SearchHeader(
 }
 
 @Composable
-private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
+private fun SearchStart(
+    filter: SearchFilter,
+    trending: List<Track>,
+    current: Track?,
+    onPlayTrending: (Track) -> Unit,
+    run: (String) -> Unit,
+) {
     val p = O
     val a = LocalActions.current
     val history = a.saved.searchHistory
@@ -263,7 +278,22 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
             Text(if (expanded) "Show less" else "All recent searches", color = p.limeInk)
         }
     }
-    if (filter == SearchFilter.Songs || filter == SearchFilter.Playlists) {
+    val topTrending = remember(trending) { trending.filter { it.availability == Availability.Stream }.take(5) }
+    if (filter == SearchFilter.Songs && topTrending.isNotEmpty()) {
+        Section("Suggestions")
+        Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+            topTrending.forEachIndexed { idx, track ->
+                TrackRow(
+                    track,
+                    track.sameAs(current),
+                    { onPlayTrending(track) },
+                    pos = segmentPos(idx, topTrending.size),
+                    status = if (idx < 3) "#${idx + 1} Trending" else null,
+                )
+            }
+        }
+    }
+    if (filter == SearchFilter.Songs || filter == SearchFilter.Albums) {
         Section("Find your mood")
         BoxWithConstraints {
             val columns = if (maxWidth > 500.dp) 3 else 2
@@ -277,7 +307,7 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                                     .pressScale(target = 0.965f) { run(scene.label + " music") }
                                     .clip(EdgeCover)
                                     .border(0.7.dp, Color.White.copy(alpha = 0.14f), EdgeCover)
-                                    .heightIn(min = 96.dp, max = 150.dp)
+                                    .heightIn(min = 96.dp, max = 140.dp)
                                     .aspectRatio(1.6f),
                             ) {
                                 Landscape(scene, Modifier.matchParentSize())
@@ -285,23 +315,24 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                                     Modifier.matchParentSize().background(
                                         Brush.verticalGradient(
                                             0f to Color.Transparent,
-                                            0.55f to Color.Transparent,
-                                            1f to Color.Black.copy(alpha = 0.45f),
+                                            0.52f to Color.Transparent,
+                                            1f to Color.Black.copy(alpha = 0.52f),
                                         )
                                     )
                                 )
                                 Text(scene.label, Modifier.align(Alignment.BottomStart).padding(13.dp),
-                                    color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                                    color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                        repeat(columns - scenes.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
         }
     }
     Section(if (filter == SearchFilter.Artists) "Try an artist" else "Explore genres")
-    val ideas = if (filter == SearchFilter.Artists) listOf("Arijit Singh", "Ed Sheeran", "SZA", "Bad Bunny")
-        else DiscoveryStyles
+    val ideas = if (filter == SearchFilter.Artists) SuggestedArtists else DiscoveryStyles
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ideas.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -331,6 +362,8 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
     openCollection: (MusicCollection) -> Unit, closeCollection: () -> Unit,
     current: Track?, settings: () -> Unit, refresh: () -> Unit,
     picks: Feed, retryPicks: () -> Unit, reselect: Int, replay: () -> Unit, preferences: () -> Unit,
+    trending: List<Track> = emptyList(),
+    onQuickSearch: (String) -> Unit = {},
 ) {
     val p = O
     val focus = LocalFocusManager.current
@@ -395,12 +428,29 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
             }
             .take(5).toList()
     }
+    val speedDial = remember(landing, recent, a.saved.favourites, feed.tracks, features) {
+        if (!landing) emptyList() else {
+            val skip = recent.take(4) + features
+            val freshPool = (a.saved.favourites + feed.tracks)
+                .filter { it.availability != Availability.MetadataOnly }
+                .filterNot { candidate -> skip.any { it.sameAs(candidate) } }
+                .distinctBy { it.provider to it.id }
+            (if (freshPool.size >= 6) freshPool else (a.saved.favourites + recent + feed.tracks)
+                .filter { it.availability != Availability.MetadataOnly }
+                .distinctBy { it.provider to it.id }
+            ).take(6)
+        }
+    }
     // Keep the playback queue in provider order while removing duplicate Home rows.
-    val remaining = remember(feed.tracks, features) {
-        if (features.isEmpty()) feed.tracks else feed.tracks.filterNot { t -> features.any { it.sameAs(t) } }
+    val remaining = remember(feed.tracks, features, speedDial) {
+        if (features.isEmpty() && speedDial.isEmpty()) feed.tracks
+        else feed.tracks.filterNot { t -> features.any { it.sameAs(t) } || speedDial.any { it.sameAs(t) } }
     }
     val quick = remember(remaining, landing) {
-        if (landing && remaining.size >= 6) remaining.take(9) else emptyList()
+        if (landing && remaining.size >= 6) remaining.take(6) else emptyList()
+    }
+    val rediscover = remember(landing, a.saved.favourites, recent) {
+        if (!landing) emptyList() else a.saved.favourites.filterNot { fav -> recent.any { it.sameAs(fav) } }.take(10)
     }
     val columns = (LocalWindowInfo.current.containerSize.width / LocalDensity.current.density / 162).toInt().coerceIn(2, 4)
     val margin = if (landing) 0.dp else Gut
@@ -434,7 +484,15 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                     }
                 }
             } else if (feed.query.isBlank() && feed.source != "Device") item(key = "browse") {
-                SearchStart(feed.filter) { query ->
+                SearchStart(
+                    filter = feed.filter.takeIf { it in SearchBrowseFilters } ?: SearchFilter.Songs,
+                    trending = trending,
+                    current = current,
+                    onPlayTrending = { track ->
+                        focus.clearFocus()
+                        a.engine.play(Playlist("Top trending", trending), track)
+                    },
+                ) { query ->
                     focus.clearFocus()
                     a.change { it.rememberedSearch(query) }
                     search(query)
@@ -454,6 +512,11 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                 }
             }
             if (landing) {
+                if (speedDial.size >= 4) item(key = "speedDial") {
+                    SpeedDialGrid(speedDial, current) { track ->
+                        a.engine.play(Playlist("Speed dial", speedDial), track)
+                    }
+                }
                 if (recent.isNotEmpty()) item(key = "recent") {
                     Box(Modifier.padding(horizontal = Gut)) { Section("Keep listening") }
                     val pairs = remember(recent) { recent.chunked(2) }
@@ -472,7 +535,13 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                         }
                     }
                 }
-                if (feed.tracks.isEmpty() && !feed.loading && a.saved.favourites.isNotEmpty()) item(key = "saved") {
+                if (feed.tracks.isNotEmpty()) item(key = "moods") {
+                    MoodStrip(onQuickSearch)
+                }
+                if (rediscover.isNotEmpty()) item(key = "rediscover") {
+                    Box(Modifier.padding(horizontal = Gut)) { Section("Rediscover favourites") }
+                    Shelf(rediscover, current) { a.engine.play(Playlist("Favourites", rediscover), it) }
+                } else if (feed.tracks.isEmpty() && !feed.loading && a.saved.favourites.isNotEmpty()) item(key = "saved") {
                     val favourites = a.saved.favourites
                     Box(Modifier.padding(horizontal = Gut)) { Section("Favourites") }
                     Shelf(favourites, current) { a.engine.play(Playlist("Favourites", favourites), it) }
@@ -493,6 +562,9 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                 }
                 if (quick.isNotEmpty()) item(key = "quick") {
                     QuickPicks(quick, current, ::play)
+                }
+                if (feed.tracks.isNotEmpty()) item(key = "artistsExplore") {
+                    ArtistSpotlightRow(feed.tracks + a.saved.favourites, onQuickSearch)
                 }
                 if (feed.collections.isNotEmpty()) item(key = "collections") {
                     Column {
@@ -569,7 +641,7 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                     Spacer(Modifier.height(8.dp))
                 }
             }
-            val rows = remaining.drop(quick.size)
+            val rows = if (landing) remaining.drop(quick.size).take(5) else remaining.drop(quick.size)
             if (landing && rows.isNotEmpty()) item { Box(Modifier.padding(horizontal = Gut)) { Section("In rotation") } }
             itemsIndexed(rows, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
                 Box(Modifier.then(if (motion) Modifier.animateItem(fadeInSpec = tween(160),
@@ -578,7 +650,7 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                 }
                 if (idx < rows.lastIndex) Spacer(Modifier.height(SegmentGap))
             }
-            if (feed.next.isNotEmpty()) item {
+            if (!landing && feed.next.isNotEmpty()) item {
                 Box(Modifier.fillMaxWidth().padding(top = 14.dp), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier

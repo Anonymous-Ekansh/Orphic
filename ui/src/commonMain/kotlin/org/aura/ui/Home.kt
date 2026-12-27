@@ -175,3 +175,163 @@ internal fun QuickPicks(tracks: List<Track>, current: Track?, play: (Track) -> U
         }
     }
 }
+
+@Composable
+internal fun SpeedDialGrid(tracks: List<Track>, current: Track?, play: (Track) -> Unit) {
+    val p = O
+    val items = remember(tracks) { tracks.distinctBy { it.provider to it.id }.take(6) }
+    if (items.size < 3) return
+    Column(Modifier.padding(horizontal = Gut)) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Heading("Speed dial", 22, Modifier.weight(1f))
+            Caption("${items.size} picks", p.sub, tabular = true)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            items.chunked(3).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    row.forEach { track ->
+                        val active = track.sameAs(current)
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .pressScale(target = 0.95f, onClickLabel = "Play ${track.title}") { play(track) }
+                                .clip(EdgeCover)
+                                .border(
+                                    if (active) 1.5.dp else 0.7.dp,
+                                    if (active) p.limeInk else p.hairlineStrong,
+                                    EdgeCover,
+                                ),
+                        ) {
+                            Cover(track, Modifier.matchParentSize(), EdgeCover)
+                            Box(
+                                Modifier.matchParentSize().background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        0.48f to Color.Transparent,
+                                        1f to Color.Black.copy(alpha = 0.72f),
+                                    ),
+                                ),
+                            )
+                            if (active) {
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).padding(7.dp)
+                                        .size(22.dp).clip(RoundedCornerShape(50))
+                                        .background(p.lime),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Symbol(Glyph.Bars, "Playing", p.onLime, 13.dp)
+                                }
+                            }
+                            Text(
+                                track.title,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 8.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MoodStrip(onMood: (String) -> Unit) {
+    Column {
+        Box(Modifier.padding(horizontal = Gut)) { Section("Moods & vibes") }
+        androidx.compose.foundation.lazy.LazyRow(
+            contentPadding = PaddingValues(horizontal = Gut),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(Scene.entries.size, key = { Scene.entries[it].name }) { idx ->
+                val scene = Scene.entries[idx]
+                Box(
+                    Modifier
+                        .width(126.dp)
+                        .height(78.dp)
+                        .pressScale(target = 0.955f) { onMood(scene.label + " music") }
+                        .clip(EdgeCover)
+                        .border(0.7.dp, Color.White.copy(alpha = 0.14f), EdgeCover),
+                ) {
+                    Landscape(scene, Modifier.matchParentSize())
+                    Box(
+                        Modifier.matchParentSize().background(
+                            Brush.verticalGradient(
+                                0f to Color.Transparent,
+                                0.48f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.56f),
+                            ),
+                        ),
+                    )
+                    Text(
+                        scene.label,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 9.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ArtistSpotlightRow(tracks: List<Track>, onArtist: (String) -> Unit) {
+    val p = O
+    val artists = remember(tracks) {
+        tracks.asSequence()
+            .filter { it.artist.name.isNotBlank() && it.artist.name != "YouTube" && it.artist.name != "Spotify" }
+            .map { it.artist.name.substringBefore(",").trim() to it.artwork }
+            .filter { it.first.length in 2..28 }
+            .distinctBy { it.first.lowercase() }
+            .take(10)
+            .toList()
+    }
+    if (artists.size < 3) return
+    Column {
+        Box(Modifier.padding(horizontal = Gut)) { Section("Artists to explore") }
+        androidx.compose.foundation.lazy.LazyRow(
+            contentPadding = PaddingValues(horizontal = Gut),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(artists.size, key = { artists[it].first.lowercase() }) { idx ->
+                val (name, art) = artists[idx]
+                Column(
+                    Modifier.width(88.dp).pressScale(target = 0.94f) { onArtist(name) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier
+                            .size(82.dp)
+                            .clip(RoundedCornerShape(50))
+                            .border(0.7.dp, p.hairlineStrong, RoundedCornerShape(50)),
+                    ) {
+                        Sleeve(art, name, Modifier.matchParentSize(), RoundedCornerShape(50))
+                    }
+                    Text(
+                        name,
+                        color = p.ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 7.dp),
+                    )
+                }
+            }
+        }
+    }
+}

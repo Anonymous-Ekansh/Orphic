@@ -316,12 +316,13 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
     }
 }
 
-@Composable internal fun Heading(text: String, size: Int = 27, modifier: Modifier = Modifier) {
+@Composable internal fun Heading(text: String, size: Int = 27, modifier: Modifier = Modifier, pixel: Boolean = false) {
     Text(
         text,
         modifier.semantics { heading() },
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.022f * size).sp,
+        fontFamily = if (pixel) FontFamily(Font(Res.font.pixelifysans)) else null,
+        fontWeight = if (pixel) FontWeight.Bold else FontWeight.SemiBold,
+        letterSpacing = if (pixel) 0.4.sp else (-0.022f * size).sp,
         color = O.ink,
         fontSize = size.sp,
         lineHeight = (size + 4).sp,

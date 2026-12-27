@@ -576,7 +576,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
         Row(Modifier.fillMaxWidth().padding(start = if (root) Gut else 6.dp, end = 10.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             if (root) {
-                Heading("Library", 32, Modifier.weight(1f))
+                Heading("Library", 32, Modifier.weight(1f), pixel = true)
                 Tool(Glyph.Queue, "Queue", action = queue)
                 Tool(Glyph.Gear, "Settings", action = settings)
             } else {
