@@ -218,3 +218,5 @@ See [design notes and research](AFTER_HOURS.md) for the visual system, artwork a
 This direction supersedes the rooftop and full-bleed layouts. The user requested build only, with testing reserved for their device. Design references and rationale are in [Covers](COVERS.md).
 
 - New type scale, light and dark surfaces, sliding navigation highlight and floating dock.
+
+- Replaced full bleed with a square cover, adaptive two-pane player, floating mini-player, and continuous scrubbing that respects cancellation. Android debug assembly succeeded.
