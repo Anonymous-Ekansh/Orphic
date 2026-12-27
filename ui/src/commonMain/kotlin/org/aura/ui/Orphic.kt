@@ -120,8 +120,8 @@ fun Orphic(
     val bottomClearance = when {
         ime -> 18.dp
         settings -> if (hasMini) 96.dp else 28.dp
-        hasMini -> 156.dp
-        else -> 88.dp
+        hasMini -> 168.dp
+        else -> 96.dp
     }
     val effectiveMotion = motionAllowed && listening.motionMode == MotionMode.System
     BackHandler(full || settings || feed.heading != null || tab != Tab.Home) {
@@ -149,21 +149,6 @@ fun Orphic(
                 return@CompositionLocalProvider
             }
             Box(Modifier.fillMaxSize().background(p.bg)) {
-                // Restrained static ambient top glow (zero particle animation / zero snow)
-                if (listening.ambientGlow && listening.themeMode != ThemeMode.Amoled) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(340.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color(0xff8274ff).copy(alpha = if (p.dark) 0.09f else 0.10f),
-                                    0.45f to p.raised.copy(alpha = if (p.dark) 0.18f else 0.35f),
-                                    1f to Color.Transparent,
-                                )
-                            )
-                    )
-                }
                 SharedTransitionLayout(Modifier.safeDrawingPadding().imePadding().widthIn(max = 760.dp).fillMaxSize().align(Alignment.TopCenter)) {
                     AnimatedContent(
                         targetState = full,
@@ -217,8 +202,8 @@ fun Orphic(
                                         Modifier
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
-                                            .background(p.bg)
-                                            .padding(top = if (hasMini) 8.dp else 0.dp, bottom = 3.dp),
+                                            .background(Brush.verticalGradient(0f to Color.Transparent, .65f to p.bg.copy(alpha = .86f), 1f to p.bg))
+                                            .padding(top = 14.dp, bottom = 9.dp),
                                     ) {
                                         Column(
                                             Modifier.fillMaxWidth(),
@@ -231,7 +216,7 @@ fun Orphic(
                                                 if (message != null) dismiss else engine::toggle,
                                             )
                                             MiniPlayer(state, engine, cover) { expanded = true }
-                                            if (hasMini) Spacer(Modifier.height(4.dp))
+                                            if (hasMini && !settings) Spacer(Modifier.height(8.dp))
                                             if (!settings) NavigationStrip(
                                                 selected = tab,
                                                 onSelect = ::navigate,
@@ -273,14 +258,18 @@ private fun NavigationStrip(selected: Tab, onSelect: (Tab) -> Unit) {
     val navigate by rememberUpdatedState(onSelect)
     Row(
         Modifier
-            .fillMaxWidth()
+            .padding(horizontal = 22.dp)
+            .widthIn(max = 380.dp).fillMaxWidth()
+            .dockSurface(elevation = 12.dp)
+            .padding(5.dp)
             .drawBehind {
                 val width = size.width / Tab.entries.size
-                val center = width * (position + 0.5f)
-                val unit = 3.dp.toPx()
-                drawRect(p.hairline, size = Size(size.width, 1f))
-                drawRect(p.limeInk, Offset(center - 4 * unit, 0f), Size(8 * unit, unit))
-                drawRect(p.limeInk, Offset(center - 2 * unit, unit), Size(4 * unit, unit))
+                val radius = CornerRadius(size.height / 2)
+                val left = position * width
+                drawRoundRect(p.ink.copy(alpha = if (p.dark) .11f else .08f),
+                    Offset(left, 0f), Size(width, size.height), radius)
+                drawRoundRect(p.hairline, Offset(left, .5f), Size(width, size.height - 1f), radius,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
             }
             .pointerInput(rtl) {
                 detectHorizontalDragGestures(
@@ -309,14 +298,14 @@ private fun NavigationStrip(selected: Tab, onSelect: (Tab) -> Unit) {
                     .weight(1f)
                     .clip(RoundedCornerShape(22.dp))
                     .selectable(isSelected, role = Role.Tab) { onSelect(item) }
-                    .padding(top = 12.dp, bottom = 6.dp),
+                    .padding(vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Symbol(item.icon, tint = tint, size = 22.dp)
                 Text(
                     item.name,
                     color = tint,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     lineHeight = 14.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                     modifier = Modifier.padding(top = 2.dp),

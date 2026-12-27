@@ -212,3 +212,9 @@ See [design notes and research](AFTER_HOURS.md) for the visual system, artwork a
 - Added original pixel marks for six mood searches, a compact colour-coded library index and settings art. Gradle checks passed.
 
 - Reduced the ambient blur texture to a quarter of each dimension and removed the duplicate artwork mask. Debug APK assembled. Visual review, device testing and frame profiling remain pending at user request.
+
+## Cover-first redesign
+
+This direction supersedes the rooftop and full-bleed layouts. The user requested build only, with testing reserved for their device. Design references and rationale are in [Covers](COVERS.md).
+
+- New type scale, light and dark surfaces, sliding navigation highlight and floating dock.
