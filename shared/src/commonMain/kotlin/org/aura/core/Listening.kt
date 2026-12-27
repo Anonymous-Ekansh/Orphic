@@ -110,11 +110,28 @@ data class Listening(
     fun removeSearch(query: String) = copy(
         searchHistory = searchHistory.filterNot { it.equals(query, ignoreCase = true) }
     )
-    fun renamePlaylist(oldName: String, newName: String): Listening {
+    fun renamePlaylist(oldName: String, newName: String): Listening =
+        updatePlaylist(oldName, newName, playlists.find { it.name == oldName }?.description)
+
+    fun updatePlaylist(oldName: String, newName: String, description: String?): Listening {
         val trimmed = newName.trim()
-        if (trimmed.isBlank() || trimmed == oldName) return this
-        if (playlists.any { it.name.equals(trimmed, ignoreCase = false) }) return this
-        return copy(playlists = playlists.map { if (it.name == oldName) it.copy(name = trimmed) else it })
+        if (trimmed.isBlank()) return this
+        if (trimmed != oldName && playlists.any { it.name.equals(trimmed, ignoreCase = false) }) return this
+        val cleanDesc = description?.trim()?.take(160)?.ifEmpty { null }
+        return copy(
+            playlists = playlists.map {
+                if (it.name == oldName) it.copy(name = trimmed, description = cleanDesc) else it
+            },
+        )
+    }
+
+    fun moveTrackInPlaylist(name: String, from: Int, to: Int): Listening {
+        val pl = playlists.find { it.name == name } ?: return this
+        if (from == to || from !in pl.tracks.indices || to !in pl.tracks.indices) return this
+        val mutable = pl.tracks.toMutableList()
+        val moved = mutable.removeAt(from)
+        mutable.add(to, moved)
+        return copy(playlists = playlists.map { if (it.name == name) it.copy(tracks = mutable) else it })
     }
     fun saveQueueAsPlaylist(name: String, tracks: List<Track>): Listening {
         val trimmed = name.trim()

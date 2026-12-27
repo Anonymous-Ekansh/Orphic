@@ -108,6 +108,7 @@ fun Orphic(
     onResolveImportConflict: (PlaylistMergeMode) -> Unit = {},
     onDismissImportConflict: () -> Unit = {},
     onClearImportError: () -> Unit = {},
+    onSyncPlaylist: (Playlist) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var reselect by remember { mutableIntStateOf(0) }
@@ -249,6 +250,7 @@ fun Orphic(
                                             Tab.Library -> Library(
                                                 library, state.current, add, more, { settings = true }, { queue = true },
                                                 openImport = { onClearImportError(); showImport = true },
+                                                onSyncPlaylist = onSyncPlaylist,
                                                 reselect = reselect,
                                             )
                                         }

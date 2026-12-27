@@ -168,6 +168,7 @@ class MainActivity : ComponentActivity() {
                 onResolveImportConflict = model::resolveImportConflict,
                 onDismissImportConflict = model::dismissImportConflict,
                 onClearImportError = model::clearImportError,
+                onSyncPlaylist = model::syncPlaylist,
             )
             OrphicOpening(ready = profileReady, animate = motionAllowed && listening.motionMode == MotionMode.System,
                 freshLaunch = freshLaunch, windowReady = windowReady)
@@ -213,6 +214,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val lyricsCache by inject<LyricsDiskCache>()
     private val youtube by inject<YouTubeProvider>()
     private val spotify by inject<SpotifyProvider>()
+    private val homeCache by inject<HomeFeedCache>()
     private val authStore by inject<AuthStore>()
     private val ytLibrary by inject<YouTubeLibraryClient>()
     private val spotifyAuthStore by inject<SpotifyAuthStore>()
@@ -323,10 +325,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun resolveImportConflict(mode: PlaylistMergeMode) {
         val pending = importState.value.pendingConflict ?: return
         importState.value = importState.value.copy(pendingConflict = null)
-        commitImportedPlaylist(pending.title, pending.incoming, mode)
+        commitImportedPlaylist(pending.title, pending.incoming, mode, pending.source, pending.sourceId)
     }
 
-    private fun handleImportedTracks(title: String, tracks: List<Track>) {
+    private fun handleImportedTracks(title: String, tracks: List<Track>, source: String? = null, sourceId: String? = null) {
         if (tracks.isEmpty()) {
             importState.value = importState.value.copy(busy = false, error = "No importable tracks were found.")
             return
@@ -337,25 +339,92 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             importState.value = importState.value.copy(
                 busy = false,
                 error = null,
-                pendingConflict = PendingImportConflict(cleanName, tracks.size, tracks),
+                pendingConflict = PendingImportConflict(cleanName, tracks.size, tracks, source, sourceId),
             )
         } else {
             importState.value = importState.value.copy(busy = false, error = null)
-            commitImportedPlaylist(cleanName, tracks, PlaylistMergeMode.Merge)
+            commitImportedPlaylist(cleanName, tracks, PlaylistMergeMode.Merge, source, sourceId)
         }
     }
 
-    private fun commitImportedPlaylist(title: String, tracks: List<Track>, mode: PlaylistMergeMode) {
+    private fun commitImportedPlaylist(
+        title: String,
+        tracks: List<Track>,
+        mode: PlaylistMergeMode,
+        source: String? = null,
+        sourceId: String? = null,
+    ) {
         var resultName = PlaylistImportMerger.cleanTitle(title)
         var resultCount = tracks.size
         change { current ->
-            val (next, saved) = PlaylistImportMerger.apply(current, title, tracks, mode)
+            val (next, saved) = PlaylistImportMerger.apply(current, title, tracks, mode, source, sourceId)
             resultName = saved.name
             resultCount = saved.tracks.size
             next
         }
         message.value = "Imported “$resultName” ($resultCount tracks)."
         importState.value = importState.value.copy(status = "Imported “$resultName” ($resultCount tracks).", error = null)
+    }
+
+    /** Pulls newly added tracks for any imported playlist using its saved source reference. */
+    fun syncPlaylist(playlist: Playlist) {
+        val src = playlist.source ?: return
+        val srcId = playlist.sourceId ?: return
+        message.value = "Syncing “${playlist.name}”…"
+        viewModelScope.launch {
+            try {
+                val tracks = when (src) {
+                    "YouTubeMusic" -> {
+                        val session = withContext(Dispatchers.IO) { authStore.load() }
+                            ?: error("Sign in to YouTube Music to sync.")
+                        withContext(Dispatchers.IO) { ytLibrary.fetchPlaylistTracks(session, srcId) }
+                    }
+                    "SpotifyAccount" -> {
+                        val session = withContext(Dispatchers.IO) { spotifyAuthStore.load() }
+                            ?: error("Sign in to Spotify to sync.")
+                        val (fresh, loaded) = withContext(Dispatchers.IO) { spotifyConnect.fetchPlaylistTracks(session, srcId) }
+                        if (fresh != session) withContext(Dispatchers.IO) { spotifyAuthStore.save(fresh) }
+                        loaded
+                    }
+                    "SpotifyLink" -> withContext(Dispatchers.IO) {
+                        val collection = MusicCollection(srcId, spotify.name, CollectionKind.Playlist, playlist.name, url = srcId)
+                        val loaded = LinkedHashMap<String, Track>()
+                        var offset: Int? = 0
+                        var pages = 0
+                        while (offset != null && pages < 20 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
+                            val page = spotify.collection(collection, offset)
+                            page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
+                            offset = page.next
+                            pages++
+                        }
+                        loaded.values.toList()
+                    }
+                    "YouTubeLink" -> withContext(Dispatchers.IO) {
+                        val collection = MusicCollection(srcId, youtube.name, CollectionKind.Playlist, playlist.name, url = srcId)
+                        val loaded = LinkedHashMap<String, Track>()
+                        var offset: Int? = 0
+                        var pages = 0
+                        while (offset != null && pages < 10 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
+                            val page = youtube.collection(collection, offset)
+                            page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
+                            offset = page.next
+                            pages++
+                        }
+                        loaded.values.toList()
+                    }
+                    else -> emptyList()
+                }
+                if (tracks.isEmpty()) {
+                    message.value = "No tracks returned while syncing “${playlist.name}”."
+                    return@launch
+                }
+                commitImportedPlaylist(playlist.name, tracks, PlaylistMergeMode.Merge, src, srcId)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                message.value = (error as? ProviderFailureException)?.message ?: "Couldn’t sync “${playlist.name}”."
+            }
+        }
     }
 
     fun loadYouTubePlaylists() {
@@ -430,7 +499,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         loaded
                     }
                 }
-                handleImportedTracks(summary.title, tracks)
+                val sourceKey = if (summary.source == RemotePlaylistSource.YouTubeMusic) "YouTubeMusic" else "SpotifyAccount"
+                handleImportedTracks(summary.title, tracks, sourceKey, summary.id)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -499,7 +569,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         }
                     }
                 }
-                handleImportedTracks(title, tracks)
+                val srcKey = when {
+                    parsed.source == RemotePlaylistSource.Spotify && parsed.kind == CollectionKind.Playlist -> "SpotifyLink"
+                    parsed.source == RemotePlaylistSource.YouTubeMusic -> "YouTubeLink"
+                    else -> null
+                }
+                handleImportedTracks(title, tracks, srcKey, srcKey?.let { parsed.canonicalUrl })
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -714,6 +789,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 if (track != null) change { it.heard(track) }
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            val cached = homeCache.load()
+            if (cached != null && discovery.feed.value.tracks.isEmpty()) {
+                discovery.feed.value = cached
+            }
+        }
         discovery.search("")
         observeNowPlaying()
         reloadAuth()
@@ -886,10 +967,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             feed.value = (previous ?: Feed(query, filter = filter, source = source)).copy(loading = true)
             searching = viewModelScope.launch {
                 if (query.isNotBlank() && previous == null) delay(350)
-                feed.value = withContext(Dispatchers.IO) {
+                val loaded = withContext(Dispatchers.IO) {
                     catalogue.load(query, previous, source, filter) { partial ->
                         withContext(Dispatchers.Main.immediate) { feed.value = partial }
                     }
+                }
+                feed.value = loaded
+                if (this@Browser === discovery && query.isBlank() && source == null && filter == SearchFilter.Songs && loaded.tracks.isNotEmpty()) {
+                    withContext(Dispatchers.IO) { homeCache.save(loaded) }
                 }
             }
         }

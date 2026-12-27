@@ -93,23 +93,72 @@ import kotlinx.coroutines.launch
 ) {
     val p = O
     val actions = LocalActions.current
+    val motion = LocalMotion.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val playable = track.availability != Availability.MetadataOnly
+    val canSwipeQueue = playable && remove == null
+    val swipeOffset = remember { Animatable(0f) }
     val rowClick: () -> Unit = if (playable) play else ({ actions.options(track, playlist) })
-    Row(
+    Box(
         Modifier
             .fillMaxWidth()
-            .pressScale(
-                target = 0.98f,
-                onClickLabel = if (playable) "Play ${track.title}" else "Details for ${track.title}",
-                onClick = rowClick,
-            )
-            .then(
-                if (active && highlightSurface) Modifier.surfacePanel(pos, active = true)
-                else Modifier.clip(segmentShape(pos))
-            )
-            .padding(start = if (active && highlightSurface) 8.dp else 0.dp, end = if (active && highlightSurface) 4.dp else 0.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .clip(segmentShape(pos)),
     ) {
+        if (canSwipeQueue && swipeOffset.value > 8f) {
+            Row(
+                Modifier
+                    .matchParentSize()
+                    .background(p.lime.copy(alpha = (swipeOffset.value / 140f).coerceIn(0.16f, 0.34f)))
+                    .padding(start = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Symbol(Glyph.Queue, tint = p.limeInk, size = 18.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("Queue", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = swipeOffset.value }
+                .then(
+                    if (!canSwipeQueue) Modifier else Modifier.pointerInput(track.provider, track.id) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                if (swipeOffset.value >= 64.dp.toPx()) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    actions.engine.append(track)
+                                }
+                                scope.launch {
+                                    if (motion) swipeOffset.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 460f))
+                                    else swipeOffset.snapTo(0f)
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch { swipeOffset.snapTo(0f) }
+                            },
+                        ) { change, delta ->
+                            val next = (swipeOffset.value + delta).coerceIn(0f, 110.dp.toPx())
+                            if (next > 0f || swipeOffset.value > 0f) {
+                                change.consume()
+                                scope.launch { swipeOffset.snapTo(next) }
+                            }
+                        }
+                    },
+                )
+                .pressScale(
+                    target = 0.98f,
+                    onClickLabel = if (playable) "Play ${track.title}" else "Details for ${track.title}",
+                    onClick = rowClick,
+                )
+                .then(
+                    if (active && highlightSurface) Modifier.surfacePanel(pos, active = true)
+                    else Modifier.clip(segmentShape(pos))
+                )
+                .padding(start = if (active && highlightSurface) 8.dp else 0.dp, end = if (active && highlightSurface) 4.dp else 0.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         Box(contentAlignment = Alignment.Center) {
             Cover(track, Modifier.size(50.dp), shape = RoundedCornerShape(11.dp))
             if (active) Box(
@@ -141,6 +190,7 @@ import kotlinx.coroutines.launch
         if (track.durationMs > 0 && remove == null) Label(clock(track.durationMs), p.sub, Modifier.padding(end = 2.dp), tabular = true)
         if (remove != null) Tool(Glyph.Remove, "Remove ${track.title} from queue", p.sub, 19.dp, action = remove)
         else Tool(Glyph.More, "Options for ${track.title}", p.sub, 20.dp) { actions.options(track, playlist) }
+        }
     }
 }
 
@@ -263,7 +313,17 @@ import kotlinx.coroutines.launch
                         add(Triple(Glyph.Queue, "Add to queue") { a.engine.append(track); close() })
                         add(Triple(Glyph.Add, "Add to playlist") { choosing = true })
                     }
-                    if (origin != null) add(Triple(Glyph.Remove, "Remove from playlist") { a.change { it.remove(track, origin) }; close() })
+                    if (origin != null) {
+                        val pl = a.saved.playlists.find { it.name == origin }
+                        val idx = pl?.tracks?.indexOfFirst(track::sameAs) ?: -1
+                        if (pl != null && idx > 0) {
+                            add(Triple(Glyph.Up, "Move up in playlist") { a.change { it.moveTrackInPlaylist(origin, idx, idx - 1) }; close() })
+                        }
+                        if (pl != null && idx in 0 until pl.tracks.lastIndex) {
+                            add(Triple(Glyph.Down, "Move down in playlist") { a.change { it.moveTrackInPlaylist(origin, idx, idx + 1) }; close() })
+                        }
+                        add(Triple(Glyph.Remove, "Remove from playlist") { a.change { it.remove(track, origin) }; close() })
+                    }
                     if (track.provider == "Device") {
                         val queued = state.queue.any(track::sameAs)
                         add(
@@ -417,6 +477,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
     settings: () -> Unit,
     queue: () -> Unit,
     openImport: () -> Unit = {},
+    onSyncPlaylist: (Playlist) -> Unit = {},
     reselect: Int,
 ) {
     val p = O
@@ -456,38 +517,55 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
     var confirm by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
+    var renameDesc by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     BackHandler(!root, ::backToLibrary)
     if (renaming && list != null) {
         val trimmed = renameText.trim()
-        val valid = trimmed.isNotEmpty() && trimmed != list.name && a.saved.playlists.none { it.name == trimmed }
+        val valid = trimmed.isNotEmpty() && (trimmed == list.name || a.saved.playlists.none { it.name == trimmed })
         AlertDialog(
             { renaming = false },
             containerColor = p.sheetBg,
             titleContentColor = p.ink,
             textContentColor = p.sub,
-            title = { Heading("Rename playlist", 22) },
+            title = { Heading("Edit playlist", 22) },
             text = {
-                OutlinedTextField(
-                    renameText,
-                    { renameText = it.take(60) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    placeholder = { Text("Playlist name", color = p.sub) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = p.limeInk,
-                        unfocusedBorderColor = p.hairlineStrong,
-                        focusedTextColor = p.ink,
-                        unfocusedTextColor = p.ink,
-                        cursorColor = p.limeInk,
-                    ),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        renameText,
+                        { renameText = it.take(60) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        placeholder = { Text("Playlist name", color = p.sub) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = p.limeInk,
+                            unfocusedBorderColor = p.hairlineStrong,
+                            focusedTextColor = p.ink,
+                            unfocusedTextColor = p.ink,
+                            cursorColor = p.limeInk,
+                        ),
+                    )
+                    OutlinedTextField(
+                        renameDesc,
+                        { renameDesc = it.take(160) },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        placeholder = { Text("Description (optional)", color = p.sub) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = p.limeInk,
+                            unfocusedBorderColor = p.hairlineStrong,
+                            focusedTextColor = p.ink,
+                            unfocusedTextColor = p.ink,
+                            cursorColor = p.limeInk,
+                        ),
+                    )
+                }
             },
             shape = RoundedCornerShape(22.dp),
             confirmButton = {
                 TextButton({
-                    a.change { it.renamePlaylist(list.name, trimmed) }
+                    a.change { it.updatePlaylist(list.name, trimmed, renameDesc) }
                     opened = trimmed
                     renaming = false
                 }, enabled = valid) {
@@ -588,8 +666,12 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                     else -> section
                 }, 23, Modifier.weight(1f))
                 if (list != null) {
-                    Tool(Glyph.Edit, "Rename playlist", p.ink, 19.dp) {
+                    if (list.source != null && list.sourceId != null) {
+                        Tool(Glyph.History, "Sync playlist", p.limeInk, 19.dp) { onSyncPlaylist(list) }
+                    }
+                    Tool(Glyph.Edit, "Edit playlist", p.ink, 19.dp) {
                         renameText = list.name
+                        renameDesc = list.description.orEmpty()
                         renaming = true
                     }
                     Tool(Glyph.Trash, "Delete playlist", p.sub, 19.dp) { confirm = true }
@@ -622,7 +704,11 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                 item {
                     val detail = list?.name ?: group
                     if (detail != null) {
-                        CollectionHero(detail, tracks.firstOrNull()?.artwork, plural(tracks.size, "track"), section == "Artists", list)
+                        val heroMeta = listOfNotNull(
+                            list?.description?.takeIf { it.isNotBlank() },
+                            plural(tracks.size, "track"),
+                        ).joinToString(" · ")
+                        CollectionHero(detail, tracks.firstOrNull()?.artwork, heroMeta, section == "Artists", list)
                     }
                     if (section == "Playlists" && list == null && a.saved.playlists.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {

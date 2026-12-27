@@ -60,7 +60,13 @@ interface MusicProvider {
 interface RecommendationProvider { suspend fun related(track: Track): List<Track> }
 
 @kotlinx.serialization.Serializable
-data class Playlist(val name: String, val tracks: List<Track>)
+data class Playlist(
+    val name: String,
+    val tracks: List<Track>,
+    val description: String? = null,
+    val source: String? = null,
+    val sourceId: String? = null,
+)
 data class Page(val tracks: List<Track> = emptyList(), val collections: List<MusicCollection> = emptyList(), val next: Int? = null, val notice: String? = null)
 
 fun List<Track>.page(query: String, offset: Int, limit: Int = 24): Page {

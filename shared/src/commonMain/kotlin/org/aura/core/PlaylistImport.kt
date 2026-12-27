@@ -138,6 +138,8 @@ object PlaylistImportMerger {
         title: String,
         incoming: List<Track>,
         mode: PlaylistMergeMode = PlaylistMergeMode.Merge,
+        source: String? = null,
+        sourceId: String? = null,
     ): Pair<Listening, Playlist> {
         val deduped = incoming
             .distinctBy { "${it.provider}:${it.id}" }
@@ -147,16 +149,24 @@ object PlaylistImportMerger {
 
         if (existing == null || mode == PlaylistMergeMode.Copy) {
             val finalName = if (existing == null) cleanName else uniqueCopyName(cleanName, current.playlists)
-            val created = Playlist(finalName, deduped)
+            val created = Playlist(finalName, deduped, source = source, sourceId = sourceId)
             return current.copy(playlists = current.playlists + created) to created
         }
 
         val updated = when (mode) {
-            PlaylistMergeMode.Replace -> existing.copy(tracks = deduped)
+            PlaylistMergeMode.Replace -> existing.copy(
+                tracks = deduped,
+                source = source ?: existing.source,
+                sourceId = sourceId ?: existing.sourceId,
+            )
             PlaylistMergeMode.Merge -> {
                 val seen = existing.tracks.map { "${it.provider}:${it.id}" }.toHashSet()
                 val added = deduped.filter { seen.add("${it.provider}:${it.id}") }
-                existing.copy(tracks = (existing.tracks + added).take(MAX_IMPORT_TRACKS))
+                existing.copy(
+                    tracks = (existing.tracks + added).take(MAX_IMPORT_TRACKS),
+                    source = source ?: existing.source,
+                    sourceId = sourceId ?: existing.sourceId,
+                )
             }
             PlaylistMergeMode.Copy -> error("Handled above")
         }

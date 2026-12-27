@@ -157,6 +157,7 @@ private val SuggestedArtists = listOf(
 private fun SearchHeader(
     feed: Feed, search: (String) -> Unit, selectFilter: (SearchFilter) -> Unit,
     sources: () -> Unit, settings: () -> Unit, takeFocus: Boolean, focused: () -> Unit,
+    trending: List<Track> = emptyList(),
 ) {
     val p = O
     val actions = LocalActions.current
@@ -234,6 +235,39 @@ private fun SearchHeader(
         val online = feed.source ?: "YouTube and Spotify"
         Text(if (online == "Device") "Search stays on this device." else "Search terms go to $online.",
             color = p.sub, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 9.dp))
+        if (editing && feed.query.isNotBlank() && feed.source != "Device") {
+            val q = feed.query.trim().lowercase()
+            val hints = remember(q, actions.saved.searchHistory, trending) {
+                (actions.saved.searchHistory.filter { it.lowercase().contains(q) && !it.equals(feed.query.trim(), true) } +
+                    SuggestedArtists.filter { it.lowercase().contains(q) && !it.equals(feed.query.trim(), true) } +
+                    trending.map { it.title }.filter { it.lowercase().contains(q) && !it.equals(feed.query.trim(), true) })
+                    .distinctBy { it.lowercase() }
+                    .take(5)
+            }
+            if (hints.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 10.dp),
+                ) {
+                    items(hints, key = { "hint:$it" }) { hint ->
+                        Row(
+                            Modifier
+                                .pressScale(target = 0.96f) {
+                                    actions.change { it.rememberedSearch(hint) }
+                                    search(hint)
+                                    focus.clearFocus()
+                                }
+                                .surfacePanel(SegmentPos.Single, shape = EdgePill)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Symbol(Glyph.Search, tint = p.sub, size = 13.dp)
+                            Text(hint, Modifier.padding(start = 6.dp), color = p.ink, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -459,9 +493,9 @@ private fun SearchStart(
     val margin = if (landing) 0.dp else Gut
     Column(Modifier.fillMaxSize()) {
         if (!home && title == null) {
-            SearchHeader(feed, search, selectFilter, { sourcePicker = true }, settings, focusPending) {
+            SearchHeader(feed, search, selectFilter, { sourcePicker = true }, settings, focusPending, {
                 focusPending = false
-            }
+            }, trending = trending)
         }
         LazyColumn(
             state = scroll,
