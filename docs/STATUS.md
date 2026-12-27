@@ -210,3 +210,5 @@ See [design notes and research](AFTER_HOURS.md) for the visual system, artwork a
 - Home, welcome and collection pages now share original rooftop art or a grooved record sleeve. JVM suite and Android assembly passed.
 
 - Added original pixel marks for six mood searches, a compact colour-coded library index and settings art. Gradle checks passed.
+
+- Reduced the ambient blur texture to a quarter of each dimension and removed the duplicate artwork mask. Debug APK assembled. Visual review, device testing and frame profiling remain pending at user request.

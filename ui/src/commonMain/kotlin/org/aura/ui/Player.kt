@@ -338,13 +338,14 @@ private fun OrphicSeekBar(
     Box(Modifier.fillMaxSize().background(p.bg)) {
         // The ambient layer stays behind the reader and the transport.
         if (s.ambientGlow && s.glassBlur && s.themeMode != ThemeMode.Amoled) {
-            Box(Modifier.matchParentSize()) {
+            Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
                 PlayerArt(
                     track,
                     Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = if (p.dark) 0.78f else 0.52f }
-                        .blur(32.dp),
+                        // Blur a quarter-size texture, then scale it behind the controls.
+                        .fillMaxSize(.25f)
+                        .graphicsLayer { scaleX = 4.5f; scaleY = 4.5f }
+                        .blur(8.dp),
                     shape = RectangleShape,
                 )
                 Box(
@@ -365,13 +366,7 @@ private fun OrphicSeekBar(
             val drag by animateFloatAsState(if (motion) pull.value.x else 0f,
                 if (pull.value == Offset.Zero && motion) spring(0.86f, 440f) else snap(), label = "bleedPan")
             Box(Modifier.fillMaxWidth().fillMaxHeight(0.71f)
-                .then(artwork)
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    drawRect(Brush.verticalGradient(0.69f to Color.Black, 1f to Color.Transparent),
-                        blendMode = BlendMode.DstIn)
-                }) {
+                .then(artwork)) {
                 PlayerArt(track, Modifier.fillMaxSize().graphicsLayer {
                     val pan = drag.coerceIn(-size.width * 0.4f, size.width * 0.4f) * 0.20f
                     translationX = pan
@@ -384,7 +379,7 @@ private fun OrphicSeekBar(
                             0f to p.bg.copy(alpha = 0.94f),
                             0.10f to p.bg.copy(alpha = 0.78f),
                             0.30f to Color.Transparent,
-                            0.66f to p.bg.copy(alpha = 0.72f),
+                            0.68f to p.bg.copy(alpha = 0.64f),
                             1f to p.bg,
                         )
                     )
