@@ -191,9 +191,10 @@ private fun WelcomeStepContent(importBackup: () -> Unit) {
                 Modifier
                     .size(side)
                     .graphicsLayer {
-                        rotationZ = i * 13f
                         translationX = size.width * .39f * i
-                        translationY = size.height * .07f * kotlin.math.abs(i)
+                        translationY = size.height * .04f * kotlin.math.abs(i)
+                        scaleX = if (i == 0) 1f else 0.9f
+                        scaleY = if (i == 0) 1f else 0.9f
                     }
                     .shadow(14.dp, EdgeCover)
                     .clip(EdgeCover),

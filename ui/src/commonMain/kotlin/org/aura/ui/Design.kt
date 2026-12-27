@@ -925,9 +925,7 @@ private val inks = listOf(
         }
         onDrawBehind {
             drawRect(ground)
-            rotate((seed % 5 - 2) * 9f) {
-                waves.forEach { (path, brush) -> drawPath(path, brush) }
-            }
+            waves.forEach { (path, brush) -> drawPath(path, brush) }
         }
     })
 }

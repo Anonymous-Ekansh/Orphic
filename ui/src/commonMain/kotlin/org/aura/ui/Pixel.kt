@@ -82,7 +82,6 @@ fun OrphicOpening(
             translationY = -39.dp.toPx() * settle
             scaleX = 1f - .23f * settle + .24f * sin(settle * PI).toFloat()
             scaleY = scaleX
-            rotationZ = if (animate) -9f * sin(2 * PI * settle).toFloat() * (1f - settle) else 0f
         })
         val font = FontFamily(Font(Res.font.pixelifysans))
         Row(Modifier.offset(y = 42.dp).clearAndSetSemantics { }) {
