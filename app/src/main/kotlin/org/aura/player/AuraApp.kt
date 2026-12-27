@@ -23,6 +23,7 @@ class AuraApp : Application() {
     lateinit var youtube: YouTubeProvider
     lateinit var spotify: SpotifyProvider
     lateinit var streamHttpClient: OkHttpClient
+    lateinit var artworkLoader: ArtworkLoader
     @Volatile private var cachedMediaCache: SimpleCache? = null
     private val cacheLock = Any()
 
@@ -86,6 +87,7 @@ class AuraApp : Application() {
             }
         }
         val diagnostics: (String) -> Unit = { message -> recordDiagnostic(message) }
+        artworkLoader = ArtworkLoader(app, streamHttpClient, diagnostics)
         val provider = YouTubeProvider(http, System::currentTimeMillis, diagnostics)
         val spotifyProvider = SpotifyProvider(http, provider, System::currentTimeMillis)
         youtube = provider

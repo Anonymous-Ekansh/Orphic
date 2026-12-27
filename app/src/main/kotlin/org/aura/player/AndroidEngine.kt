@@ -166,7 +166,7 @@ class AndroidEngine(
         return MediaItem.Builder().setMediaId("${track.provider}:${track.id}")
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
             .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist.name)
-                .setAlbumTitle(track.album?.title).setArtworkUri(track.artwork?.let(Uri::parse))
+                .setAlbumTitle(track.album?.title).setArtworkUri(track.artwork?.takeIf { it.isNotBlank() }?.let(Uri::parse))
                 .setExtras(extras).build())
             .build()
     }

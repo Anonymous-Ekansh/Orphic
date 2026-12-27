@@ -7,7 +7,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.view.View
 import android.widget.RemoteViews
@@ -15,8 +14,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import okhttp3.Request
-import org.aura.core.BROWSER_USER_AGENT
 
 /**
  * Shared engine behind Orphic's frosted album-art widgets:
@@ -57,6 +54,7 @@ class OrphicWidgetProvider : AppWidgetProvider() {
         @Volatile private var cachedUrl: String? = null
         @Volatile private var cachedRawArt: Bitmap? = null
         @Volatile private var cachedAccent: Int = LIME
+        @Volatile private var inFlightUrl: String? = null
 
         @Volatile private var cachedBarBackdrop: Bitmap? = null
         @Volatile private var cachedBarBackdropKey: String = ""
@@ -100,34 +98,20 @@ class OrphicWidgetProvider : AppWidgetProvider() {
             if (barIds.isEmpty() && heroIds.isEmpty()) return
 
             val url = snapshot.artworkUrl
-            val artMatches = url != null && url == cachedUrl && cachedRawArt != null
-            val activeArt = if (artMatches) cachedRawArt else null
-            val activeAccent = if (artMatches) cachedAccent else LIME
+            val app = context.applicationContext as? AuraApp
+            var activeArt: Bitmap? = null
+            var activeAccent = LIME
 
-            pushAll(context, manager, barIds, heroIds, snapshot, activeArt, activeAccent)
-
-            if (url != null && url != cachedUrl && (url.startsWith("https://") || url.startsWith("http://"))) {
-                val app = context.applicationContext as? AuraApp ?: return
-                scope.launch {
-                    val bmp = runCatching {
-                        val req = Request.Builder().url(url).header("User-Agent", BROWSER_USER_AGENT).build()
-                        app.streamHttpClient.newCall(req).execute().use { res ->
-                            if (!res.isSuccessful) return@use null
-                            val bytes = res.body?.bytes() ?: return@use null
-                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                            var sample = 1
-                            while (bounds.outWidth / sample > 512 && bounds.outHeight / sample > 512) {
-                                sample *= 2
-                            }
-                            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                        }
-                    }.getOrNull()
-                    if (bmp != null) {
-                        val accent = WidgetArtRenderer.extractAccent(bmp)
+            if (!url.isNullOrBlank()) {
+                if (url == cachedUrl && cachedRawArt != null && cachedRawArt?.isRecycled == false) {
+                    activeArt = cachedRawArt
+                    activeAccent = cachedAccent
+                } else {
+                    val warm = app?.artworkLoader?.getCached(url)
+                    if (warm != null) {
+                        val accent = WidgetArtRenderer.extractAccent(warm)
                         cachedUrl = url
-                        cachedRawArt = bmp
+                        cachedRawArt = warm
                         cachedAccent = accent
                         cachedBarBackdropKey = ""
                         cachedHeroBackdropKey = ""
@@ -136,9 +120,38 @@ class OrphicWidgetProvider : AppWidgetProvider() {
                         cachedPlayBtnKey = ""
                         lastFullBarKey = ""
                         lastFullHeroKey = ""
-                        if (currentSnapshot.artworkUrl == url) {
-                            pushAll(context, manager, barIds, heroIds, currentSnapshot, bmp, accent)
+                        activeArt = warm
+                        activeAccent = accent
+                    }
+                }
+            }
+
+            pushAll(context, manager, barIds, heroIds, snapshot, activeArt, activeAccent)
+
+            if (!url.isNullOrBlank() && activeArt == null && inFlightUrl != url && app != null) {
+                inFlightUrl = url
+                scope.launch {
+                    try {
+                        // Uses shared ArtworkLoader: handles https/http (+ ytimg fallback), file:// and content://
+                        val bmp = app.artworkLoader.loadBlocking(url, 512)
+                        if (bmp != null) {
+                            val accent = WidgetArtRenderer.extractAccent(bmp)
+                            cachedUrl = url
+                            cachedRawArt = bmp
+                            cachedAccent = accent
+                            cachedBarBackdropKey = ""
+                            cachedHeroBackdropKey = ""
+                            cachedCoverKey = ""
+                            cachedBrandKey = ""
+                            cachedPlayBtnKey = ""
+                            lastFullBarKey = ""
+                            lastFullHeroKey = ""
+                            if (currentSnapshot.artworkUrl == url) {
+                                pushAll(context, manager, barIds, heroIds, currentSnapshot, bmp, accent)
+                            }
                         }
+                    } finally {
+                        if (inFlightUrl == url) inFlightUrl = null
                     }
                 }
             }
