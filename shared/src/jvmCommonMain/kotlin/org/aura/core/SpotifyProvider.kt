@@ -20,15 +20,20 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 
-private const val SPOTIFY_VERSION = "1.3.14.779.g4bab4af7ca2a"
+internal const val SPOTIFY_WEB_VERSION = "1.3.14.779.g4bab4af7ca2a"
+private const val SPOTIFY_VERSION = SPOTIFY_WEB_VERSION
 private const val SPOTIFY_CLIENT_ID = "d8a5ed958d274c2e8ee717e6a4b0971d"
-private const val USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0"
-private const val TOKEN_URL = "https://open.spotify.com/api/token"
-private const val SERVER_TIME_URL = "https://open.spotify.com/api/server-time"
+internal const val SPOTIFY_WEB_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0"
+private const val USER_AGENT = SPOTIFY_WEB_USER_AGENT
+internal const val SPOTIFY_TOKEN_URL = "https://open.spotify.com/api/token"
+private const val TOKEN_URL = SPOTIFY_TOKEN_URL
+internal const val SPOTIFY_SERVER_TIME_URL = "https://open.spotify.com/api/server-time"
+private const val SERVER_TIME_URL = SPOTIFY_SERVER_TIME_URL
 private const val CLIENT_TOKEN_URL = "https://clienttoken.spotify.com/v1/clienttoken"
 private const val GQL_URL = "https://api-partner.spotify.com/pathfinder/v2/query"
-private const val NUANCE_URL =
+internal const val SPOTIFY_NUANCE_URL =
     "https://gist.githubusercontent.com/sonic-liberation/22ed9c6ba463899e933427f7de1f0eef/raw/nuances.json"
+private const val NUANCE_URL = SPOTIFY_NUANCE_URL
 
 private const val HASH_SEARCH = "4801118d4a100f756e833d33984436a3899cff359c532f8fd3aaf174b60b3b49"
 private const val HASH_ALBUM = "b9bfabef66ed756e5e13f68a942deb60bd4125ec1f1be8cc42769dc0259b4b10"

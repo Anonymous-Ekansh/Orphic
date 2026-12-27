@@ -69,16 +69,22 @@ class PlaylistImportTest {
     }
 
     @Test
-    fun pkceBuildsValidS256AuthorizeUrl() {
-        assertTrue(SpotifyPkce.validClientId("0123456789abcdef0123456789ABCDEF"))
-        assertFalse(SpotifyPkce.validClientId("too-short"))
-        val verifier = SpotifyPkce.generateVerifier()
-        val challenge = SpotifyPkce.codeChallenge(verifier)
-        assertTrue(challenge.isNotBlank() && !challenge.contains('=') && !challenge.contains('+'))
-        val url = SpotifyPkce.authorizeUrl("0123456789abcdef0123456789abcdef", "state123", challenge)
-        assertTrue(url.startsWith("https://accounts.spotify.com/authorize?"))
-        assertTrue(url.contains("code_challenge_method=S256"))
-        assertTrue(url.contains("orphic%3A%2F%2Fspotify%2Fcallback"))
+    fun spotifyCookieHelpersExtractSpDcAndAllowOnlySafeHosts() {
+        val spDc = SpotifyCookieTools.extractSpDc(
+            listOf("sp_t=abc; sp_dc=AQD_demo_session", "other=val"),
+        )
+        assertEquals("AQD_demo_session", spDc)
+        assertTrue(SpotifyCookieTools.hasSpDc("sp_dc=AQD_demo_session"))
+        assertFalse(SpotifyCookieTools.hasSpDc("sp_t=only_tracking"))
+        assertEquals("sp_dc=AQD_demo_session", SpotifyCookieTools.formatSpDcHeader("AQD_demo_session"))
+
+        assertTrue(SpotifyCookieTools.isAllowedSignInHost("accounts.spotify.com"))
+        assertTrue(SpotifyCookieTools.isAllowedSignInHost("open.spotify.com"))
+        assertTrue(SpotifyCookieTools.isAllowedSignInHost("accounts.google.com"))
+        assertTrue(SpotifyCookieTools.isAllowedSignInHost("appleid.apple.com"))
+        assertFalse(SpotifyCookieTools.isAllowedSignInHost("evil-spotify.example"))
+        assertFalse(SpotifyCookieTools.isAllowedSignInHost("spotify.com.attacker.net"))
+        assertFalse(SpotifyCookieTools.isAllowedSignInHost(null))
     }
 
     @Test
@@ -137,14 +143,15 @@ class PlaylistImportTest {
             val file = File(dir, "spotify_session.bin")
             val store = SpotifyAuthStore(file, ImportTestCipher())
             val session = SpotifySession(
-                clientId = "0123456789abcdef0123456789abcdef",
+                spDcCookie = "super_secret_sp_dc_value",
                 accessToken = "super_secret_access_token",
-                refreshToken = "super_secret_refresh_token",
                 expiresAtMs = 9_999_999L,
                 profile = SpotifyAccountProfile("Anant", "anant_user", 10L),
             )
             store.save(session)
-            assertFalse(file.readBytes().toString(Charsets.UTF_8).contains("super_secret_access_token"))
+            val rawText = file.readBytes().toString(Charsets.UTF_8)
+            assertFalse(rawText.contains("super_secret_access_token"))
+            assertFalse(rawText.contains("super_secret_sp_dc_value"))
             assertEquals(session, store.load())
 
             file.writeBytes(byteArrayOf(0x09, 0x08))
@@ -153,6 +160,46 @@ class PlaylistImportTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun spotifyConnectClientVerifiesSpDcAndRejectsAnonymousToken() = runBlocking {
+        val logs = mutableListOf<String>()
+        var anonymous = false
+        val engine = MockEngine { request ->
+            val path = request.url.encodedPath
+            val body = when {
+                path.endsWith("/api/server-time") -> """{"serverTime": 1700000000}"""
+                path.endsWith("/api/token") -> {
+                    assertEquals("sp_dc=secret_sp_dc_123", request.headers[HttpHeaders.Cookie])
+                    """{"accessToken":"user_tok","accessTokenExpirationTimestampMs":1800000000000,"isAnonymous":$anonymous}"""
+                }
+                path.endsWith("/v1/me") -> """{"id":"anant_id","display_name":"Anant"}"""
+                else -> "{}"
+            }
+            respond(
+                content = body,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        }
+        val client = SpotifyConnectClient(
+            http = HttpClient(engine),
+            now = { 1_700_000_000_000L },
+            diagnostics = { logs += it },
+            totpProvider = { 1 to "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" },
+        )
+
+        val verified = client.verifySession("sp_t=foo; sp_dc=secret_sp_dc_123")
+        assertTrue(verified is SpotifyVerificationResult.Verified)
+        assertEquals("Anant", verified.session.profile.displayName)
+        assertEquals("secret_sp_dc_123", verified.session.spDcCookie)
+
+        anonymous = true
+        val rejected = client.verifySession("sp_dc=secret_sp_dc_123")
+        assertTrue(rejected is SpotifyVerificationResult.Rejected)
+
+        assertTrue(logs.none { it.contains("secret_sp_dc_123") || it.contains("user_tok") })
     }
 
     @Test
@@ -199,9 +246,8 @@ class PlaylistImportTest {
             )
         }
         val session = SpotifySession(
-            clientId = "0123456789abcdef0123456789abcdef",
+            spDcCookie = "sp_dc_tok",
             accessToken = "tok123",
-            refreshToken = "ref123",
             expiresAtMs = 1_800_000_000_000L,
             profile = SpotifyAccountProfile("Anant", "anant_id"),
         )

@@ -174,17 +174,42 @@ data class SpotifyAccountProfile(
     val connectedAtMs: Long = 0L,
 )
 
-/** Secret Spotify OAuth 2.0 + PKCE session encrypted separately in `spotify_session.bin`. */
+/** Secret Spotify web-player session encrypted separately in `spotify_session.bin`. */
 @Serializable
 data class SpotifySession(
-    val clientId: String,
+    val spDcCookie: String,
     val accessToken: String,
-    val refreshToken: String? = null,
     val expiresAtMs: Long,
     val profile: SpotifyAccountProfile,
 )
 
-/** Public Spotify connection state exposed to Compose UI. Never exposes tokens. */
+/** Pure-Kotlin cookie and navigation helpers for Spotify direct WebView sign-in. */
+object SpotifyCookieTools {
+    /** Extracts a non-blank `sp_dc` session cookie value from one or more `Cookie` headers. */
+    fun extractSpDc(headers: Iterable<String>): String? {
+        val merged = CookieTools.merge(headers)
+        return merged["sp_dc"]?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+    }
+
+    /** Formats a minimal cookie header carrying only `sp_dc`. */
+    fun formatSpDcHeader(spDcValue: String): String = "sp_dc=${spDcValue.trim()}"
+
+    /** True when the raw cookie string contains a valid `sp_dc` token. */
+    fun hasSpDc(cookieHeader: String?): Boolean =
+        !cookieHeader.isNullOrBlank() && extractSpDc(listOf(cookieHeader)) != null
+
+    /** Restricts WebView sign-in navigation to HTTPS Spotify and supported SSO providers. */
+    fun isAllowedSignInHost(host: String?): Boolean {
+        val normalized = host?.trim()?.lowercase()?.removeSuffix(".") ?: return false
+        return normalized == "spotify.com" ||
+            normalized.endsWith(".spotify.com") ||
+            normalized == "accounts.google.com" ||
+            normalized.endsWith(".google.com") ||
+            normalized == "appleid.apple.com"
+    }
+}
+
+/** Public Spotify connection state exposed to Compose UI. Never exposes cookies or tokens. */
 sealed interface SpotifyAuthState {
     data object Disconnected : SpotifyAuthState
     data object Connecting : SpotifyAuthState

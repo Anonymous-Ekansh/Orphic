@@ -3,63 +3,20 @@ package org.aura.core
 import io.ktor.client.*
 import io.ktor.client.plugins.*
 import io.ktor.client.request.*
-import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import java.io.File
-import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.Base64
 
-private const val SPOTIFY_ACCOUNTS_BASE = "https://accounts.spotify.com"
 private const val SPOTIFY_API_BASE = "https://api.spotify.com/v1"
-const val SPOTIFY_REDIRECT_URI = "orphic://spotify/callback"
-private const val SPOTIFY_SCOPES = "playlist-read-private playlist-read-collaborative user-read-private"
-
-/** RFC 7636 PKCE generator for official Spotify OAuth 2.0 (zero bundled client secret). */
-object SpotifyPkce {
-    private val random = SecureRandom()
-
-    fun generateVerifier(): String {
-        val bytes = ByteArray(48)
-        random.nextBytes(bytes)
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-    }
-
-    fun generateState(): String {
-        val bytes = ByteArray(24)
-        random.nextBytes(bytes)
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-    }
-
-    fun codeChallenge(verifier: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
-    }
-
-    fun authorizeUrl(clientId: String, state: String, challenge: String): String {
-        val enc = { s: String -> URLEncoder.encode(s, "UTF-8") }
-        return "$SPOTIFY_ACCOUNTS_BASE/authorize" +
-            "?response_type=code" +
-            "&client_id=${enc(clientId.trim())}" +
-            "&scope=${enc(SPOTIFY_SCOPES)}" +
-            "&redirect_uri=${enc(SPOTIFY_REDIRECT_URI)}" +
-            "&state=${enc(state)}" +
-            "&code_challenge_method=S256" +
-            "&code_challenge=${enc(challenge)}"
-    }
-
-    fun validClientId(raw: String): Boolean = Regex("^[a-fA-F0-9]{32}$").matches(raw.trim())
-}
+private const val SPOTIFY_WEB_ORIGIN = "https://open.spotify.com"
 
 /**
- * Dedicated encrypted credential storage for optional Spotify OAuth 2.0 sessions.
+ * Dedicated encrypted credential storage for optional Spotify web-player sessions.
  * Stored in `spotify_session.bin`, completely separate from `listening.json` and backups.
  */
 class SpotifyAuthStore(
@@ -75,7 +32,7 @@ class SpotifyAuthStore(
             if (sealed.isEmpty()) return null
             val plain = cipher.decrypt(sealed)
             val session = json.decodeFromString(SpotifySession.serializer(), plain.toString(Charsets.UTF_8))
-            if (session.accessToken.isBlank() || session.clientId.isBlank()) {
+            if (session.spDcCookie.isBlank() || session.accessToken.isBlank()) {
                 clear()
                 null
             } else {
@@ -88,6 +45,7 @@ class SpotifyAuthStore(
     }
 
     fun save(session: SpotifySession) {
+        require(session.spDcCookie.isNotBlank()) { "Missing Spotify session cookie" }
         val encoded = json.encodeToString(SpotifySession.serializer(), session).toByteArray(Charsets.UTF_8)
         val sealed = cipher.encrypt(encoded)
         file.parentFile?.mkdirs()
@@ -106,7 +64,7 @@ class SpotifyAuthStore(
     }
 }
 
-/** Pure-JSON parsers for official Spotify Web API `/v1` responses. */
+/** Pure-JSON parsers for Spotify Web API `/v1` responses. */
 internal object SpotifyWebApiParser {
     private fun JsonObject.str(key: String): String? =
         (get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
@@ -184,67 +142,153 @@ internal object SpotifyWebApiParser {
     }
 }
 
+sealed interface SpotifyVerificationResult {
+    data class Verified(val session: SpotifySession) : SpotifyVerificationResult
+    data class Rejected(val message: String) : SpotifyVerificationResult
+}
+
 /**
- * Official Spotify Web API OAuth 2.0 + PKCE client.
- * Requires zero bundled secret and zero private binary protocols.
- * Imported tracks retain `Spotify · via YouTube` provenance; playback still resolves through YouTube.
+ * Direct cookie-based Spotify web-player session client — mirrors Orphic's YouTube Music flow.
+ *
+ * Exchanges an encrypted `sp_dc` cookie captured from an isolated WebView login for a short-lived
+ * user-scoped Bearer token using the existing [SpotifyTotp] nuance check, verifies the active account
+ * via `/v1/me`, and never logs cookies, tokens, Authorization headers, or raw JSON responses.
  */
 class SpotifyConnectClient(
     private val http: HttpClient,
     private val now: () -> Long,
     private val diagnostics: ((String) -> Unit)? = null,
+    private val totpProvider: (suspend () -> Pair<Int, String>)? = null,
 ) {
-    suspend fun exchangeCode(
-        clientId: String,
-        code: String,
-        verifier: String,
-    ): SpotifySession {
-        val tokenJson = postFormToken(
-            Parameters.build {
-                append("grant_type", "authorization_code")
-                append("client_id", clientId.trim())
-                append("code", code)
-                append("redirect_uri", SPOTIFY_REDIRECT_URI)
-                append("code_verifier", verifier)
-            },
-        )
-        val accessToken = (tokenJson["access_token"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
-            ?: throw ProviderFailureException(StreamFailure.SignIn, "Spotify didn’t return an access token.")
-        val refreshToken = (tokenJson["refresh_token"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
-        val expiresSec = (tokenJson["expires_in"] as? JsonPrimitive)?.longOrNull ?: 3600L
-        val profileJson = getJson("$SPOTIFY_API_BASE/me", accessToken)
-        val profile = SpotifyWebApiParser.parseProfile(profileJson, now())
-            ?: throw ProviderFailureException(StreamFailure.SignIn, "Couldn’t read Spotify profile.")
-        diagnostics?.invoke("stage=spotify_oauth result=ok")
-        return SpotifySession(
-            clientId = clientId.trim(),
-            accessToken = accessToken,
-            refreshToken = refreshToken,
-            expiresAtMs = now() + expiresSec.coerceAtLeast(60L) * 1000L,
-            profile = profile,
-        )
+    @Volatile private var cachedNuance: Pair<Int, String>? = null
+
+    private suspend fun nuance(): Pair<Int, String> {
+        totpProvider?.let { return it() }
+        cachedNuance?.let { return it }
+        val response = try {
+            http.get(SPOTIFY_NUANCE_URL) {
+                header(HttpHeaders.Accept, "application/json")
+                timeout {
+                    connectTimeoutMillis = 8_000
+                    requestTimeoutMillis = 12_000
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            throw ProviderFailureException(classifyFailure(error))
+        }
+        val array = runCatching { Json.parseToJsonElement(response.bodyAsText()) as? JsonArray }.getOrNull()
+        val best = array.orEmpty().mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val version = (obj["v"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: return@mapNotNull null
+            val secret = (obj["s"] as? JsonPrimitive)?.contentOrNull?.trim() ?: return@mapNotNull null
+            if (version > 0 && SpotifyTotp.validSecret(secret)) version to secret else null
+        }.maxByOrNull { it.first }
+            ?: throw ProviderFailureException(StreamFailure.Busy, "Couldn’t prepare Spotify sign-in right now.")
+        cachedNuance = best
+        return best
+    }
+
+    private suspend fun fetchServerTimeSec(): Long = try {
+        val response = http.get(SPOTIFY_SERVER_TIME_URL) {
+            header(HttpHeaders.Accept, "application/json")
+            header(HttpHeaders.UserAgent, SPOTIFY_WEB_USER_AGENT)
+            timeout {
+                connectTimeoutMillis = 8_000
+                requestTimeoutMillis = 10_000
+            }
+        }
+        val obj = Json.parseToJsonElement(response.bodyAsText()) as? JsonObject
+        (obj?.get("serverTime") as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: (now() / 1000L)
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        now() / 1000L
+    }
+
+    private suspend fun mintUserToken(spDcValue: String): Pair<String, Long> {
+        val (version, secret) = nuance()
+        val code = SpotifyTotp.code(secret, fetchServerTimeSec())
+        val url = "$SPOTIFY_TOKEN_URL?reason=init&productType=web-player" +
+            "&totp=$code&totpServer=$code&totpVer=$version"
+        val response = try {
+            http.get(url) {
+                header(HttpHeaders.Accept, "application/json, text/plain, */*")
+                header(HttpHeaders.UserAgent, SPOTIFY_WEB_USER_AGENT)
+                header("Origin", SPOTIFY_WEB_ORIGIN)
+                header("Referer", "$SPOTIFY_WEB_ORIGIN/")
+                header("Cookie", SpotifyCookieTools.formatSpDcHeader(spDcValue))
+                timeout {
+                    connectTimeoutMillis = 8_000
+                    requestTimeoutMillis = 15_000
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            throw ProviderFailureException(classifyFailure(error))
+        }
+        val status = response.status.value
+        if (status !in 200..299) {
+            diagnostics?.invoke("stage=spotify_web_token http=$status")
+            throw ProviderFailureException(
+                failure = if (status == 401 || status == 403) StreamFailure.SignIn else httpFailure(status),
+                httpStatus = status,
+            )
+        }
+        val obj = runCatching { Json.parseToJsonElement(response.bodyAsText()) as? JsonObject }.getOrNull()
+            ?: throw ProviderFailureException(StreamFailure.Busy, "Spotify returned an unreadable sign-in response.")
+        // Reject anonymous tokens so a half-completed sign-in is never stored as an account session.
+        if ((obj["isAnonymous"] as? JsonPrimitive)?.booleanOrNull == true) {
+            diagnostics?.invoke("stage=spotify_web_token result=anonymous")
+            throw ProviderFailureException(StreamFailure.SignIn, "Spotify sign-in didn’t finish. Please try again.")
+        }
+        val token = (obj["accessToken"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+            ?: throw ProviderFailureException(StreamFailure.SignIn, "Spotify didn’t issue a session token.")
+        val expiresAtMs = (obj["accessTokenExpirationTimestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+            ?: (now() + 30 * 60_000L)
+        return token to expiresAtMs
+    }
+
+    /** Exchanges a captured `sp_dc` cookie for a user token and verifies the active Spotify profile. */
+    suspend fun verifySession(rawCookieOrSpDc: String): SpotifyVerificationResult {
+        val spDc = if (rawCookieOrSpDc.contains('=')) {
+            SpotifyCookieTools.extractSpDc(listOf(rawCookieOrSpDc))
+        } else {
+            rawCookieOrSpDc.trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        }
+        if (spDc == null) {
+            return SpotifyVerificationResult.Rejected("Sign-in didn’t finish. Please try again.")
+        }
+        return try {
+            val (accessToken, expiresAtMs) = mintUserToken(spDc)
+            val profileJson = getJson("$SPOTIFY_API_BASE/me", accessToken)
+            val profile = SpotifyWebApiParser.parseProfile(profileJson, now())
+                ?: return SpotifyVerificationResult.Rejected("Signed in, but couldn’t read your Spotify profile.")
+            diagnostics?.invoke("stage=spotify_verify result=ok")
+            SpotifyVerificationResult.Verified(
+                SpotifySession(
+                    spDcCookie = spDc,
+                    accessToken = accessToken,
+                    expiresAtMs = expiresAtMs,
+                    profile = profile,
+                ),
+            )
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: ProviderFailureException) {
+            SpotifyVerificationResult.Rejected(error.message ?: "Couldn’t verify your Spotify account.")
+        } catch (_: Exception) {
+            diagnostics?.invoke("stage=spotify_verify error=unexpected")
+            SpotifyVerificationResult.Rejected("Couldn’t verify your Spotify account.")
+        }
     }
 
     suspend fun ensureFresh(session: SpotifySession): SpotifySession {
         if (now() < session.expiresAtMs - 60_000L) return session
-        val refresh = session.refreshToken
-            ?: throw ProviderFailureException(StreamFailure.SignIn, "Spotify session expired. Please reconnect.")
-        val tokenJson = postFormToken(
-            Parameters.build {
-                append("grant_type", "refresh_token")
-                append("client_id", session.clientId)
-                append("refresh_token", refresh)
-            },
-        )
-        val accessToken = (tokenJson["access_token"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
-            ?: throw ProviderFailureException(StreamFailure.SignIn, "Spotify session expired. Please reconnect.")
-        val nextRefresh = (tokenJson["refresh_token"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) ?: refresh
-        val expiresSec = (tokenJson["expires_in"] as? JsonPrimitive)?.longOrNull ?: 3600L
-        return session.copy(
-            accessToken = accessToken,
-            refreshToken = nextRefresh,
-            expiresAtMs = now() + expiresSec.coerceAtLeast(60L) * 1000L,
-        )
+        val (accessToken, expiresAtMs) = mintUserToken(session.spDcCookie)
+        return session.copy(accessToken = accessToken, expiresAtMs = expiresAtMs)
     }
 
     suspend fun listPlaylists(session: SpotifySession): Pair<SpotifySession, List<RemotePlaylistSummary>> {
@@ -280,36 +324,12 @@ class SpotifyConnectClient(
         return active to collected.values.toList()
     }
 
-    private suspend fun postFormToken(params: Parameters): JsonObject {
-        val response = try {
-            http.submitForm(url = "$SPOTIFY_ACCOUNTS_BASE/api/token", formParameters = params) {
-                timeout {
-                    connectTimeoutMillis = 8_000
-                    requestTimeoutMillis = 15_000
-                }
-            }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (error: Exception) {
-            throw ProviderFailureException(classifyFailure(error))
-        }
-        val status = response.status.value
-        if (status !in 200..299) {
-            diagnostics?.invoke("stage=spotify_token http=$status")
-            throw ProviderFailureException(
-                failure = if (status == 400 || status == 401) StreamFailure.SignIn else httpFailure(status),
-                httpStatus = status,
-            )
-        }
-        return runCatching { Json.parseToJsonElement(response.bodyAsText()) as? JsonObject }.getOrNull()
-            ?: throw ProviderFailureException(StreamFailure.Busy, "Spotify token response was unreadable.")
-    }
-
     private suspend fun getJson(url: String, accessToken: String): JsonObject {
         val response = try {
             http.get(url) {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
                 header(HttpHeaders.Accept, "application/json")
+                header(HttpHeaders.UserAgent, SPOTIFY_WEB_USER_AGENT)
                 timeout {
                     connectTimeoutMillis = 8_000
                     requestTimeoutMillis = 15_000
