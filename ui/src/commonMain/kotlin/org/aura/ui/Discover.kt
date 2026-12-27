@@ -10,7 +10,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.pager.*
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -89,13 +89,16 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
 
 @Composable private fun Shelf(tracks: List<Track>, current: Track?, play: (Track) -> Unit) {
     val p = O
+    val actions = LocalActions.current
     LazyRow(contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(tracks, key = { it.provider + it.id }) { t ->
+        items(tracks, key = { it.provider + ":" + it.id }) { t ->
             val active = t.sameAs(current)
             Column(
                 Modifier
                     .width(140.dp)
-                    .pressScale(target = 0.96f) { play(t) },
+                    .pressScale(target = 0.96f) {
+                        if (t.availability == Availability.MetadataOnly) actions.options(t, null) else play(t)
+                    },
             ) {
                 Box {
                     Cover(t, Modifier.size(140.dp), shape = EdgeCover)
@@ -108,7 +111,7 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
                 }
                 TrackTitle(t, active, Modifier.padding(top = 8.dp))
                 Text(
-                    t.provider,
+                    if (t.availability == Availability.MetadataOnly) t.provider + " · Metadata only" else t.provider,
                     color = p.sub.copy(alpha = 0.8f),
                     fontSize = 11.sp,
                     lineHeight = 14.sp,
@@ -320,6 +323,16 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
         if (!home && feed.query.isNotBlank()) a.change { it.rememberedSearch(feed.query) }
         openCollection(item)
     }
+    val searching = feed.loading && feed.tracks.isEmpty() && feed.collections.isEmpty()
+    var showLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(searching, feed.query, feed.filter, feed.source) {
+        showLoading = false
+        if (searching) {
+            // Let the query debounce and fast cache hits finish before announcing the wait.
+            delay(if (feed.query.isBlank()) 170L else 450L)
+            showLoading = true
+        }
+    }
     val recent = a.saved.recent
     val personal = remember(picks.tracks, a.saved) { a.saved.picksFrom(picks.tracks) }
     // Prefer covers with room for a readable title. Preserve provider order within each tier.
@@ -384,7 +397,7 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                     search(query)
                 }
             }
-            if (feed.loading && feed.tracks.isEmpty() && feed.collections.isEmpty()) item {
+            if (searching && showLoading) item(key = "loading") {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -415,6 +428,11 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                             }
                         }
                     }
+                }
+                if (feed.tracks.isEmpty() && !feed.loading && a.saved.favourites.isNotEmpty()) item(key = "saved") {
+                    val favourites = a.saved.favourites
+                    Box(Modifier.padding(horizontal = Gut)) { Section("Favourites") }
+                    Shelf(favourites, current) { a.engine.play(Playlist("Favourites", favourites), it) }
                 }
                 if (a.saved.discoveryQuery() != null && picks.query == a.saved.discoveryQuery()) item(key = "personal") {
                     Box(Modifier.padding(horizontal = Gut)) {
@@ -487,7 +505,9 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
                     }
                 }
             }
-            if ((landing || title != null || feed.query.isNotBlank() || feed.source != null) && !feed.loading && feed.notice == null && feed.tracks.isEmpty() && feed.collections.isEmpty()) item {
+            val hasSaved = recent.isNotEmpty() || a.saved.favourites.isNotEmpty() || personal.isNotEmpty()
+            if ((!landing || !hasSaved) && (landing || title != null || feed.query.isNotBlank() || feed.source != null) &&
+                !feed.loading && feed.notice == null && feed.tracks.isEmpty() && feed.collections.isEmpty()) item {
                 Empty(
                     if (landing) Glyph.Bars else Glyph.Search,
                     if (feed.query.isBlank()) "Find your sound" else "No matches",
@@ -509,7 +529,8 @@ private fun SearchStart(filter: SearchFilter, run: (String) -> Unit) {
             val rows = remaining.drop(quick.size)
             if (landing && rows.isNotEmpty()) item { Box(Modifier.padding(horizontal = Gut)) { Section("In rotation") } }
             itemsIndexed(rows, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
-                Box(Modifier.padding(horizontal = if (landing) Gut else 0.dp)) {
+                Box(Modifier.then(if (motion) Modifier.animateItem(fadeInSpec = tween(160),
+                    fadeOutSpec = null) else Modifier).padding(horizontal = if (landing) Gut else 0.dp)) {
                     TrackRow(t, t.sameAs(current), { play(t) }, pos = segmentPos(idx, rows.size))
                 }
                 if (idx < rows.lastIndex) Spacer(Modifier.height(SegmentGap))

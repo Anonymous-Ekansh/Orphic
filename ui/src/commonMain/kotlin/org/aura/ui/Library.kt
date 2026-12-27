@@ -2,6 +2,8 @@ package org.aura.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -331,7 +333,7 @@ private fun RowScope.LibraryShortcut(name: String, count: Int, more: Boolean, ma
     val p = O
     val color = if (mark == Mark.Heart) Color(0xffff89af) else Color(0xff8ad9ff)
     val fill = lerp(p.panel, color, if (p.dark) .13f else .25f)
-    Column(Modifier.weight(1f).clip(EdgeCover).background(fill).pressScale(onClick = open)
+    Column(Modifier.weight(1f).fillMaxHeight().clip(EdgeCover).background(fill).pressScale(onClick = open)
         .drawBehind {
             val cell = 4.dp.toPx()
             for (y in 0..9) for (x in 0..13) {
@@ -350,6 +352,57 @@ private fun RowScope.LibraryShortcut(name: String, count: Int, more: Boolean, ma
 }
 
 private val categories = listOf("Playlists", "Artists", "Albums", "Recent")
+
+@Composable
+private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): Modifier {
+    val motion = LocalMotion.current
+    val feedback = LocalHapticFeedback.current
+    val sign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
+    val index = categories.indexOf(current)
+    val onSelect by rememberUpdatedState(select)
+    val settle = remember { Animatable(0f) }
+    var previous by remember { mutableIntStateOf(index) }
+    var drag by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(index, dragging, motion) {
+        val changed = index != previous
+        val direction = if (index > previous) sign else -sign
+        previous = index
+        if (!dragging) {
+            val start = if (changed) direction * 26f else drag
+            drag = 0f
+            settle.snapTo(if (motion) start else 0f)
+            if (motion && start != 0f) settle.animateTo(0f, spring(.9f, 490f))
+        }
+    }
+    return pointerInput(index, sign) {
+        var distance = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { distance = 0f; dragging = true },
+            onDragCancel = { dragging = false },
+            onDragEnd = {
+                if (kotlin.math.abs(distance) >= 50.dp.toPx()) {
+                    val next = index + if (distance * sign < 0) 1 else -1
+                    if (next in categories.indices) {
+                        feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(categories[next])
+                    }
+                }
+                dragging = false
+            },
+        ) { change, delta ->
+            change.consume()
+            distance += delta
+            val limit = if ((distance * sign > 0 && index == 0) ||
+                (distance * sign < 0 && index == categories.lastIndex)) 9f else 32f
+            drag = (distance / density * .34f).coerceIn(-limit, limit)
+        }
+    }.graphicsLayer {
+        val offset = if (!motion) 0f else if (dragging) drag else settle.value
+        translationX = offset.dp.toPx()
+        alpha = 1f - kotlin.math.abs(offset) / 125f
+    }
+}
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable internal fun Library(page: Page, current: Track?, add: () -> Unit, more: () -> Unit, settings: () -> Unit, queue: () -> Unit, reselect: Int) {
@@ -372,7 +425,7 @@ private val categories = listOf("Playlists", "Artists", "Albums", "Recent")
     }
     var sorting by remember { mutableStateOf(false) }
     val grouped = section == "Artists" || section == "Albums"
-    val saved = remember(page.tracks, a.saved.favourites, a.saved.playlists) {
+    val saved = if (!grouped) emptyList() else remember(page.tracks, a.saved.favourites, a.saved.playlists) {
         (page.tracks + a.saved.favourites + a.saved.playlists.flatMap { it.tracks })
             .distinctBy { it.provider to it.id }
     }
@@ -492,7 +545,8 @@ private val categories = listOf("Playlists", "Artists", "Albums", "Recent")
     val rawTracks = list?.tracks ?: group?.let { groups[it].orEmpty() } ?: when (section) {
         "Favourites" -> a.saved.favourites
         "Recent" -> a.saved.recent
-        else -> page.tracks
+        "Local" -> page.tracks
+        else -> emptyList()
     }
     val tracks = remember(rawTracks, a.saved.librarySort) { rawTracks.sortedByMode(a.saved.librarySort) }
     val rootScroll = categories.associateWith { key(it) { rememberLazyListState() } }
@@ -533,7 +587,7 @@ private val categories = listOf("Playlists", "Artists", "Albums", "Recent")
         }
         key(shortcut, opened, group) {
             LazyColumn(
-                Modifier.fillMaxSize(),
+                Modifier.fillMaxSize().then(if (root) Modifier.libraryPaging(category) { category = it } else Modifier),
                 state = if (root) rootScroll.getValue(category) else rememberLazyListState(),
                 contentPadding = PaddingValues(start = Gut, end = Gut, bottom = bottomPad),
             ) {

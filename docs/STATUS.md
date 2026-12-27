@@ -252,3 +252,5 @@ This direction supersedes the rooftop and full-bleed layouts. The user requested
 - Home now has an artwork-tinted spotlight, pixel paging indicators, personalisation shortcuts and edge-to-edge shelves. Quick picks precede playlist discovery. Debug assembly only.
 
 - Favourites and local audio show counts at the top. Library tabs keep their own scroll positions, album grids adapt to width and playlist rows offer direct playback. No tests run.
+
+- Library tabs now support horizontal swipes with a damped return and haptic feedback. Search delays its loading indicator until provider debounce settles, and Home falls back to saved favourites when discovery is empty. Android debug APK assembled. No tests run.
