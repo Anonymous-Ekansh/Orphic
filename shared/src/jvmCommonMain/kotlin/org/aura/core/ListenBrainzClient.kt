@@ -12,10 +12,16 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.net.URLEncoder
 
 @Serializable
 data class ScrobbleSession(
@@ -81,6 +87,40 @@ class ListenBrainzClient(
     suspend fun submitListen(token: String, track: Track, listenedAtEpochSec: Long): Boolean =
         submit(token, ListenSubmitPayload("single", listOf(trackPayload(track, listenedAtEpochSec))))
 
+    /**
+     * Fetches opt-in personalized collaborative-filtering recording MBIDs from ListenBrainz.
+     * Handles `204 No Content` (recommendations not generated yet) by returning an empty list.
+     */
+    suspend fun fetchPersonalRecommendations(
+        token: String,
+        username: String,
+        count: Int = 25,
+    ): List<RecommendedRecordingMbid> = runCatching {
+        val cleanUser = username.trim()
+        val cleanToken = token.trim()
+        if (cleanUser.isEmpty() || cleanToken.length < 8) return@runCatching emptyList()
+        val encUser = URLEncoder.encode(cleanUser, "UTF-8")
+        val res = http.get("$baseUrl/1/cf/recommendation/user/$encUser/recording?count=$count&artist_type=similar") {
+            header(HttpHeaders.Authorization, "Token $cleanToken")
+        }
+        if (res.status == HttpStatusCode.NoContent) return@runCatching emptyList()
+        if (res.status != HttpStatusCode.OK) return@runCatching emptyList()
+        parsePersonalRecommendations(res.bodyAsText())
+    }.getOrDefault(emptyList())
+
+    internal fun parsePersonalRecommendations(body: String): List<RecommendedRecordingMbid> {
+        val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyList()
+        val payload = root["payload"] as? JsonObject ?: return emptyList()
+        val mbids = payload["mbids"] as? JsonArray ?: return emptyList()
+        return mbids.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val mbid = (obj["recording_mbid"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.length >= 32 }
+                ?: return@mapNotNull null
+            val score = (obj["score"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+            RecommendedRecordingMbid(mbid, score)
+        }
+    }
+
     private fun trackPayload(track: Track, listenedAtSec: Long?) = ListenEntry(
         listened_at = listenedAtSec,
         track_metadata = ListenMetadata(
@@ -103,6 +143,11 @@ class ListenBrainzClient(
         res.status.value in 200..299
     }.getOrDefault(false)
 }
+
+data class RecommendedRecordingMbid(
+    val recordingMbid: String,
+    val score: Double,
+)
 
 @Serializable
 private data class ListenSubmitPayload(
