@@ -216,4 +216,23 @@ class RecommendationEvalTest {
 
         println("PHASE2_EVAL top=${ids.joinToString(",")} unseenInTop5=$unseenInTop5 mgmtReason='${ranked[mgmtIdx].reason}'")
     }
+
+    @Test fun rankGraphCandidatesKeepsStrongerProvenanceOnDuplicateTitles() {
+        val weak = Track("yt_weak", "YouTube", "Electric Feel", Artist("MGMT"), artwork = "https://art/w", durationMs = 220_000L, availability = Availability.Stream)
+        val strong = Track("yt_strong", "YouTube", "Electric Feel (Official)", Artist("MGMT"), artwork = "https://art/s", durationMs = 220_000L, availability = Availability.Stream)
+
+        val ranked = RecommendationEngine.rankGraphCandidates(
+            candidates = listOf(
+                GraphCandidate(weak, RecommendationSource.SearchFallback, edgeWeight = 0.25, sourceCount = 1),
+                GraphCandidate(strong, RecommendationSource.SpotifyRelated, edgeWeight = 0.95, seedLabel = "Tame Impala", sourceCount = 1),
+            ),
+            listening = Listening(),
+            limit = 5,
+        )
+
+        val winner = ranked.single()
+        assertEquals("yt_strong", winner.track.id)
+        assertEquals(RecommendationSource.SpotifyRelated, winner.source)
+        assertTrue(winner.reason.contains("2 graphs"), "Expected combined sourceCount=2 in reason, got '${winner.reason}'")
+    }
 }

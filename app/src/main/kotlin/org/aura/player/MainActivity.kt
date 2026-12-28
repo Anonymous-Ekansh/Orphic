@@ -1214,12 +1214,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
             // Collect offline local co-occurrence edges + cached ListenBrainz Labs edges + Spotify related artists.
             val allEdges = ArrayList<ArtistEdge>()
-            allEdges += LocalCooccurrenceGraph.edgesForArtists(
-                seedArtists = seedArtists,
-                listening = listening.value,
-                recentEvents = recentEvents,
-                limit = 10,
-            )
+            val snapshotForGraph = listening.value
+            allEdges += withContext(Dispatchers.Default) {
+                LocalCooccurrenceGraph.edgesForArtists(
+                    seedArtists = seedArtists,
+                    listening = snapshotForGraph,
+                    recentEvents = recentEvents,
+                    limit = 10,
+                )
+            }
             if (spotifyNeighborhood != null && primaryArtist != null) {
                 spotifyNeighborhood.relatedArtists.forEachIndexed { idx, relatedName ->
                     allEdges += ArtistEdge(
@@ -1334,7 +1337,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (warmGraphJob?.isActive == true) return
         val target = seedArtists.firstOrNull { name ->
             val key = RecommendationEngine.primaryArtistKey(name)
-            key.isNotEmpty() && graphCache.getSimilarEdges(key) == null
+            if (key.isEmpty()) return@firstOrNull false
+            val cachedMbid = graphCache.getMbid(key)
+            if (cachedMbid != null && cachedMbid.mbid == null) return@firstOrNull false
+            graphCache.getSimilarEdges(key) == null
         } ?: return
         val key = RecommendationEngine.primaryArtistKey(target)
         warmGraphJob = viewModelScope.launch(Dispatchers.IO) {
@@ -1346,9 +1352,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     }
                 } ?: return@launch
                 val edges = lbLabsClient.similarArtists(mbid, target, limit = 20)
-                if (edges.isNotEmpty()) {
-                    graphCache.putSimilarEdges(key, edges)
-                }
+                // Cache empty lists too so artists with no LB Labs data don't starve later seeds.
+                graphCache.putSimilarEdges(key, edges)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {

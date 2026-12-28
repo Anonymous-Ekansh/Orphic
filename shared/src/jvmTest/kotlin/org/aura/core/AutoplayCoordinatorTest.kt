@@ -60,4 +60,18 @@ class AutoplayCoordinatorTest {
         val accepted = freshCoord.acceptResults(req2, pb, candidates, listening, skips, now)
         assertEquals(listOf("ok1", "ok2", "ok3"), accepted.map { it.id })
     }
+
+    @Test fun switchingQueuesAllowsPreviouslyAttemptedTailToTriggerAgain() {
+        val coord = AutoplayCoordinator(batchSize = 3, triggerRemaining = 1)
+        val firstQueue = listOf(song("a"), song("tail"))
+        val req1 = assertNotNull(coord.maybeRequest(Playback(queue = firstQueue, index = 1), Listening()))
+        coord.onRequestFailed(req1)
+        // Same queue still suppresses duplicate retries for the same tail.
+        assertNull(coord.maybeRequest(Playback(queue = firstQueue, index = 1), Listening()))
+
+        // Switching to a new queue that happens to end with the same track clears attempted tail keys.
+        val secondQueue = listOf(song("b"), song("tail"))
+        val req2 = assertNotNull(coord.maybeRequest(Playback(queue = secondQueue, index = 1), Listening()))
+        assertEquals("YouTube:tail", req2.expectedTailKey)
+    }
 }

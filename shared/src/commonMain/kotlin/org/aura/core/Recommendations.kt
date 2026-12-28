@@ -659,7 +659,23 @@ object RecommendationEngine {
                 byTrack[idKey] = existing.copy(sourceCount = maxOf(existing.sourceCount, seen.size))
             }
         }
-        val pool = byTrack.values.distinctBy { normalizeSongKey(it.track.title) to primaryArtistKey(it.track.artist.name) }
+        // Collapse cross-provider duplicate title+primaryArtist entries the same way so stronger provenance is kept.
+        val byTitle = LinkedHashMap<Pair<String, String>, GraphCandidate>()
+        val titleSourceSets = HashMap<Pair<String, String>, MutableSet<RecommendationSource>>()
+        for ((idKey, c) in byTrack) {
+            val titleKey = normalizeSongKey(c.track.title) to primaryArtistKey(c.track.artist.name)
+            val seen = titleSourceSets.getOrPut(titleKey) { LinkedHashSet() }
+            seen.addAll(sourceSets[idKey].orEmpty())
+            seen += c.source
+            val existing = byTitle[titleKey]
+            val combinedSources = maxOf(c.sourceCount, existing?.sourceCount ?: 0, seen.size)
+            if (existing == null || c.edgeWeight * c.source.prior > existing.edgeWeight * existing.source.prior) {
+                byTitle[titleKey] = c.copy(sourceCount = combinedSources)
+            } else {
+                byTitle[titleKey] = existing.copy(sourceCount = combinedSources)
+            }
+        }
+        val pool = byTitle.values.toList()
         if (pool.isEmpty()) return emptyList()
 
         data class ScoredItem(val candidate: GraphCandidate, val score: Double, val order: Int, val isUnseenArtist: Boolean)

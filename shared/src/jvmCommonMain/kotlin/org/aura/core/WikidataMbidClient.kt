@@ -76,7 +76,7 @@ class WikidataMbidClient(
             if (qids.isEmpty()) return null
 
             val idsParam = URLEncoder.encode(qids.joinToString("|"), "UTF-8")
-            val entRes = http.get("$baseUrl?action=wbgetentities&ids=$idsParam&props=labels|claims&format=json") {
+            val entRes = http.get("$baseUrl?action=wbgetentities&ids=$idsParam&props=claims&format=json") {
                 header(HttpHeaders.UserAgent, userAgent)
                 header(HttpHeaders.Accept, "application/json")
                 timeout {

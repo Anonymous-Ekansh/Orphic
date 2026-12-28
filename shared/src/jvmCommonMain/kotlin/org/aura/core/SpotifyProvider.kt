@@ -698,16 +698,17 @@ class SpotifyProvider(
                     .filter { it.kind == CollectionKind.Artist }
                     .maxByOrNull { item ->
                         val key = RecommendationEngine.primaryArtistKey(item.title)
+                        val canSubstring = minOf(key.length, targetKey.length) >= 4
                         when {
                             key == targetKey -> 4
-                            key.startsWith(targetKey) -> 2
-                            key.contains(targetKey) -> 1
+                            canSubstring && key.startsWith(targetKey) -> 2
+                            canSubstring && key.contains(targetKey) -> 1
                             else -> 0
                         }
                     }
                     ?.takeIf {
                         val k = RecommendationEngine.primaryArtistKey(it.title)
-                        k == targetKey || k.contains(targetKey) || targetKey.contains(k)
+                        k == targetKey || (minOf(k.length, targetKey.length) >= 4 && (k.contains(targetKey) || targetKey.contains(k)))
                     } ?: return@withTimeoutOrNull null
                 val overview = collection(artist, 0)
                 ArtistNeighborhood(

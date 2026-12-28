@@ -19,6 +19,7 @@ class AutoplayCoordinator(
     )
 
     private var inFlightKey: String? = null
+    private var lastQueueHeadKey: String? = null
     private val attemptedTailKeys = LinkedHashSet<String>()
     private val continuations = HashMap<String, String>()
 
@@ -28,6 +29,13 @@ class AutoplayCoordinator(
         if (playback.repeat != Repeat.Off || playback.shuffle) return null
         val queue = playback.queue
         if (queue.isEmpty()) return null
+        val headKey = RecommendationEngine.trackKey(queue.first())
+        if (lastQueueHeadKey != null && lastQueueHeadKey != headKey) {
+            // Queue switched to a different playlist/radio -> allow previously attempted tail tracks again.
+            inFlightKey = null
+            attemptedTailKeys.clear()
+        }
+        lastQueueHeadKey = headKey
         val seed = playback.current ?: return null
         if (seed.availability == Availability.MetadataOnly) return null
 
@@ -120,6 +128,7 @@ class AutoplayCoordinator(
 
     fun reset() {
         inFlightKey = null
+        lastQueueHeadKey = null
         attemptedTailKeys.clear()
         continuations.clear()
     }
