@@ -1623,7 +1623,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     try {
                         val seed = req.seedTrack
                         val recentEvents = withContext(Dispatchers.IO) {
-                            runCatching { historyStore.recentEvents(200L) }.getOrDefault(emptyList())
+                            val skipSinceMs = System.currentTimeMillis() - RecommendationEngine.WEEK_MS
+                            runCatching {
+                                historyStore.recentHistoryForRanking(
+                                    skipSinceMs = skipSinceMs,
+                                    positiveLimit = 200L,
+                                    skipLimit = 200L,
+                                )
+                            }.getOrDefault(emptyList())
                         }
                         val rawCandidates = withContext(Dispatchers.IO) {
                             when (seed.provider) {
