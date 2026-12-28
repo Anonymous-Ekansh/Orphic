@@ -1,0 +1,147 @@
+package org.aura.core
+
+import java.util.Locale
+import kotlin.math.ln
+import kotlin.test.*
+
+/**
+ * Deterministic offline evaluation harness for Orphic's recommendation engine.
+ * Establishes a repeatable Phase 1 baseline across relevance, diversity, novelty,
+ * skip suppression, and artist-cap compliance.
+ */
+class RecommendationEvalTest {
+    private fun song(id: String, artist: String, title: String = "Track $id", provider: String = "YouTube") =
+        Track(
+            id = id,
+            provider = provider,
+            title = title,
+            artist = Artist(artist),
+            artwork = "https://art/$id",
+            durationMs = 200_000L,
+            availability = Availability.Stream,
+        )
+
+    private fun hitRateAtK(ranked: List<Track>, relevantIds: Set<String>, k: Int): Double =
+        if (ranked.take(k).any { it.id in relevantIds }) 1.0 else 0.0
+
+    private fun ndcgAtK(ranked: List<Track>, relevantIds: Set<String>, k: Int): Double {
+        if (relevantIds.isEmpty()) return 0.0
+        var dcg = 0.0
+        ranked.take(k).forEachIndexed { idx, track ->
+            if (track.id in relevantIds) dcg += 1.0 / (ln(idx + 2.0) / ln(2.0))
+        }
+        val idealHits = minOf(k, relevantIds.size)
+        var idcg = 0.0
+        for (i in 0 until idealHits) idcg += 1.0 / (ln(i + 2.0) / ln(2.0))
+        return if (idcg == 0.0) 0.0 else dcg / idcg
+    }
+
+    private fun artistDiversity(ranked: List<Track>): Double {
+        if (ranked.size <= 1) return 1.0
+        var pairs = 0
+        var diff = 0
+        for (i in ranked.indices) {
+            for (j in i + 1 until ranked.size) {
+                pairs++
+                if (RecommendationEngine.primaryArtistKey(ranked[i].artist.name) !=
+                    RecommendationEngine.primaryArtistKey(ranked[j].artist.name)
+                ) diff++
+            }
+        }
+        return diff.toDouble() / pairs
+    }
+
+    private fun novelty(ranked: List<Track>, seenIds: Set<String>): Double =
+        if (ranked.isEmpty()) 0.0 else ranked.count { it.id !in seenIds }.toDouble() / ranked.size
+
+    private fun artistCapViolations(ranked: List<Track>, maxPerArtist: Int): Int =
+        ranked.groupingBy { RecommendationEngine.primaryArtistKey(it.artist.name) }
+            .eachCount()
+            .count { (artist, count) -> artist.isNotEmpty() && count > maxPerArtist }
+
+    @Test fun phase1OfflineBaselineMeetsQualityAndSkipSuppressionFloors() {
+        val now = 120L * 24L * 60L * 60L * 1000L
+        val hour = 60L * 60L * 1000L
+
+        // Scenario 1: Global cold start
+        val coldCandidates = (1..12).map { i -> song("c$i", "Global Artist $i", "Global Hit $i") }
+        val coldRanked = RecommendationEngine.rank(coldCandidates, Listening(), limit = 10, maxPerArtist = 2)
+        assertEquals(0, artistCapViolations(coldRanked, 2))
+        assertEquals(1.0, artistDiversity(coldRanked))
+
+        // Scenario 2: Skip-heavy session (Artist X skipped twice in 3s; Artist Y & Z enjoyed)
+        val skipHistory = listOf(
+            PlayRecord(song("x1", "SkipBand"), now - 1 * hour, 2_500L, outcome = ListenOutcome.InstantSkip),
+            PlayRecord(song("x2", "SkipBand"), now - 2 * hour, 3_000L, outcome = ListenOutcome.InstantSkip),
+            PlayRecord(song("y1", "FavIndie"), now - 3 * hour, 185_000L, outcome = ListenOutcome.Complete),
+            PlayRecord(song("z1", "FavSynth"), now - 4 * hour, 175_000L, outcome = ListenOutcome.Substantial, isReplay = true),
+        )
+        val mixedPool = listOf(
+            song("x1", "SkipBand"),
+            song("x3", "SkipBand"),
+            song("y2", "FavIndie"),
+            song("y3", "FavIndie"),
+            song("y4", "FavIndie"),
+            song("z2", "FavSynth"),
+            song("n1", "FreshA"),
+            song("n2", "FreshB"),
+            song("n3", "FreshC"),
+            song("n4", "FreshD"),
+        )
+        val skipRanked = RecommendationEngine.rank(
+            candidates = mixedPool,
+            listening = Listening(),
+            recentEvents = skipHistory,
+            nowMs = now,
+            limit = 8,
+            maxPerArtist = 2,
+        )
+        val relevant = setOf("y2", "y3", "z2")
+        val seenIds = skipHistory.map { it.track.id }.toSet()
+        val skippedIds = setOf("x1")
+        val skipSuppression = skippedIds.count { id -> skipRanked.take(5).none { it.id == id } }.toDouble() / skippedIds.size
+
+        val hr = hitRateAtK(skipRanked, relevant, 5)
+        val ndcg = ndcgAtK(skipRanked, relevant, 5)
+        val ild = artistDiversity(skipRanked)
+        val nov = novelty(skipRanked, seenIds)
+        val violations = artistCapViolations(skipRanked, 2)
+
+        assertEquals(1.0, hr, "Relevant tracks should hit top 5")
+        assertTrue(ndcg >= 0.70, "Expected strong NDCG@5 even with diversity reranking, got $ndcg")
+        assertEquals(1.0, skipSuppression, "Skipped tracks must stay out of top 5")
+        assertTrue(ild >= 0.85, "Expected strong artist diversity, got $ild")
+        assertTrue(nov >= 0.85, "Expected mostly unseen tracks, got $nov")
+        assertEquals(0, violations)
+        assertTrue(
+            skipRanked.indexOfFirst { it.id == "x3" } > skipRanked.indexOfFirst { it.id == "n1" },
+            "Repeatedly skipped artist should rank below fresh neutral tracks",
+        )
+
+        // Scenario 3: Playlist-bootstrap listener (zero play history, 1 imported Spotify playlist)
+        val imported = Playlist(
+            name = "Imported Indie",
+            source = "SpotifyLink",
+            tracks = listOf(
+                song("sp1", "Tame Impala", provider = "Spotify"),
+                song("sp2", "Beach House", provider = "Spotify"),
+            ),
+        )
+        val bootstrapPool = listOf(
+            song("p1", "Neutral One"),
+            song("p2", "Tame Impala"),
+            song("p3", "Beach House"),
+            song("p4", "Neutral Two"),
+        )
+        val bootstrapRanked = RecommendationEngine.rank(bootstrapPool, Listening(playlists = listOf(imported)), limit = 4)
+        assertEquals(setOf("p2", "p3"), bootstrapRanked.take(2).map { it.id }.toSet())
+
+        println(
+            String.format(
+                Locale.US,
+                "EVAL_BASELINE hr@5=%s ndcg@5=%.3f ild=%.3f novelty=%.3f skipSuppression=%s capViolations=%d",
+                hr, ndcg, ild, nov, skipSuppression, violations,
+            )
+        )
+    }
+}

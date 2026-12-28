@@ -476,8 +476,8 @@ private fun SearchStart(
         }
     }
     val recent = a.saved.recent
-    val personal = remember(picks.tracks, a.saved, topArtists, topTracks, forgotten) {
-        a.saved.picksFrom(picks.tracks, topArtists, topTracks, forgotten)
+    val personal = remember(picks.tracks, a.saved.hiddenTrackKeys, a.saved.hiddenArtists) {
+        picks.tracks.filterNot(a.saved::isHidden).take(12)
     }
     // Diverse, clean hero cards tailored to listener affinity when history exists.
     val features = remember(landing, feed.tracks, a.saved, topArtists) {

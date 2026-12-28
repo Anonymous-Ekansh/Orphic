@@ -147,6 +147,8 @@ class YouTubeProvider(
     private val playback = YouTubePlaybackResolver(client, innerTube, now, diagnostics = diagnostics)
     private val searchLock = Mutex()
     private val streamLock = Mutex()
+    // Kept separate from streamLock so fetching recommendations never delays playback start.
+    private val relatedLock = Mutex()
     private val sessions = LinkedHashMap<String, SearchSession>()
     private val webSearches = LinkedHashMap<String, WebSearchSession>()
     private val playlists = LinkedHashMap<String, PlaylistSession>()
@@ -517,25 +519,47 @@ class YouTubeProvider(
         diagnostics?.invoke("stage=network_changed cleared=streams,visitor")
     }
 
+    /** Fetches related tracks via YouTube Music's automix radio queue with optional continuation. */
+    suspend fun radio(track: Track, continuation: String? = null): RadioPage {
+        if (track.provider != name || !VIDEO_ID.matches(track.id)) return RadioPage(emptyList())
+        return withContext(Dispatchers.IO) {
+            innerTube.nextRadio(track.id, continuation = continuation)
+        }
+    }
+
     override suspend fun related(track: Track): List<Track> {
         if (track.provider != name || !VIDEO_ID.matches(track.id)) return emptyList()
         relatedCache[track.id]?.takeIf { now() - it.first < 30 * 60_000L }?.let { return it.second }
-        return streamLock.withLock {
+        return relatedLock.withLock {
             relatedCache[track.id]?.takeIf { now() - it.first < 30 * 60_000L }?.let { return@withLock it.second }
-            val info = try {
-                fetchInfo(track.id)
+            val radioTracks = try {
+                withTimeoutOrNull(8_000L) {
+                    withContext(Dispatchers.IO) { innerTube.nextRadio(track.id, limit = 16).tracks }
+                }.orEmpty()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                return@withLock emptyList()
+                emptyList()
             }
-            val related = mapRelated(info, track.id)
-            relatedCache[track.id] = now() to related
-            while (relatedCache.size > 16) {
+            val resolved = if (radioTracks.isNotEmpty()) {
+                radioTracks.take(12)
+            } else {
+                // Bounded fallback to NewPipe only when InnerTube radio returns empty or fails.
+                val info = try {
+                    fetchInfo(track.id)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    return@withLock emptyList()
+                }
+                mapRelated(info, track.id)
+            }
+            relatedCache[track.id] = now() to resolved
+            while (relatedCache.size > 24) {
                 val oldest = relatedCache.entries.minByOrNull { it.value.first }?.key ?: break
                 relatedCache.remove(oldest)
             }
-            related
+            resolved
         }
     }
 

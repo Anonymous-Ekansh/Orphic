@@ -2,6 +2,27 @@ package org.aura.core
 
 import org.aura.db.AuraDatabase
 
+/**
+ * Classifies how a listener engaged with a single play attempt.
+ * Legacy rows created before aura.db v4 default to [Legacy] so existing recaps are preserved.
+ */
+enum class ListenOutcome(val dbValue: String) {
+    Legacy("legacy"),
+    InstantSkip("instant_skip"),
+    EarlySkip("early_skip"),
+    Partial("partial"),
+    Substantial("substantial"),
+    Complete("complete");
+
+    val isSkip: Boolean get() = this == InstantSkip || this == EarlySkip
+    val isPositive: Boolean get() = this == Legacy || this == Partial || this == Substantial || this == Complete
+
+    companion object {
+        fun fromDb(raw: String?): ListenOutcome =
+            entries.firstOrNull { it.dbValue == raw } ?: Legacy
+    }
+}
+
 data class RankedTrack(
     val track: Track,
     val plays: Long,
@@ -39,13 +60,26 @@ data class PlayRecord(
     val playedAtMs: Long,
     val playTimeMs: Long,
     val hourOfDay: Int = -1,
+    val dayOfWeek: Int = -1,
+    val sessionId: Long = 0L,
+    val outcome: ListenOutcome = ListenOutcome.Legacy,
+    val isReplay: Boolean = false,
 )
 
 /** SQLDelight-backed play-event store powering Forgotten Favourites, stats, recaps, and taste seeds. */
 class HistoryStore(private val db: AuraDatabase) {
     private val queries get() = db.historyQueries
 
-    fun recordPlay(track: Track, playedAtMs: Long, playTimeMs: Long, hourOfDay: Int = -1) {
+    fun recordPlay(
+        track: Track,
+        playedAtMs: Long,
+        playTimeMs: Long,
+        hourOfDay: Int = -1,
+        dayOfWeek: Int = -1,
+        sessionId: Long = 0L,
+        outcome: ListenOutcome = ListenOutcome.Legacy,
+        isReplay: Boolean = false,
+    ) {
         if (playTimeMs < MIN_RECORDED_PLAY_MS) return
         queries.recordPlay(
             provider = track.provider,
@@ -58,6 +92,31 @@ class HistoryStore(private val db: AuraDatabase) {
             played_at_ms = playedAtMs,
             play_time_ms = playTimeMs,
             hour_of_day = hourOfDay.toLong(),
+            day_of_week = dayOfWeek.toLong(),
+            session_id = sessionId,
+            outcome = outcome.dbValue,
+            is_replay = if (isReplay) 1L else 0L,
+        )
+    }
+
+    /** Records any classified engagement event, including short instant skips (< 10s). */
+    fun recordEvent(record: PlayRecord) {
+        if (record.outcome != ListenOutcome.InstantSkip && record.playTimeMs < MIN_RECORDED_PLAY_MS) return
+        queries.recordPlay(
+            provider = record.track.provider,
+            track_id = record.track.id,
+            title = record.track.title,
+            artist = record.track.artist.name,
+            album = record.track.album?.title,
+            duration_ms = record.track.durationMs,
+            artwork = record.track.artwork,
+            played_at_ms = record.playedAtMs,
+            play_time_ms = record.playTimeMs.coerceAtLeast(0L),
+            hour_of_day = record.hourOfDay.toLong(),
+            day_of_week = record.dayOfWeek.toLong(),
+            session_id = record.sessionId,
+            outcome = record.outcome.dbValue,
+            is_replay = if (record.isReplay) 1L else 0L,
         )
     }
 
@@ -72,24 +131,129 @@ class HistoryStore(private val db: AuraDatabase) {
         )
     }
 
-    fun recentEvents(limit: Long = 200L): List<PlayRecord> =
+    /** Promotes play time, resolved track duration, outcome, and replay flag of an existing row without double-counting plays. */
+    fun updatePlayOutcome(
+        track: Track,
+        playedAtMs: Long,
+        playTimeMs: Long,
+        outcome: ListenOutcome,
+        isReplay: Boolean,
+    ) {
+        if (outcome != ListenOutcome.InstantSkip && playTimeMs < MIN_RECORDED_PLAY_MS) return
+        queries.updatePlayOutcome(
+            playTimeMs = playTimeMs.coerceAtLeast(0L),
+            durationMs = track.durationMs.coerceAtLeast(0L),
+            outcome = outcome.dbValue,
+            isReplay = if (isReplay) 1L else 0L,
+            provider = track.provider,
+            trackId = track.id,
+            playedAtMs = playedAtMs,
+        )
+    }
+
+    private fun toPlayRecord(
+        provider: String,
+        trackId: String,
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long,
+        artwork: String?,
+        playedAtMs: Long,
+        playTimeMs: Long,
+        hourOfDay: Long,
+        dayOfWeek: Long,
+        sessionId: Long,
+        outcome: String,
+        isReplay: Long,
+    ): PlayRecord = PlayRecord(
+        track = Track(
+            id = trackId,
+            provider = provider,
+            title = title,
+            artist = Artist(artist),
+            album = album?.let { Album(it, artwork) },
+            durationMs = durationMs,
+            artwork = artwork,
+            availability = if (provider == "Device") Availability.Local else Availability.Stream,
+        ),
+        playedAtMs = playedAtMs,
+        playTimeMs = playTimeMs,
+        hourOfDay = hourOfDay.toInt(),
+        dayOfWeek = dayOfWeek.toInt(),
+        sessionId = sessionId,
+        outcome = ListenOutcome.fromDb(outcome),
+        isReplay = isReplay != 0L,
+    )
+
+    fun recentEvents(limit: Long = 400L): List<PlayRecord> =
         queries.recentEvents(limit).executeAsList().map { row ->
-            PlayRecord(
-                track = Track(
-                    id = row.track_id,
-                    provider = row.provider,
-                    title = row.title,
-                    artist = Artist(row.artist),
-                    album = row.album?.let { Album(it, row.artwork) },
-                    durationMs = row.duration_ms,
-                    artwork = row.artwork,
-                    availability = if (row.provider == "Device") Availability.Local else Availability.Stream,
-                ),
+            toPlayRecord(
+                provider = row.provider,
+                trackId = row.track_id,
+                title = row.title,
+                artist = row.artist,
+                album = row.album,
+                durationMs = row.duration_ms,
+                artwork = row.artwork,
                 playedAtMs = row.played_at_ms,
                 playTimeMs = row.play_time_ms,
-                hourOfDay = row.hour_of_day.toInt(),
+                hourOfDay = row.hour_of_day,
+                dayOfWeek = row.day_of_week,
+                sessionId = row.session_id,
+                outcome = row.outcome,
+                isReplay = row.is_replay,
             )
         }
+
+    /** Returns up to [limit] recent non-skip play events so heavy skipping cannot evict real listening history. */
+    fun recentPositiveEvents(limit: Long = 400L): List<PlayRecord> =
+        queries.recentPositiveEvents(limit).executeAsList().map { row ->
+            toPlayRecord(
+                provider = row.provider,
+                trackId = row.track_id,
+                title = row.title,
+                artist = row.artist,
+                album = row.album,
+                durationMs = row.duration_ms,
+                artwork = row.artwork,
+                playedAtMs = row.played_at_ms,
+                playTimeMs = row.play_time_ms,
+                hourOfDay = row.hour_of_day,
+                dayOfWeek = row.day_of_week,
+                sessionId = row.session_id,
+                outcome = row.outcome,
+                isReplay = row.is_replay,
+            )
+        }
+
+    /** Returns up to [limit] skip events recorded at or after [sinceMs]. */
+    fun recentSkipsSince(sinceMs: Long, limit: Long = 400L): List<PlayRecord> =
+        queries.recentSkipsSince(sinceMs, limit).executeAsList().map { row ->
+            toPlayRecord(
+                provider = row.provider,
+                trackId = row.track_id,
+                title = row.title,
+                artist = row.artist,
+                album = row.album,
+                durationMs = row.duration_ms,
+                artwork = row.artwork,
+                playedAtMs = row.played_at_ms,
+                playTimeMs = row.play_time_ms,
+                hourOfDay = row.hour_of_day,
+                dayOfWeek = row.day_of_week,
+                sessionId = row.session_id,
+                outcome = row.outcome,
+                isReplay = row.is_replay,
+            )
+        }
+
+    /** Loads non-skip listening history separately from recent skips so skips never crowd out older real plays. */
+    fun recentHistoryForRanking(
+        skipSinceMs: Long,
+        positiveLimit: Long = 400L,
+        skipLimit: Long = 400L,
+    ): List<PlayRecord> = recentPositiveEvents(positiveLimit) + recentSkipsSince(skipSinceMs, skipLimit)
 
     fun stats(sinceMs: Long, nowMs: Long, trackLimit: Long = 10L, artistLimit: Long = 8L): ListeningStats {
         val totals = queries.totalsSince(sinceMs).executeAsOne()

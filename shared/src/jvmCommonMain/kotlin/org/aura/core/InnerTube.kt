@@ -449,13 +449,63 @@ internal object InnerTubeJson {
 
     private fun continuationIn(element: JsonElement): String? = when (element) {
         is JsonObject -> {
-            val next = element["nextContinuationData"] as? JsonObject
+            val next = (element["nextContinuationData"] ?: element["nextRadioContinuationData"]) as? JsonObject
             str(next ?: JsonObject(emptyMap()), "continuation")
                 ?: str(element, "token")
                 ?: element.values.firstNotNullOfOrNull(::continuationIn)
         }
         is JsonArray -> element.firstNotNullOfOrNull(::continuationIn)
         else -> null
+    }
+
+    /** Parses a YouTube Music `/next` automix radio panel (`RDAMVM<id>`) into playable tracks + continuation. */
+    fun parseRadioPage(root: JsonObject, excludeId: String? = null, limit: Int = 24): RadioPage {
+        val found = LinkedHashMap<String, Track>()
+        fun visit(element: JsonElement) {
+            when (element) {
+                is JsonObject -> {
+                    val panelItem = element["playlistPanelVideoRenderer"] as? JsonObject
+                    if (panelItem != null) {
+                        val id = str(panelItem, "videoId")
+                        if (id != null && id != excludeId && Regex("[A-Za-z0-9_-]{11}").matches(id)) {
+                            val title = textOf(panelItem["title"])?.trim().orEmpty()
+                            val rawByline = (textOf(panelItem["shortBylineText"]) ?: textOf(panelItem["longBylineText"]) ?: "YouTube")
+                            val artist = rawByline
+                                .substringBefore("•")
+                                .substringBefore("·")
+                                .trim()
+                                .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+                                .trim()
+                                .ifBlank { "YouTube" }
+                            val duration = durationMs(textOf(panelItem["lengthText"]))
+                            if (title.isNotBlank()) {
+                                found.putIfAbsent(
+                                    id,
+                                    Track(
+                                        id = id,
+                                        provider = YouTubeProvider.NAME,
+                                        title = title,
+                                        artist = Artist(artist),
+                                        durationMs = duration,
+                                        artwork = youtubeThumbnail(id),
+                                        availability = Availability.Stream,
+                                        credit = Credit("https://music.youtube.com/watch?v=$id"),
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    element.values.forEach(::visit)
+                }
+                is JsonArray -> element.forEach(::visit)
+                else -> Unit
+            }
+        }
+        visit(root)
+        val all = found.values.toList()
+        val songs = all.filter { it.durationMs == 0L || it.durationMs in 30_000L..900_000L }
+        val continuation = (root["contents"] ?: root["continuationContents"])?.let(::continuationIn)
+        return RadioPage((songs.ifEmpty { all }).take(limit), continuation)
     }
 
     /** Parses song results returned by the WEB_REMIX search endpoint, plus a continuation token. */
@@ -486,6 +536,7 @@ internal object InnerTubeJson {
 }
 
 data class SearchPage(val tracks: List<Track>, val continuation: String?)
+data class RadioPage(val tracks: List<Track>, val continuation: String? = null)
 
 /** Anonymous InnerTube session. Fetches fresh visitorData, which YouTube now requires to avoid bot checks. */
 class InnerTubeSession(
@@ -585,6 +636,22 @@ class InnerTubeSession(
             put("enablePersistentPlaylistPanel", true)
             put("isAudioOnly", false)
         })
+    }
+
+    /** Fetches YouTube Music's audio-only automix radio queue (`RDAMVM<videoId>`) via InnerTube `/next`. */
+    suspend fun nextRadio(videoId: String, continuation: String? = null, limit: Int = 24): RadioPage {
+        val visitor = visitorData()
+        val body = buildJsonObject {
+            putJsonObject("context") { put("client", YtClients.WEB_REMIX.context(visitor)) }
+            if (continuation == null) {
+                put("videoId", videoId)
+                put("playlistId", "RDAMVM$videoId")
+                put("enablePersistentPlaylistPanel", true)
+                put("isAudioOnly", true)
+            }
+        }
+        val root = post("next", YtClients.WEB_REMIX, visitor, body, continuation)
+        return InnerTubeJson.parseRadioPage(root, excludeId = videoId, limit = limit)
     }
 
     internal suspend fun searchVideos(query: String): List<MusicVideoItem> {
