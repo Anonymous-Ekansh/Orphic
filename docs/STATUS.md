@@ -4,6 +4,14 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 
 ## Recent milestones
 
+### Recommendation engine Phase 3: Taste clusters, calibrated MMR, bandits & explanations (`feat/recsys-phase-3`)
+- **Wikidata `P136` genres (`WikidataMbidClient.kt`, `GraphCache.kt`):** Resolves English `P136` genre labels alongside `P434` MBIDs (zero auth, zero 503s) and caches them in `graph_cache.json` (bumped to `version = 2`, 30d TTL, `allFreshGenres()`).
+- **Dual-timescale taste representation (`TasteProfileV3.kt`):** Deterministic Union-Find `TasteCluster`s (`0.60 * genreJaccard + 0.40 * cooccurrence`, threshold `0.18`), active `SessionContext` momentum + skip-velocity genre cooldowns, and Spotify-style `DailyMix` builder (~70% cluster anchors + ~30% graph bridge tracks).
+- **Beta-Thompson Sampling bandit (`ContextualBandit.kt`, `BanditStore.kt`):** Seeded Marsaglia-Tsang Gamma sampler over `(clusterBucket, source, noveltyTier)` with gentle forgetting (`γ = 0.985`), persisted atomically in `filesDir/bandit_state.json` (separate from backups, cleared on **Clear stats**, honors `pauseHistory`).
+- **Decomposed scoring + Steck KL calibration + MMR (`CalibratedReranker.kt`):** Combines affinity, graph, consensus, genre, session momentum, day-period context, repeat, bandit explore, fatigue, skip velocity, and quality; reranks via Laplace-smoothed Steck KL-divergence calibration + MMR (`0.65 * sameArtist + 0.35 * genreJaccard`) and artist diversity cap.
+- **UI explanations, Daily Mixes & Mood verification (`Moods.kt`, `Orphic.kt`, `Discover.kt`, `MainActivity.kt`, `AuraApp.kt`):** Adds muted `"Why this track?"` reason captions beneath `Picked for you` cards, a **Your daily mixes** shelf when clusters exist, and tag-verified Mood station ordering via `Mood.genreAlignment(...)`.
+- **Verification:** `./gradlew.bat :shared:jvmTest :app:assembleDebug --no-daemon` (Temurin JDK 17, Android SDK 35) passed with **139/139** deterministic tests. `PHASE3_EVAL`: `top=i2,j2,i1,i4,i3`, `kl=0.048`, `jazzReason='Matches Jazz 1 · 2 graphs'`.
+
 ### Recommendation engine Phase 2: Borrowed global graphs, consensus scoring & Autoplay (`feat/recsys-phase-2`)
 - **Multi-source graph models & offline co-occurrence (`GraphRecommendations.kt`, `LocalCooccurrenceGraph.kt`):** Pure KMP `RecommendationSource`, `ArtistEdge`, `ConsensusEdge`, `ArtistNeighborhood`, `GraphCandidate`, and `RankedRecommendation` provenance models, plus an offline ItemKNN-style graph over playlists (damped by `1 / ln(2 + size)`) and completed `play_event` sessions (skips excluded, `pauseHistory` honored).
 - **Wikidata `P434` + ListenBrainz Labs CC0 CF (`WikidataMbidClient.kt`, `ListenBrainzLabsClient.kt`, `ListenBrainzClient.kt`, `GraphCache.kt`):** Resolves artist MBIDs via batched Wikidata `wbsearchentities` + `wbgetentities` (`P434`, bypassing MusicBrainz 503 throttling), fetches unauthenticated session-based CF neighbors via `GET /similar-artists/json` (top-level JSON array, log-normalized), adds opt-in `fetchPersonalRecommendations` (handling `204`), and caches everything atomically in bounded `cacheDir/graph_cache.json` (14d edges, 30d MBID hit, 7d negative miss, 24h Spotify neighborhoods — **zero `aura.db` migration**).
@@ -72,7 +80,7 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 
 ## Verification
 
-- Deterministic unit tests: `./gradlew :shared:jvmTest :app:assembleDebug` (**131/131** passing, `0` failed, `0` skipped).
+- Deterministic unit tests: `./gradlew :shared:jvmTest :app:assembleDebug` (**139/139** passing, `0` failed, `0` skipped).
 - Opt-in live metadata checks: `./gradlew :shared:liveProviderTest`.
 - Playback instrumentation: `./gradlew :app:assembleDebugAndroidTest` + `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner` (loopback HTTPS synthetic PCM & silent gradient test).
 - Deferred items: Android Auto `MediaLibraryService`, dual-deck crossfade.
@@ -84,7 +92,8 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 | `aura.db` | SQLDelight v4 — imported local audio + play/skip event history (`hour_of_day`, `day_of_week`, `session_id`, `outcome`, `is_replay`) |
 | `listening.json` | Playlists, favourites, recent tracks, hidden filters & settings |
 | `home_cache.json` | Cold-start Home discovery snapshot (v2) |
-| `graph_cache.json` | Bounded rebuildable graph cache (`cacheDir`: Wikidata MBIDs, LB Labs edges, Spotify neighborhoods) |
+| `graph_cache.json` | Bounded rebuildable graph cache v2 (`cacheDir`: Wikidata MBIDs + `P136` genres, LB Labs edges, Spotify neighborhoods) |
+| `bandit_state.json` | Atomic local Thompson Sampling bandit state (`filesDir`, cleared with listening stats) |
 | `lyrics_cache.json` | Bounded offline synced lyrics cache |
 | `listener.bin` | Encrypted listener welcome profile (`noBackupFilesDir`) |
 | `auth_session.bin` / `spotify_session.bin` / `scrobble_session.bin` | Encrypted optional tokens (excluded from backups & logs) |

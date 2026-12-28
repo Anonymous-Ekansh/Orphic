@@ -87,7 +87,12 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
     }
 }
 
-@Composable private fun Shelf(tracks: List<Track>, current: Track?, play: (Track) -> Unit) {
+@Composable private fun Shelf(
+    tracks: List<Track>,
+    current: Track?,
+    reasons: Map<String, String> = emptyMap(),
+    play: (Track) -> Unit,
+) {
     val p = O
     val actions = LocalActions.current
     LazyRow(contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -120,6 +125,18 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 1.dp),
                     )
+                } else {
+                    reasons[t.provider + ":" + t.id]?.takeIf { it.isNotBlank() }?.let { reason ->
+                        Text(
+                            reason,
+                            color = p.sub.copy(alpha = 0.78f),
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 1.dp),
+                        )
+                    }
                 }
             }
         }
@@ -422,6 +439,8 @@ private fun SearchStart(
     topArtists: List<RankedArtist> = emptyList(),
     topTracks: List<RankedTrack> = emptyList(),
     forgotten: List<Track> = emptyList(),
+    pickReasons: List<RankedRecommendation> = emptyList(),
+    dailyMixes: List<DailyMix> = emptyList(),
     mixes: Feed = Feed(),
     onQuickSearch: (String) -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
@@ -655,13 +674,46 @@ private fun SearchStart(
                     Box(Modifier.padding(horizontal = Gut)) {
                         Section(picksHeading, "Change", preferences)
                     }
+                    val reasonMap = remember(pickReasons) {
+                        pickReasons.associate { (it.track.provider + ":" + it.track.id) to it.reason }
+                    }
                     when {
-                        personal.isNotEmpty() -> Shelf(personal, current) {
+                        personal.isNotEmpty() -> Shelf(personal, current, reasons = reasonMap) {
                             a.engine.play(Playlist(picksHeading, personal), it)
                         }
                         picks.loading -> Label("Finding tracks…", modifier = Modifier.padding(horizontal = Gut))
                         else -> Box(Modifier.padding(horizontal = Gut)) {
                             Notice(picks.notice ?: "No playable picks right now.", "Retry", retryPicks)
+                        }
+                    }
+                }
+                if (dailyMixes.isNotEmpty()) item(key = "dailyMixes") {
+                    Column {
+                        Box(Modifier.padding(horizontal = Gut)) { Section("Your daily mixes") }
+                        LazyRow(contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            items(dailyMixes, key = { it.id }) { mix ->
+                                Column(
+                                    Modifier.width(140.dp).pressScale(target = 0.96f) {
+                                        mix.tracks.firstOrNull()?.let { first ->
+                                            a.engine.play(Playlist(mix.title, mix.tracks), first)
+                                        }
+                                    },
+                                ) {
+                                    Sleeve(mix.artwork, mix.title, Modifier.size(140.dp), shape = EdgeCover)
+                                    Text(
+                                        mix.title,
+                                        color = p.ink,
+                                        modifier = Modifier.padding(top = 8.dp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                    )
+                                    if (mix.subtitle.isNotBlank()) {
+                                        Label(mix.subtitle, p.sub.copy(alpha = 0.8f), Modifier.padding(top = 1.dp))
+                                    }
+                                }
+                            }
                         }
                     }
                 }

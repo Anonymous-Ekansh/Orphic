@@ -15,7 +15,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.net.URLEncoder
 
-/** Pure JSON parsing for Wikidata entity search & batch P434 (MusicBrainz artist MBID) lookup. */
+/** Combined Wikidata artist metadata (MusicBrainz MBID + English P136 genre labels). */
+data class WikidataArtistInfo(
+    val mbid: String? = null,
+    val genreQids: List<String> = emptyList(),
+    val genres: List<String> = emptyList(),
+)
+
+/** Pure JSON parsing for Wikidata entity search & batch P434/P136 lookup. */
 internal object WikidataJson {
     private val MBID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
@@ -28,37 +35,60 @@ internal object WikidataJson {
     }
 
     /**
-     * Returns the first candidate Q-entity carrying a valid `P434` (MusicBrainz artist ID) claim.
-     * Requiring `P434` rejects ambiguous non-music entities (cities, films, albums, etc.).
+     * Returns the first candidate Q-entity carrying a valid `P434` (MusicBrainz artist ID) claim,
+     * along with up to 6 `P136` genre QIDs. Requiring `P434` rejects non-music entities.
      */
-    fun parseArtistMbid(body: String, orderedQids: List<String>): String? {
+    fun parseArtistInfo(body: String, orderedQids: List<String>): WikidataArtistInfo? {
         val root = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
         val entities = root["entities"] as? JsonObject ?: return null
         for (qid in orderedQids) {
             val entity = entities[qid] as? JsonObject ?: continue
             val claims = entity["claims"] as? JsonObject ?: continue
             val p434 = claims["P434"] as? JsonArray ?: continue
-            for (claim in p434) {
-                val mainsnak = (claim as? JsonObject)?.get("mainsnak") as? JsonObject ?: continue
-                val datavalue = mainsnak["datavalue"] as? JsonObject ?: continue
-                val value = (datavalue["value"] as? JsonPrimitive)?.contentOrNull?.trim() ?: continue
-                if (MBID_REGEX.matches(value)) return value.lowercase()
-            }
+            val mbid = p434.firstNotNullOfOrNull { claim ->
+                val value = (((claim as? JsonObject)?.get("mainsnak") as? JsonObject)
+                    ?.get("datavalue") as? JsonObject)
+                    ?.get("value") as? JsonPrimitive
+                value?.contentOrNull?.trim()?.takeIf { MBID_REGEX.matches(it) }?.lowercase()
+            } ?: continue
+
+            val genreQids = (claims["P136"] as? JsonArray).orEmpty().mapNotNull { claim ->
+                val valueObj = (((claim as? JsonObject)?.get("mainsnak") as? JsonObject)
+                    ?.get("datavalue") as? JsonObject)
+                    ?.get("value") as? JsonObject
+                (valueObj?.get("id") as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("Q") }
+            }.distinct().take(6)
+
+            return WikidataArtistInfo(mbid = mbid, genreQids = genreQids)
         }
         return null
+    }
+
+    fun parseArtistMbid(body: String, orderedQids: List<String>): String? =
+        parseArtistInfo(body, orderedQids)?.mbid
+
+    fun parseEntityLabels(body: String, orderedQids: List<String>): List<String> {
+        val root = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return emptyList()
+        val entities = root["entities"] as? JsonObject ?: return emptyList()
+        return orderedQids.mapNotNull { qid ->
+            val labels = (entities[qid] as? JsonObject)?.get("labels") as? JsonObject
+            val en = (labels?.get("en") as? JsonObject)?.get("value") as? JsonPrimitive
+            en?.contentOrNull?.trim()?.takeIf { it.length >= 2 }?.let(TasteProfileV3::normalizeGenre)
+        }.distinct()
     }
 }
 
 /**
- * Unauthenticated CC0 Wikidata client that resolves artist names to MusicBrainz Artist MBIDs
- * via `P434`, bypassing MusicBrainz API 503 throttling without any API key or secret.
+ * Unauthenticated CC0 Wikidata client resolving artist names to:
+ * - MusicBrainz Artist MBID (`P434`) for ListenBrainz Labs CF
+ * - Genre tags (`P136`) for taste clustering, Steck Calibration, MMR, and Mood verification
  */
 class WikidataMbidClient(
     private val http: HttpClient,
     private val baseUrl: String = "https://www.wikidata.org/w/api.php",
     private val userAgent: String = "Orphic/0.7.0 (https://github.com/Anonymous-Ekansh/Orphic)",
 ) {
-    suspend fun resolveArtistMbid(artistName: String): String? {
+    suspend fun resolveArtistInfo(artistName: String): WikidataArtistInfo? {
         val clean = artistName.trim()
         if (clean.length < 2) return null
         return try {
@@ -85,11 +115,28 @@ class WikidataMbidClient(
                 }
             }
             if (entRes.status != HttpStatusCode.OK) return null
-            WikidataJson.parseArtistMbid(entRes.bodyAsText(), qids)
+            val info = WikidataJson.parseArtistInfo(entRes.bodyAsText(), qids) ?: return null
+            if (info.genreQids.isEmpty()) return info
+
+            val gParam = URLEncoder.encode(info.genreQids.joinToString("|"), "UTF-8")
+            val labelsRes = http.get("$baseUrl?action=wbgetentities&ids=$gParam&props=labels&languages=en&format=json") {
+                header(HttpHeaders.UserAgent, userAgent)
+                header(HttpHeaders.Accept, "application/json")
+                timeout {
+                    connectTimeoutMillis = 6_000
+                    requestTimeoutMillis = 8_000
+                }
+            }
+            val labels = if (labelsRes.status == HttpStatusCode.OK) {
+                WikidataJson.parseEntityLabels(labelsRes.bodyAsText(), info.genreQids)
+            } else emptyList()
+            info.copy(genres = labels)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
             null
         }
     }
+
+    suspend fun resolveArtistMbid(artistName: String): String? = resolveArtistInfo(artistName)?.mbid
 }
