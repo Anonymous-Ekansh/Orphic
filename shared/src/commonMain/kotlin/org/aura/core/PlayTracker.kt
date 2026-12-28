@@ -59,6 +59,7 @@ class PlayTracker(
         var insertedAtMs: Long? = null,
         var lastPersistedOutcome: ListenOutcome? = null,
         var lastPersistedMs: Long = 0L,
+        var lastPersistedDurationMs: Long = 0L,
         var scrobbleEmitted: Boolean = false,
         var substantialEmitted: Boolean = false,
         var completeEmitted: Boolean = false,
@@ -121,8 +122,14 @@ class PlayTracker(
         val prevPos = current.lastPositionMs
         current.lastPositionMs = pos
 
-        // Detect replay / Repeat-One wrap on the exact same track.
-        if (prevPos >= REPLAY_MIN_PREV_POS_MS && current.listenedMs >= REPLAY_MIN_LISTENED_MS && pos < REPLAY_RESTART_POS_MS) {
+        val currentOutcome = classifyOutcome(current.listenedMs, current.durationMs)
+        // Detect replay / Repeat-One wrap only after positive listening so rewinding an intro never records EarlySkip.
+        if (
+            prevPos >= REPLAY_MIN_PREV_POS_MS &&
+            current.listenedMs >= REPLAY_MIN_LISTENED_MS &&
+            pos < REPLAY_RESTART_POS_MS &&
+            currentOutcome.isPositive
+        ) {
             finalizeActive(actions)
             val session = resolveSession(snapshot.nowMs)
             val restartedTrack = normalizedTrack(track, maxOf(current.durationMs, snapshot.durationMs))
@@ -151,14 +158,13 @@ class PlayTracker(
 
         val listened = current.listenedMs
         val duration = current.durationMs
+        val outcome = classifyOutcome(listened, duration)
 
-        // Only emit MarkHeard after meaningful engagement so 2s skips never boost recent artists.
-        if (!current.heardEmitted && listened >= engagedThresholdMs) {
+        // Only emit MarkHeard once the listen classifies as positive so early skips never boost recent artists.
+        if (!current.heardEmitted && outcome.isPositive) {
             current.heardEmitted = true
             actions += PlayAction.MarkHeard(current.track)
         }
-
-        val outcome = classifyOutcome(listened, duration)
 
         if (current.insertedAtMs == null && listened >= engagedThresholdMs) {
             val capped = if (duration > 0L) minOf(duration, listened) else listened
@@ -166,6 +172,7 @@ class PlayTracker(
             current.insertedAtMs = insertedAt
             current.lastPersistedOutcome = outcome
             current.lastPersistedMs = capped
+            current.lastPersistedDurationMs = duration
             actions += PlayAction.InsertEvent(
                 PlayRecord(
                     track = current.track,
@@ -200,13 +207,6 @@ class PlayTracker(
         return actions
     }
 
-    /** Finalizes the active item when playback ends naturally or the queue clears. */
-    fun flush(): List<PlayAction> {
-        val actions = ArrayList<PlayAction>(2)
-        finalizeActive(actions)
-        return actions
-    }
-
     private fun finalizeActive(actions: MutableList<PlayAction>) {
         val current = active ?: return
         active = null
@@ -216,7 +216,7 @@ class PlayTracker(
         val insertedAt = current.insertedAtMs
 
         if (insertedAt == null) {
-            if (listened >= minSkipSignalMs && listened < engagedThresholdMs) {
+            if (listened >= minSkipSignalMs && outcome.isSkip) {
                 actions += PlayAction.InsertEvent(
                     PlayRecord(
                         track = current.track,
@@ -225,12 +225,16 @@ class PlayTracker(
                         hourOfDay = current.hourOfDay,
                         dayOfWeek = current.dayOfWeek,
                         sessionId = current.sessionId,
-                        outcome = ListenOutcome.InstantSkip,
+                        outcome = outcome,
                         isReplay = current.isReplay,
                     )
                 )
             }
-        } else if (outcome != current.lastPersistedOutcome || capped > current.lastPersistedMs) {
+        } else if (
+            outcome != current.lastPersistedOutcome ||
+            capped > current.lastPersistedMs ||
+            current.durationMs > current.lastPersistedDurationMs
+        ) {
             actions += PlayAction.UpdateEvent(
                 track = current.track,
                 playedAtMs = insertedAt,
@@ -244,9 +248,14 @@ class PlayTracker(
     private fun promoteEvent(current: ActivePlay, outcome: ListenOutcome, actions: MutableList<PlayAction>) {
         val insertedAt = current.insertedAtMs ?: return
         val capped = if (current.durationMs > 0L) minOf(current.durationMs, current.listenedMs) else current.listenedMs
-        if (outcome != current.lastPersistedOutcome || capped > current.lastPersistedMs) {
+        if (
+            outcome != current.lastPersistedOutcome ||
+            capped > current.lastPersistedMs ||
+            current.durationMs > current.lastPersistedDurationMs
+        ) {
             current.lastPersistedOutcome = outcome
             current.lastPersistedMs = capped
+            current.lastPersistedDurationMs = current.durationMs
             actions += PlayAction.UpdateEvent(
                 track = current.track,
                 playedAtMs = insertedAt,
@@ -278,9 +287,10 @@ class PlayTracker(
         private const val REPLAY_RESTART_POS_MS = 5_000L
 
         fun classifyOutcome(listenedMs: Long, durationMs: Long): ListenOutcome = when {
+            durationMs > 0L && listenedMs > 0L && listenedMs >= (durationMs * 9L) / 10L -> ListenOutcome.Complete
+            durationMs > 0L && listenedMs > 0L && RecommendationEngine.isSubstantialListen(listenedMs, durationMs) -> ListenOutcome.Substantial
             listenedMs < ENGAGED_THRESHOLD_MS -> ListenOutcome.InstantSkip
             listenedMs < PARTIAL_THRESHOLD_MS -> ListenOutcome.EarlySkip
-            durationMs > 0L && listenedMs >= (durationMs * 9L) / 10L -> ListenOutcome.Complete
             RecommendationEngine.isSubstantialListen(listenedMs, durationMs) -> ListenOutcome.Substantial
             else -> ListenOutcome.Partial
         }

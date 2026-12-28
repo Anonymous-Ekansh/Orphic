@@ -1,5 +1,6 @@
 package org.aura.core
 
+import java.util.Locale
 import kotlin.math.ln
 import kotlin.test.*
 
@@ -136,8 +137,11 @@ class RecommendationEvalTest {
         assertEquals(setOf("p2", "p3"), bootstrapRanked.take(2).map { it.id }.toSet())
 
         println(
-            "EVAL_BASELINE hr@5=$hr ndcg@5=%.3f ild=%.3f novelty=%.3f skipSuppression=$skipSuppression capViolations=$violations"
-                .format(ndcg, ild, nov)
+            String.format(
+                Locale.US,
+                "EVAL_BASELINE hr@5=%s ndcg@5=%.3f ild=%.3f novelty=%.3f skipSuppression=%s capViolations=%d",
+                hr, ndcg, ild, nov, skipSuppression, violations,
+            )
         )
     }
 }

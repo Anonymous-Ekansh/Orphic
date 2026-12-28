@@ -81,7 +81,7 @@ data class TasteProfile(
 object RecommendationEngine {
     const val SUPPORT_EMAIL = "helloworldiamekansh@gmail.com"
     const val FOUR_HOURS_MS = 4L * 60L * 60L * 1000L
-    private const val WEEK_MS = 7L * 24L * 60L * 60L * 1000L
+    const val WEEK_MS = 7L * 24L * 60L * 60L * 1000L
     private const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
     private const val MIN_SUBSTANTIAL_FALLBACK_MS = 60_000L
 
@@ -353,11 +353,17 @@ object RecommendationEngine {
             // Process negative skip feedback and replays from chronological events.
             val latestTs = nowMs ?: recentEvents.maxOfOrNull { it.playedAtMs } ?: 0L
             val positiveArtists = HashSet<String>()
+            val replayArtistCounts = HashMap<String, Int>()
             for (event in recentEvents) {
                 val tk = trackKey(event.track)
                 if (event.isReplay && !event.outcome.isSkip) {
                     replayKeys += tk
-                    bump(event.track.artist.name, 0.9)
+                    for (segment in splitArtistSegments(event.track.artist.name)) {
+                        val key = normalizeArtistKey(segment)
+                        if (key.length < 2 || key in JUNK_ARTISTS) continue
+                        displayNames.putIfAbsent(key, segment)
+                        replayArtistCounts[key] = (replayArtistCounts[key] ?: 0) + 1
+                    }
                 }
                 if (latestTs > 0L && event.playedAtMs < latestTs - WEEK_MS) continue
                 when (event.outcome) {
@@ -382,6 +388,10 @@ object RecommendationEngine {
                     }
                     else -> Unit
                 }
+            }
+            // Log-scale replay boosts so looping a single song cannot drown out overall taste.
+            for ((key, count) in replayArtistCounts) {
+                weights[key] = (weights[key] ?: 0.0) + 0.9 * ln(1.0 + count.toDouble())
             }
             // Dampen artist cooldown if the listener also substantially enjoyed that artist recently.
             for (token in positiveArtists) {

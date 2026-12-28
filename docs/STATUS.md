@@ -5,11 +5,11 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 ## Recent milestones
 
 ### Recommendation engine Phase 1: PlayTracker, aura.db v4, radio decoupling & eval harness (`feat/recsys-phase-1`)
-- **Pure KMP `PlayTracker` (`PlayTracker.kt`, `MainActivity.kt`):** Tracks real accumulated listening time (immune to seek-scrubbing), emits `MarkHeard` only after `10s` of real play (fixing 2s skips boosting recent artists), distinguishes pause from skip, detects replays (Repeat-One / restarts), rolls sessions after 30 min idle, and honors `pauseHistory`.
-- **Non-destructive SQLDelight v3 → v4 migration (`3.sqm`, `History.sq`, `History.kt`):** Adds `day_of_week`, `session_id`, `outcome` (default `'legacy'`), `is_replay`, and `idx_play_event_outcome_time`. Stats/recap/forgotten queries exclude `'instant_skip'` and `'early_skip'` while `recentEvents` keeps all outcomes for ranking.
+- **Pure KMP `PlayTracker` (`PlayTracker.kt`, `MainActivity.kt`):** Tracks real accumulated listening time (immune to seek-scrubbing), classifies short tracks (`<30s`) by completion/substantial ratios before skip thresholds, emits `MarkHeard` only once `outcome.isPositive`, avoids finalizing early-song rewinds as `EarlySkip`, detects replays (Repeat-One / restarts), rolls sessions after 30 min idle, caches `Calendar` fields until track start/wrap, drops unused `flush()`, and honors `pauseHistory`.
+- **Non-destructive SQLDelight v3 → v4 migration (`3.sqm`, `History.sq`, `History.kt`):** Adds `day_of_week`, `session_id`, `outcome` (default `'legacy'`), `is_replay`, and `idx_play_event_outcome_time`. Stats/recap/forgotten queries exclude `'instant_skip'` and `'early_skip'`; `updatePlayOutcome` persists late-resolved `duration_ms` via `MAX`; `recentPositiveEvents`, `recentSkipsSince`, and `recentHistoryForRanking` keep skips from evicting real listening history.
 - **Decoupled YouTube graph fetch (`InnerTube.kt`, `YouTubeProvider.kt`):** Moves `related()` off `streamLock` onto `relatedLock`, fetches YouTube Music `RDAMVM<id>` automix radio via InnerTube `/next` first (with `parseRadioPage` + continuation + seed self-exclusion, fixing trailing-space `- Topic` stripping), falls back to NewPipe outside `streamLock`, and exposes `radio(track, continuation)`.
-- **Ranking & Home shelf (`Recommendations.kt`, `Discover.kt`, `MainActivity.kt`):** Adds multi-artist split aggregation (`aggregateArtists`), soft playlist affinity, 7-day skip cooldowns (dampened by positive plays), replay and forgotten-track boosts, Spotify/Local seed retention with fallback queries, and removes redundant `picksFrom(...)` re-ranking in `Discover.kt`.
-- **Verification:** `./gradlew.bat :shared:jvmTest :app:assembleDebug --no-daemon` (Temurin JDK 17, Android SDK 35) passed with **113/113** deterministic tests (`app-debug.apk` `22.29 MB`). Offline baseline (`RecommendationEvalTest`): `hr@5=1.0`, `ndcg@5=0.765`, `ild=0.964`, `novelty=1.000`, `skipSuppression=1.0`, `capViolations=0`.
+- **Ranking & Home shelf (`Recommendations.kt`, `Discover.kt`, `MainActivity.kt`):** Adds multi-artist split aggregation (`aggregateArtists`), soft playlist affinity, 7-day skip cooldowns (dampened by positive plays), log-scaled replay boosts (`0.9 * ln(1 + count)`), forgotten-track boosts, Spotify/Local seed retention with fallback queries, and removes redundant `picksFrom(...)` re-ranking in `Discover.kt`.
+- **Verification:** `./gradlew.bat :shared:jvmTest :app:assembleDebug --no-daemon` (Temurin JDK 17, Android SDK 35) passed with **121/121** deterministic tests (`app-debug.apk` `22.29 MB`). Offline baseline (`RecommendationEvalTest`, `Locale.US`): `hr@5=1.0`, `ndcg@5=0.765`, `ild=0.964`, `novelty=1.000`, `skipSuppression=1.0`, `capViolations=0`.
 
 ### Release signing setup
 - Wired optional `signingConfigs.release` and `buildTypes.release` (`isMinifyEnabled = false`) in `app/build.gradle.kts`, loading untracked `keystore.properties` when present so public checkouts continue to build cleanly.
@@ -65,7 +65,7 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 
 ## Verification
 
-- Deterministic unit tests: `./gradlew :shared:jvmTest :app:assembleDebug` (**113/113** passing, `0` failed, `0` skipped).
+- Deterministic unit tests: `./gradlew :shared:jvmTest :app:assembleDebug` (**121/121** passing, `0` failed, `0` skipped).
 - Opt-in live metadata checks: `./gradlew :shared:liveProviderTest`.
 - Playback instrumentation: `./gradlew :app:assembleDebugAndroidTest` + `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner` (loopback HTTPS synthetic PCM & silent gradient test).
 - Deferred items: Android Auto `MediaLibraryService`, dual-deck crossfade.

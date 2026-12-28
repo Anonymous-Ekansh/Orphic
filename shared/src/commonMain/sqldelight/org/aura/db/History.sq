@@ -35,6 +35,7 @@ WHERE provider = :provider AND track_id = :trackId AND played_at_ms = :playedAtM
 updatePlayOutcome:
 UPDATE play_event
 SET play_time_ms = MAX(play_time_ms, :playTimeMs),
+    duration_ms = MAX(duration_ms, :durationMs),
     outcome = :outcome,
     is_replay = MAX(is_replay, :isReplay)
 WHERE provider = :provider AND track_id = :trackId AND played_at_ms = :playedAtMs;
@@ -43,6 +44,22 @@ recentEvents:
 SELECT provider, track_id, title, artist, album, duration_ms, artwork,
        played_at_ms, play_time_ms, hour_of_day, day_of_week, session_id, outcome, is_replay
 FROM play_event
+ORDER BY played_at_ms DESC
+LIMIT ?;
+
+recentPositiveEvents:
+SELECT provider, track_id, title, artist, album, duration_ms, artwork,
+       played_at_ms, play_time_ms, hour_of_day, day_of_week, session_id, outcome, is_replay
+FROM play_event
+WHERE outcome NOT IN ('instant_skip', 'early_skip')
+ORDER BY played_at_ms DESC
+LIMIT ?;
+
+recentSkipsSince:
+SELECT provider, track_id, title, artist, album, duration_ms, artwork,
+       played_at_ms, play_time_ms, hour_of_day, day_of_week, session_id, outcome, is_replay
+FROM play_event
+WHERE outcome IN ('instant_skip', 'early_skip') AND played_at_ms >= ?
 ORDER BY played_at_ms DESC
 LIMIT ?;
 

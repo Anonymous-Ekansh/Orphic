@@ -1059,8 +1059,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     for (list in lists) list.getOrNull(i)?.let(this::add)
                 }
             }
+            val nowMs = System.currentTimeMillis()
             val recentEvents = withContext(Dispatchers.IO) {
-                runCatching { historyStore.recentEvents(400L) }.getOrDefault(emptyList())
+                runCatching {
+                    historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
+                }.getOrDefault(emptyList())
             }
             val stats = allStats.value
             val ranked = RecommendationEngine.rank(
@@ -1070,7 +1073,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 topTracks = stats.topTracks,
                 forgotten = stats.forgotten,
                 recentEvents = recentEvents,
-                nowMs = System.currentTimeMillis(),
+                nowMs = nowMs,
                 limit = 24,
                 maxPerArtist = 2,
             )
@@ -1126,7 +1129,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val stats = allStats.value
         picksJob = viewModelScope.launch {
             val recentEvents = withContext(Dispatchers.IO) {
-                runCatching { historyStore.recentEvents(400L) }.getOrDefault(emptyList())
+                runCatching {
+                    historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
+                }.getOrDefault(emptyList())
             }
             val seeds = RecommendationEngine.selectTasteSeeds(
                 records = recentEvents,
@@ -1394,19 +1399,31 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
             }
             val playTracker = PlayTracker()
+            var lastTrackKey: String? = null
+            var lastElapsed = 0L
+            var cachedHour = 0
+            var cachedDayOfWeek = 0
             engine.state.collect { state ->
-                val cal = java.util.Calendar.getInstance()
+                val track = state.current
+                val trackKey = track?.let { "${it.provider}:${it.id}" }
+                if (trackKey != lastTrackKey || (track != null && state.elapsed < lastElapsed)) {
+                    val cal = java.util.Calendar.getInstance()
+                    cachedHour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+                    cachedDayOfWeek = cal.get(java.util.Calendar.DAY_OF_WEEK)
+                    lastTrackKey = trackKey
+                }
+                lastElapsed = state.elapsed
                 val actions = playTracker.onSnapshot(
                     PlaybackSnapshot(
-                        track = state.current,
+                        track = track,
                         positionMs = state.elapsed,
                         durationMs = state.duration,
                         playing = state.playing,
                         buffering = state.buffering,
                         speed = listening.value.playbackSpeed,
                         nowMs = System.currentTimeMillis(),
-                        hourOfDay = cal.get(java.util.Calendar.HOUR_OF_DAY),
-                        dayOfWeek = cal.get(java.util.Calendar.DAY_OF_WEEK),
+                        hourOfDay = cachedHour,
+                        dayOfWeek = cachedDayOfWeek,
                         pauseHistory = listening.value.pauseHistory,
                     )
                 )

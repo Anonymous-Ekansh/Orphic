@@ -247,4 +247,27 @@ class RecommendationsTest {
         assertEquals("old1", ranked[1].id)
         assertEquals("neu1", ranked[2].id)
     }
+
+    @Test fun replayBoostIsLogScaledInsteadOfLinear() {
+        val now = 100L * 24L * 60L * 60L * 1000L
+        val song = Track("loop1", "YouTube", "Loop Song", Artist("Loop Artist"), durationMs = 200_000L, availability = Availability.Stream)
+        val oneReplay = listOf(
+            PlayRecord(song, now - 1_000L, 190_000L, outcome = ListenOutcome.Complete, isReplay = true),
+        )
+        val tenReplays = (1..10).map { idx ->
+            PlayRecord(song, now - idx * 1_000L, 190_000L, outcome = ListenOutcome.Complete, isReplay = true)
+        }
+        val tenWithoutReplay = (1..10).map { idx ->
+            PlayRecord(song, now - idx * 1_000L, 190_000L, outcome = ListenOutcome.Complete, isReplay = false)
+        }
+
+        val (profileOne, _) = RecommendationEngine.buildProfile(Listening(), recentEvents = oneReplay, nowMs = now)
+        val (profileTen, _) = RecommendationEngine.buildProfile(Listening(), recentEvents = tenReplays, nowMs = now)
+        val (profileTenBase, _) = RecommendationEngine.buildProfile(Listening(), recentEvents = tenWithoutReplay, nowMs = now)
+
+        val tenReplayDelta = (profileTen.artistWeights["loop artist"] ?: 0.0) - (profileTenBase.artistWeights["loop artist"] ?: 0.0)
+        assertEquals(0.9 * kotlin.math.ln(11.0), tenReplayDelta, 1e-6)
+        assertTrue(tenReplayDelta < 3.0, "Expected log-scaled replay boost for 10 replays (< 3.0), got $tenReplayDelta")
+        assertTrue((profileTen.artistWeights["loop artist"] ?: 0.0) > (profileOne.artistWeights["loop artist"] ?: 0.0))
+    }
 }

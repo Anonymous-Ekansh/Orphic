@@ -56,7 +56,7 @@ class PlayTrackerTest {
         assertTrue(tracker.onSnapshot(snap(a, pos = 4_000L, now = 5_000L, playing = false)).isEmpty())
         assertTrue(tracker.onSnapshot(snap(a, pos = 4_000L, now = 65_000L, playing = true)).isEmpty())
 
-        // Resume accumulating from 4s across small ticks until >= 10s real listening.
+        // Resume accumulating from 4s across small ticks until 10s real listening: EarlySkip inserted, no MarkHeard yet.
         var actions = emptyList<PlayAction>()
         var pos = 4_000L
         var now = 65_000L
@@ -65,9 +65,18 @@ class PlayTrackerTest {
             now += 1_000L
             actions = actions + tracker.onSnapshot(snap(a, pos = pos, now = now))
         }
-        assertTrue(actions.any { it is PlayAction.MarkHeard && it.track.id == "a" })
+        assertFalse(actions.any { it is PlayAction.MarkHeard }, "10s listen on a 200s track must not emit MarkHeard")
         val inserted = actions.filterIsInstance<PlayAction.InsertEvent>().single().record
         assertEquals(ListenOutcome.EarlySkip, inserted.outcome)
+
+        // Continue to 30s real listening (2s pre-pause + 8s + 20s) -> MarkHeard fires and promotes to Partial.
+        repeat(20) {
+            pos += 1_000L
+            now += 1_000L
+            actions = actions + tracker.onSnapshot(snap(a, pos = pos, now = now))
+        }
+        assertTrue(actions.any { it is PlayAction.MarkHeard && it.track.id == "a" })
+        assertTrue(actions.filterIsInstance<PlayAction.UpdateEvent>().any { it.outcome == ListenOutcome.Partial })
     }
 
     @Test fun seekScrubToEndDoesNotFakeSubstantialListen() {
@@ -144,5 +153,115 @@ class PlayTrackerTest {
         assertTrue(tracker.onSnapshot(snap(a, pos = 0L, now = 5_000_000L, pauseHistory = true)).isEmpty())
         assertTrue(tracker.onSnapshot(snap(a, pos = 2_000L, now = 5_002_000L, pauseHistory = true)).isEmpty())
         assertTrue(tracker.onSnapshot(snap(b, pos = 0L, now = 5_005_000L, pauseHistory = true)).isEmpty())
+    }
+
+    @Test fun earlySkipAt12SecondsDoesNotEmitMarkHeard() {
+        val tracker = PlayTracker()
+        val a = song("a", durationMs = 200_000L)
+        val b = song("b", durationMs = 200_000L)
+
+        val collected = mutableListOf<PlayAction>()
+        collected += tracker.onSnapshot(snap(a, pos = 0L, now = 0L))
+        for (sec in 1..12) {
+            collected += tracker.onSnapshot(snap(a, pos = sec * 1_000L, now = sec * 1_000L))
+        }
+        collected += tracker.onSnapshot(snap(b, pos = 0L, now = 13_000L))
+
+        assertFalse(collected.any { it is PlayAction.MarkHeard }, "Early skip at 12s must never emit MarkHeard")
+        val inserted = collected.filterIsInstance<PlayAction.InsertEvent>().single().record
+        assertEquals(ListenOutcome.EarlySkip, inserted.outcome)
+        val updated = collected.filterIsInstance<PlayAction.UpdateEvent>().last()
+        assertEquals(ListenOutcome.EarlySkip, updated.outcome)
+        assertEquals(12_000L, updated.playTimeMs)
+    }
+
+    @Test fun shortTrackUnder30SecondsCompletesAndEmitsMarkHeard() {
+        val tracker = PlayTracker()
+        val interlude = song("short", durationMs = 20_000L)
+        val next = song("next", durationMs = 200_000L)
+
+        val collected = mutableListOf<PlayAction>()
+        collected += tracker.onSnapshot(snap(interlude, pos = 0L, now = 0L))
+        for (sec in 1..20) {
+            collected += tracker.onSnapshot(snap(interlude, pos = sec * 1_000L, now = sec * 1_000L))
+        }
+        collected += tracker.onSnapshot(snap(next, pos = 0L, now = 21_000L))
+
+        assertEquals(1, collected.count { it is PlayAction.MarkHeard && it.track.id == "short" })
+        assertEquals(1, collected.count { it is PlayAction.TrackCompleted && it.track.id == "short" })
+        val outcomes = collected.filterIsInstance<PlayAction.UpdateEvent>().map { it.outcome }
+        assertTrue(ListenOutcome.Substantial in outcomes)
+        assertTrue(ListenOutcome.Complete in outcomes)
+        assertEquals(ListenOutcome.Complete, collected.filterIsInstance<PlayAction.UpdateEvent>().last().outcome)
+        assertEquals(ListenOutcome.Complete, PlayTracker.classifyOutcome(20_000L, 20_000L))
+        assertEquals(ListenOutcome.Substantial, PlayTracker.classifyOutcome(12_000L, 20_000L))
+        assertEquals(ListenOutcome.EarlySkip, PlayTracker.classifyOutcome(11_000L, 20_000L))
+    }
+
+    @Test fun shortTrackUnder10SecondsCompletesWithoutRecordingInstantSkip() {
+        val tracker = PlayTracker()
+        val bumper = song("bumper", durationMs = 8_000L)
+        val next = song("next", durationMs = 200_000L)
+
+        val collected = mutableListOf<PlayAction>()
+        collected += tracker.onSnapshot(snap(bumper, pos = 0L, now = 0L))
+        for (sec in 1..8) {
+            collected += tracker.onSnapshot(snap(bumper, pos = sec * 1_000L, now = sec * 1_000L))
+        }
+        collected += tracker.onSnapshot(snap(next, pos = 0L, now = 9_000L))
+
+        assertTrue(collected.any { it is PlayAction.MarkHeard && it.track.id == "bumper" })
+        assertFalse(collected.any { it is PlayAction.InsertEvent }, "Completing an 8s track must not record InstantSkip")
+    }
+
+    @Test fun rewindingFrom18SecondsToStartThenPausingDoesNotFinalizeEarlySkip() {
+        val tracker = PlayTracker()
+        val a = song("a", durationMs = 200_000L)
+
+        val initial = mutableListOf<PlayAction>()
+        initial += tracker.onSnapshot(snap(a, pos = 0L, now = 0L))
+        for (sec in 1..18) {
+            initial += tracker.onSnapshot(snap(a, pos = sec * 1_000L, now = sec * 1_000L))
+        }
+        assertFalse(initial.any { it is PlayAction.MarkHeard })
+        assertEquals(ListenOutcome.EarlySkip, initial.filterIsInstance<PlayAction.InsertEvent>().single().record.outcome)
+
+        // Rewind from 18s back to 0s and pause: must NOT finalize EarlySkip or trigger replay reset.
+        val rewind = tracker.onSnapshot(snap(a, pos = 0L, now = 19_000L, playing = true))
+        assertFalse(rewind.any { it is PlayAction.UpdateEvent })
+        assertFalse(rewind.any { it is PlayAction.NotifyNowPlaying })
+        val paused = tracker.onSnapshot(snap(a, pos = 0L, now = 20_000L, playing = false))
+        assertTrue(paused.isEmpty())
+
+        // Resume for 12s (total 30s real listening) -> promotes cleanly to Partial and emits MarkHeard.
+        val resumed = mutableListOf<PlayAction>()
+        resumed += tracker.onSnapshot(snap(a, pos = 0L, now = 25_000L, playing = true))
+        for (sec in 1..12) {
+            resumed += tracker.onSnapshot(snap(a, pos = sec * 1_000L, now = 25_000L + sec * 1_000L))
+        }
+        assertTrue(resumed.any { it is PlayAction.MarkHeard && it.track.id == "a" })
+        val promoted = resumed.filterIsInstance<PlayAction.UpdateEvent>().last()
+        assertEquals(ListenOutcome.Partial, promoted.outcome)
+        assertFalse(promoted.isReplay)
+    }
+
+    @Test fun lateResolvedDurationIsCarriedInUpdateEvent() {
+        val tracker = PlayTracker()
+        val a = song("a", durationMs = 0L)
+
+        val collected = mutableListOf<PlayAction>()
+        collected += tracker.onSnapshot(snap(a, pos = 0L, now = 0L, durationMs = 0L))
+        for (sec in 1..11) {
+            collected += tracker.onSnapshot(snap(a, pos = sec * 1_000L, now = sec * 1_000L, durationMs = 0L))
+        }
+        val inserted = collected.filterIsInstance<PlayAction.InsertEvent>().single().record
+        assertEquals(0L, inserted.track.durationMs)
+
+        // Duration resolves at 12s to an 18s interlude -> promotes to Substantial with durationMs = 18_000L.
+        val resolved = tracker.onSnapshot(snap(a, pos = 12_000L, now = 12_000L, durationMs = 18_000L))
+        assertTrue(resolved.any { it is PlayAction.MarkHeard && it.track.id == "a" })
+        val update = resolved.filterIsInstance<PlayAction.UpdateEvent>().single()
+        assertEquals(18_000L, update.track.durationMs)
+        assertEquals(ListenOutcome.Substantial, update.outcome)
     }
 }

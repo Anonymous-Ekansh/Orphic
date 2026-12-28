@@ -182,4 +182,52 @@ class HistoryTest {
         assertEquals(4, updatedReal.dayOfWeek)
         assertEquals(55L, updatedReal.sessionId)
     }
+
+    @Test
+    fun lateResolvedDurationPersistsViaMax() {
+        val db = freshDb()
+        val store = HistoryStore(db)
+        val unknown = Track("u1", "YouTube", "Interlude", Artist("Artist"), durationMs = 0L, availability = Availability.Stream)
+        val resolved = unknown.copy(durationMs = 18_000L)
+
+        store.recordEvent(PlayRecord(unknown, 10_000L, 10_000L, outcome = ListenOutcome.EarlySkip))
+        assertEquals(0L, store.recentPositiveEvents(10).size.toLong())
+        store.updatePlayOutcome(resolved, 10_000L, 18_000L, ListenOutcome.Complete, isReplay = false)
+
+        val stored = store.recentPositiveEvents(10).single()
+        assertEquals(18_000L, stored.track.durationMs)
+        assertEquals(18_000L, stored.playTimeMs)
+        assertEquals(ListenOutcome.Complete, stored.outcome)
+
+        // Passing 0 duration later must never overwrite a known duration.
+        store.updatePlayOutcome(unknown, 10_000L, 18_000L, ListenOutcome.Complete, isReplay = false)
+        assertEquals(18_000L, store.recentPositiveEvents(10).single().track.durationMs)
+    }
+
+    @Test
+    fun heavySkippingDoesNotEvictOlderPositiveEvents() {
+        val db = freshDb()
+        val store = HistoryStore(db)
+        val now = 20L * 24L * 60L * 60L * 1000L
+        val weekAgo = now - RecommendationEngine.WEEK_MS
+
+        val oldReal = Track("real1", "YouTube", "Loved Classic", Artist("Fav"), durationMs = 200_000L, availability = Availability.Stream)
+        store.recordEvent(PlayRecord(oldReal, weekAgo - 5_000L, 190_000L, outcome = ListenOutcome.Complete))
+
+        // Insert 1 old skip outside the window and 12 recent skips inside the window.
+        val oldSkip = Track("oldsk", "YouTube", "Old Skip", Artist("Old"), durationMs = 200_000L, availability = Availability.Stream)
+        store.recordEvent(PlayRecord(oldSkip, weekAgo - 1_000L, 2_000L, outcome = ListenOutcome.InstantSkip))
+        for (i in 1..12) {
+            val skip = Track("sk$i", "YouTube", "Skip $i", Artist("Spam"), durationMs = 200_000L, availability = Availability.Stream)
+            store.recordEvent(PlayRecord(skip, now - (13 - i) * 1_000L, 2_500L, outcome = ListenOutcome.InstantSkip))
+        }
+
+        // Combined recentEvents(10) drops the older real listen, whereas recentHistoryForRanking keeps both.
+        assertFalse(store.recentEvents(10).any { it.track.id == "real1" })
+        val combined = store.recentHistoryForRanking(skipSinceMs = weekAgo, positiveLimit = 10L, skipLimit = 10L)
+        assertTrue(combined.any { it.track.id == "real1" && it.outcome == ListenOutcome.Complete })
+        assertFalse(combined.any { it.track.id == "oldsk" }, "Skips older than skipSinceMs must be excluded")
+        assertEquals(10, combined.count { it.outcome.isSkip })
+        assertEquals(1, combined.count { it.outcome.isPositive })
+    }
 }
