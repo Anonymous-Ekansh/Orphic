@@ -4,6 +4,13 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 
 ## Recent milestones
 
+### Recommendation engine Phase 1: PlayTracker, aura.db v4, radio decoupling & eval harness (`feat/recsys-phase-1`)
+- **Pure KMP `PlayTracker` (`PlayTracker.kt`, `MainActivity.kt`):** Tracks real accumulated listening time (immune to seek-scrubbing), emits `MarkHeard` only after `10s` of real play (fixing 2s skips boosting recent artists), distinguishes pause from skip, detects replays (Repeat-One / restarts), rolls sessions after 30 min idle, and honors `pauseHistory`.
+- **Non-destructive SQLDelight v3 → v4 migration (`3.sqm`, `History.sq`, `History.kt`):** Adds `day_of_week`, `session_id`, `outcome` (default `'legacy'`), `is_replay`, and `idx_play_event_outcome_time`. Stats/recap/forgotten queries exclude `'instant_skip'` and `'early_skip'` while `recentEvents` keeps all outcomes for ranking.
+- **Decoupled YouTube graph fetch (`InnerTube.kt`, `YouTubeProvider.kt`):** Moves `related()` off `streamLock` onto `relatedLock`, fetches YouTube Music `RDAMVM<id>` automix radio via InnerTube `/next` first (with `parseRadioPage` + continuation + seed self-exclusion, fixing trailing-space `- Topic` stripping), falls back to NewPipe outside `streamLock`, and exposes `radio(track, continuation)`.
+- **Ranking & Home shelf (`Recommendations.kt`, `Discover.kt`, `MainActivity.kt`):** Adds multi-artist split aggregation (`aggregateArtists`), soft playlist affinity, 7-day skip cooldowns (dampened by positive plays), replay and forgotten-track boosts, Spotify/Local seed retention with fallback queries, and removes redundant `picksFrom(...)` re-ranking in `Discover.kt`.
+- **Verification:** `./gradlew.bat :shared:jvmTest :app:assembleDebug --no-daemon` (Temurin JDK 17, Android SDK 35) passed with **113/113** deterministic tests (`app-debug.apk` `22.29 MB`). Offline baseline (`RecommendationEvalTest`): `hr@5=1.0`, `ndcg@5=0.765`, `ild=0.964`, `novelty=1.000`, `skipSuppression=1.0`, `capViolations=0`.
+
 ### Release signing setup
 - Wired optional `signingConfigs.release` and `buildTypes.release` (`isMinifyEnabled = false`) in `app/build.gradle.kts`, loading untracked `keystore.properties` when present so public checkouts continue to build cleanly.
 - Added `keystore.properties` to `.gitignore`; keystore lives outside the repository (`0600`).
@@ -58,7 +65,7 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 
 ## Verification
 
-- Deterministic unit tests: `./gradlew :shared:jvmTest :app:assembleDebug` (**103/103** passing, `0` failed, `0` skipped).
+- Deterministic unit tests: `./gradlew :shared:jvmTest :app:assembleDebug` (**113/113** passing, `0` failed, `0` skipped).
 - Opt-in live metadata checks: `./gradlew :shared:liveProviderTest`.
 - Playback instrumentation: `./gradlew :app:assembleDebugAndroidTest` + `adb shell am instrument -w org.aura.player.test/androidx.test.runner.AndroidJUnitRunner` (loopback HTTPS synthetic PCM & silent gradient test).
 - Deferred items: Android Auto `MediaLibraryService`, dual-deck crossfade.
@@ -67,7 +74,7 @@ Current build: **v0.7.0** (`versionCode = 7`, `org.aura.player`), Android-first 
 
 | File | Contents |
 |---|---|
-| `aura.db` | SQLDelight v3 — imported local audio + play event history (with `hour_of_day`) |
+| `aura.db` | SQLDelight v4 — imported local audio + play/skip event history (`hour_of_day`, `day_of_week`, `session_id`, `outcome`, `is_replay`) |
 | `listening.json` | Playlists, favourites, recent tracks, hidden filters & settings |
 | `home_cache.json` | Cold-start Home discovery snapshot (v2) |
 | `lyrics_cache.json` | Bounded offline synced lyrics cache |

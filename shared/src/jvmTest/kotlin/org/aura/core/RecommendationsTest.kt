@@ -200,4 +200,51 @@ class RecommendationsTest {
         assertFalse(profile.resetHidden().isHidden(blockedSong))
         assertFalse(profile.resetHidden().isHidden(blockedArtistSong))
     }
+
+    @Test fun aggregateArtistsSplitsCollaborationsAndExcludesSkips() {
+        val now = 50L * 24L * 60L * 60L * 1000L
+        val collab = Track("c1", "YouTube", "Duet", Artist("Artist A, Artist B"), durationMs = 200_000L, availability = Availability.Stream)
+        val solo = Track("c2", "YouTube", "Solo", Artist("Artist A"), durationMs = 180_000L, availability = Availability.Stream)
+        val skip = Track("c3", "YouTube", "Bad Skip", Artist("Artist B"), durationMs = 180_000L, availability = Availability.Stream)
+
+        val aggregated = RecommendationEngine.aggregateArtists(
+            listOf(
+                PlayRecord(collab, now - 1_000L, 180_000L, outcome = ListenOutcome.Complete),
+                PlayRecord(solo, now - 2_000L, 160_000L, outcome = ListenOutcome.Substantial),
+                PlayRecord(skip, now - 3_000L, 2_000L, outcome = ListenOutcome.InstantSkip),
+            )
+        )
+        val byName = aggregated.associateBy { it.name }
+        assertEquals(2L, byName["Artist A"]?.plays)
+        assertEquals(340_000L, byName["Artist A"]?.totalMs)
+        assertEquals(1L, byName["Artist B"]?.plays)
+        assertEquals(180_000L, byName["Artist B"]?.totalMs)
+    }
+
+    @Test fun forgottenTracksAndReplaysBoostCandidatesAndSkipCooldownDampensAfterPositivePlay() {
+        val now = 90L * 24L * 60L * 60L * 1000L
+        val oldGem = Track("old1", "YouTube", "Old Gem", Artist("Old Artist"), artwork = "https://art/old", durationMs = 200_000L, availability = Availability.Stream)
+        val replayed = Track("rep1", "YouTube", "Replay Song", Artist("Rep Artist"), artwork = "https://art/rep", durationMs = 200_000L, availability = Availability.Stream)
+        val neutral = Track("neu1", "YouTube", "Neutral", Artist("Neutral Artist"), artwork = "https://art/neu", durationMs = 200_000L, availability = Availability.Stream)
+        val spotifySeed = Track("sp1", "Spotify", "Imported Track", Artist("Imported Artist"), artwork = "https://art/sp", durationMs = 200_000L, availability = Availability.Stream)
+
+        val events = listOf(
+            PlayRecord(replayed, now - 2_000L, 190_000L, outcome = ListenOutcome.Complete, isReplay = true),
+            PlayRecord(Track("s1", "YouTube", "One Skip", Artist("Rep Artist"), durationMs = 200_000L, availability = Availability.Stream), now - 5_000L, 2_500L, outcome = ListenOutcome.InstantSkip),
+            PlayRecord(spotifySeed, now - 1_000L, 180_000L, outcome = ListenOutcome.Complete),
+        )
+        val seeds = RecommendationEngine.selectTasteSeeds(events, Listening(), nowMs = now, currentHour = 15)
+        assertTrue(seeds.ordered().any { it.provider == "Spotify" && it.id == "sp1" }, "Spotify seeds must be preserved")
+
+        val ranked = RecommendationEngine.rank(
+            candidates = listOf(neutral, oldGem, replayed),
+            listening = Listening(),
+            forgotten = listOf(oldGem),
+            recentEvents = events,
+            nowMs = now,
+        )
+        assertEquals("rep1", ranked.first().id)
+        assertEquals("old1", ranked[1].id)
+        assertEquals("neu1", ranked[2].id)
+    }
 }

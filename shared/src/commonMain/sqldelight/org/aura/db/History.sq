@@ -9,23 +9,39 @@ CREATE TABLE play_event (
     artwork TEXT,
     played_at_ms INTEGER NOT NULL,
     play_time_ms INTEGER NOT NULL,
-    hour_of_day INTEGER NOT NULL DEFAULT -1
+    hour_of_day INTEGER NOT NULL DEFAULT -1,
+    day_of_week INTEGER NOT NULL DEFAULT -1,
+    session_id INTEGER NOT NULL DEFAULT 0,
+    outcome TEXT NOT NULL DEFAULT 'legacy',
+    is_replay INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX idx_play_event_time ON play_event(played_at_ms);
 CREATE INDEX idx_play_event_track ON play_event(provider, track_id);
+CREATE INDEX idx_play_event_outcome_time ON play_event(outcome, played_at_ms);
 
 recordPlay:
-INSERT INTO play_event(provider, track_id, title, artist, album, duration_ms, artwork, played_at_ms, play_time_ms, hour_of_day)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO play_event(
+    provider, track_id, title, artist, album, duration_ms, artwork,
+    played_at_ms, play_time_ms, hour_of_day, day_of_week, session_id, outcome, is_replay
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 updatePlayTime:
 UPDATE play_event
 SET play_time_ms = MAX(play_time_ms, :playTimeMs)
 WHERE provider = :provider AND track_id = :trackId AND played_at_ms = :playedAtMs;
 
+updatePlayOutcome:
+UPDATE play_event
+SET play_time_ms = MAX(play_time_ms, :playTimeMs),
+    outcome = :outcome,
+    is_replay = MAX(is_replay, :isReplay)
+WHERE provider = :provider AND track_id = :trackId AND played_at_ms = :playedAtMs;
+
 recentEvents:
-SELECT provider, track_id, title, artist, album, duration_ms, artwork, played_at_ms, play_time_ms, hour_of_day
+SELECT provider, track_id, title, artist, album, duration_ms, artwork,
+       played_at_ms, play_time_ms, hour_of_day, day_of_week, session_id, outcome, is_replay
 FROM play_event
 ORDER BY played_at_ms DESC
 LIMIT ?;
@@ -33,13 +49,13 @@ LIMIT ?;
 totalsSince:
 SELECT COUNT(1) AS play_count, COALESCE(SUM(play_time_ms), 0) AS total_ms
 FROM play_event
-WHERE played_at_ms >= ?;
+WHERE played_at_ms >= ? AND outcome NOT IN ('instant_skip', 'early_skip');
 
 topTracksSince:
 SELECT provider, track_id, title, artist, album, duration_ms, artwork,
        COUNT(1) AS plays, COALESCE(SUM(play_time_ms), 0) AS total_ms
 FROM play_event
-WHERE played_at_ms >= ?
+WHERE played_at_ms >= ? AND outcome NOT IN ('instant_skip', 'early_skip')
 GROUP BY provider, track_id
 ORDER BY total_ms DESC, plays DESC
 LIMIT ?;
@@ -47,7 +63,7 @@ LIMIT ?;
 topArtistsSince:
 SELECT artist, COUNT(1) AS plays, COALESCE(SUM(play_time_ms), 0) AS total_ms, MAX(artwork) AS artwork
 FROM play_event
-WHERE played_at_ms >= ? AND artist != ''
+WHERE played_at_ms >= ? AND artist != '' AND outcome NOT IN ('instant_skip', 'early_skip')
 GROUP BY artist
 ORDER BY total_ms DESC, plays DESC
 LIMIT ?;
@@ -57,6 +73,7 @@ SELECT provider, track_id, title, artist, album, duration_ms, artwork,
        SUM(CASE WHEN played_at_ms < :cutoffMs THEN play_time_ms ELSE 0 END) AS old_ms,
        SUM(CASE WHEN played_at_ms >= :cutoffMs THEN play_time_ms ELSE 0 END) AS new_ms
 FROM play_event
+WHERE outcome NOT IN ('instant_skip', 'early_skip')
 GROUP BY provider, track_id
 HAVING old_ms >= :minOldMs AND (0.2 * old_ms) > new_ms
 ORDER BY old_ms DESC

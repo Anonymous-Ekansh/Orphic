@@ -27,7 +27,7 @@ data class TasteSeeds(
     val periodTop: Track? = null,
     val period: DayPeriod = DayPeriod.Afternoon,
 ) {
-    /** Ordered distinct seed tracks (max 4), deduplicated by provider + id. */
+    /** Ordered distinct seed tracks (max 4 roles), deduplicated by provider + id. */
     fun ordered(): List<Track> =
         (fresh + listOfNotNull(weeklyTop, periodTop, forgotten))
             .distinctBy { it.provider to it.id }
@@ -36,23 +36,35 @@ data class TasteSeeds(
 }
 
 /**
- * Pure, deterministic on-device taste profile derived from local library data and play stats.
+ * Pure, deterministic on-device taste profile derived from local library data, playlists,
+ * play stats, replays, and negative skip feedback.
  * Never infers playback rights and never forces any single regional catalogue for new listeners.
  */
 data class TasteProfile(
     val artistWeights: Map<String, Double> = emptyMap(),
     val recentTrackKeys: Map<String, Int> = emptyMap(),
     val favouriteTrackKeys: Set<String> = emptySet(),
+    val forgottenTrackKeys: Set<String> = emptySet(),
     val forgottenArtists: Set<String> = emptySet(),
+    val replayTrackKeys: Set<String> = emptySet(),
+    val skipTrackPenalties: Map<String, Double> = emptyMap(),
+    val skipArtistPenalties: Map<String, Double> = emptyMap(),
     val searchHints: Set<String> = emptySet(),
 ) {
     val hasTaste: Boolean get() = artistWeights.isNotEmpty()
 
-    /** Ordered list of highest-affinity artist display names (cleanly normalized keys mapped externally). */
+    /** Highest affinity across credited artists on a track. */
     fun scoreArtist(rawArtist: String): Double {
         val parts = RecommendationEngine.splitArtistTokens(rawArtist)
         if (parts.isEmpty()) return 0.0
         return parts.maxOfOrNull { artistWeights[it] ?: 0.0 } ?: 0.0
+    }
+
+    /** Most severe active skip cooldown across credited artists on a track. */
+    fun artistSkipPenalty(rawArtist: String): Double {
+        val parts = RecommendationEngine.splitArtistTokens(rawArtist)
+        if (parts.isEmpty()) return 0.0
+        return parts.maxOfOrNull { skipArtistPenalties[it] ?: 0.0 } ?: 0.0
     }
 }
 
@@ -61,10 +73,10 @@ data class TasteProfile(
  *
  * Principles:
  * 1. Global, multi-genre cold start for new listeners with zero regional/language skew.
- * 2. Adapts organically from explicit favourites, selected style, and SQLDelight play history.
- * 3. Respects `pauseHistory` strictly (ignores recent plays, stats, and search hints when paused).
+ * 2. Adapts organically from explicit favourites, playlists, selected style, and play/skip history.
+ * 3. Respects `pauseHistory` strictly (ignores recent plays, stats, skips, and search hints when paused).
  * 4. Filters to `Availability.Stream` and deduplicates by provider/id and normalized title+artist.
- * 5. Promotes artist diversity and penalizes recently played tracks and low-quality spam tags.
+ * 5. Promotes artist diversity and penalizes recently played tracks, skips, and low-quality spam tags.
  */
 object RecommendationEngine {
     const val SUPPORT_EMAIL = "helloworldiamekansh@gmail.com"
@@ -91,11 +103,39 @@ object RecommendationEngine {
     fun isHideableArtist(rawArtist: String): Boolean = primaryArtistKey(rawArtist).isNotEmpty()
 
     /**
-     * Picks up to 4 distinct seed roles from local play events and favourites:
-     * - `fresh`: most recent substantial listens (max 2)
+     * Aggregates play events per individual credited artist so collaborations
+     * (e.g. `"Artist A, Artist B"`) credit each artist instead of fragmenting stats.
+     * Excludes skip outcomes.
+     */
+    fun aggregateArtists(records: List<PlayRecord>, sinceMs: Long = 0L): List<RankedArtist> {
+        data class Acc(var displayName: String, var plays: Long = 0L, var totalMs: Long = 0L, var artwork: String? = null)
+        val buckets = LinkedHashMap<String, Acc>()
+        for (record in records) {
+            if (record.playedAtMs < sinceMs || record.outcome.isSkip) continue
+            for (segment in splitArtistSegments(record.track.artist.name)) {
+                val key = normalizeArtistKey(segment)
+                if (key.length < 2 || key in JUNK_ARTISTS) continue
+                val acc = buckets.getOrPut(key) { Acc(displayName = segment) }
+                acc.plays += 1L
+                acc.totalMs += record.playTimeMs.coerceAtLeast(0L)
+                if (acc.artwork.isNullOrBlank() && !record.track.artwork.isNullOrBlank()) {
+                    acc.artwork = record.track.artwork
+                }
+            }
+        }
+        return buckets.values
+            .map { RankedArtist(name = it.displayName, plays = it.plays, totalMs = it.totalMs, artwork = it.artwork) }
+            .sortedWith(compareByDescending<RankedArtist> { it.totalMs }.thenByDescending { it.plays }.thenBy { it.name })
+    }
+
+    /**
+     * Picks up to 4 distinct seed roles from local play events, favourites, and playlists:
+     * - `fresh`: most recent substantial listens (replays ranked first among equals, max 2)
      * - `weeklyTop`: highest play time over the last 7 days
      * - `periodTop`: highest play time in the listener's current day period
      * - `forgotten`: liked or substantially played >30 days ago, untouched recently (rotates every 4h)
+     *
+     * Retains Spotify and Local seeds alongside YouTube so non-YouTube-heavy listeners still get seeds.
      */
     fun selectTasteSeeds(
         records: List<PlayRecord>,
@@ -104,20 +144,26 @@ object RecommendationEngine {
         currentHour: Int,
     ): TasteSeeds {
         val period = dayPeriodForHour(currentHour)
+        val explicitSeedPool = (listening.favourites + listening.playlists.flatMap { it.tracks })
+            .filter { it.availability != Availability.MetadataOnly && !listening.isHidden(it) }
+            .distinctBy { it.provider to it.id }
+
         if (listening.pauseHistory) {
-            val favSeeds = listening.favourites
-                .filter { it.availability == Availability.Stream && !listening.isHidden(it) }
-                .take(2)
-            return TasteSeeds(fresh = favSeeds, period = period)
+            return TasteSeeds(fresh = explicitSeedPool.take(2), period = period)
         }
 
         val visible = records.filter {
-            it.track.availability == Availability.Stream && !listening.isHidden(it.track)
+            it.track.availability != Availability.MetadataOnly &&
+                !listening.isHidden(it.track) &&
+                !it.outcome.isSkip
         }
         val substantial = visible.filter { isSubstantialListen(it.playTimeMs, it.track.durationMs) }
 
         val fresh = substantial
-            .sortedByDescending { it.playedAtMs }
+            .sortedWith(
+                compareByDescending<PlayRecord> { it.playedAtMs }
+                    .thenByDescending { it.isReplay }
+            )
             .map { it.track }
             .distinctBy { it.provider to it.id }
             .take(2)
@@ -127,16 +173,20 @@ object RecommendationEngine {
             if (subset.isEmpty()) return null
             val totals = HashMap<String, Pair<Track, Long>>()
             val counts = HashMap<String, Int>()
+            val replays = HashMap<String, Int>()
             for (record in subset) {
                 val key = trackKey(record.track)
                 val currentTotal = totals[key]?.second ?: 0L
-                totals[key] = record.track to (currentTotal + record.playTimeMs)
+                val weighted = if (record.isReplay) (record.playTimeMs * 5L) / 4L else record.playTimeMs
+                totals[key] = record.track to (currentTotal + weighted)
                 counts[key] = (counts[key] ?: 0) + 1
+                if (record.isReplay) replays[key] = (replays[key] ?: 0) + 1
             }
             return totals.entries
                 .filter { it.key !in exclude }
                 .sortedWith(
                     compareByDescending<Map.Entry<String, Pair<Track, Long>>> { it.value.second }
+                        .thenByDescending { replays[it.key] ?: 0 }
                         .thenByDescending { counts[it.key] ?: 0 }
                         .thenBy { it.key },
                 )
@@ -163,7 +213,7 @@ object RecommendationEngine {
             .filter { it.playedAtMs < nowMs - THIRTY_DAYS_MS }
             .map { it.track }
         val forgottenPool = (
-            listening.favourites.filter { it.availability == Availability.Stream && !listening.isHidden(it) } +
+            listening.favourites.filter { it.availability != Availability.MetadataOnly && !listening.isHidden(it) } +
                 oldSubstantial
             )
             .distinctBy { it.provider to it.id }
@@ -176,12 +226,8 @@ object RecommendationEngine {
             forgottenPool[index]
         }
 
-        // If the listener has no substantial plays yet, fall back to explicit favourites as seeds.
-        val resolvedFresh = fresh.ifEmpty {
-            listening.favourites
-                .filter { it.availability == Availability.Stream && !listening.isHidden(it) }
-                .take(2)
-        }
+        // If the listener has no substantial plays yet, fall back to explicit favourites / playlists.
+        val resolvedFresh = fresh.ifEmpty { explicitSeedPool.take(2) }
         return TasteSeeds(
             fresh = resolvedFresh,
             weeklyTop = weeklyTop,
@@ -218,6 +264,8 @@ object RecommendationEngine {
         topArtists: List<RankedArtist> = emptyList(),
         topTracks: List<RankedTrack> = emptyList(),
         forgotten: List<Track> = emptyList(),
+        recentEvents: List<PlayRecord> = emptyList(),
+        nowMs: Long? = null,
     ): Pair<TasteProfile, List<String>> {
         val weights = LinkedHashMap<String, Double>()
         val displayNames = LinkedHashMap<String, String>()
@@ -232,7 +280,7 @@ object RecommendationEngine {
             }
         }
 
-        // Explicit favourites carry the strongest, most intentional signal (capped per artist to stay diverse).
+        // Explicit favourites carry the strongest intentional signal (capped per artist to stay diverse).
         val favCounts = HashMap<String, Int>()
         val favKeys = HashSet<String>()
         for (track in listening.favourites) {
@@ -245,8 +293,28 @@ object RecommendationEngine {
             }
         }
 
+        // Saved & imported playlists contribute a softer signal (capped per artist so large playlists don't dominate).
+        val playlistArtistCounts = HashMap<String, Int>()
+        val playlistSeenTracks = HashSet<String>()
+        for (playlist in listening.playlists) {
+            for (track in playlist.tracks) {
+                val tk = trackKey(track)
+                if (!playlistSeenTracks.add(tk) || tk in favKeys) continue
+                val primary = primaryArtistKey(track.artist.name)
+                val seen = playlistArtistCounts[primary] ?: 0
+                if (seen < 3) {
+                    bump(track.artist.name, 1.2 / (1.0 + seen * 0.4))
+                    playlistArtistCounts[primary] = seen + 1
+                }
+            }
+        }
+
         val recentKeys = HashMap<String, Int>()
+        val forgottenTrackKeys = HashSet<String>()
         val forgottenArtists = HashSet<String>()
+        val replayKeys = HashSet<String>()
+        val skipTrackPenalties = HashMap<String, Double>()
+        val skipArtistPenalties = HashMap<String, Double>()
         val searchHints = HashSet<String>()
 
         if (!listening.pauseHistory) {
@@ -255,7 +323,14 @@ object RecommendationEngine {
                 val decay = 2.5 / (1.0 + index * 0.25)
                 bump(track.artist.name, decay)
             }
-            for (artist in topArtists) {
+
+            // Use multi-artist aggregation from events when provided; otherwise fall back to precomputed topArtists.
+            val effectiveTopArtists = if (recentEvents.isNotEmpty()) {
+                val aggregated = aggregateArtists(recentEvents)
+                if (aggregated.isNotEmpty()) aggregated else topArtists
+            } else topArtists
+
+            for (artist in effectiveTopArtists) {
                 val playScore = 1.6 * ln(1.0 + artist.plays.toDouble())
                 val minutes = (artist.totalMs / 60_000.0).coerceAtMost(300.0)
                 val timeScore = 0.6 * ln(1.0 + minutes / 5.0)
@@ -265,6 +340,7 @@ object RecommendationEngine {
                 bump(ranked.track.artist.name, 0.7 * ln(1.0 + ranked.plays.toDouble()))
             }
             for (track in forgotten) {
+                forgottenTrackKeys += trackKey(track)
                 for (token in splitArtistTokens(track.artist.name)) {
                     forgottenArtists += token
                 }
@@ -272,6 +348,46 @@ object RecommendationEngine {
             for (query in listening.searchHistory.take(8)) {
                 val cleaned = normalizeArtistKey(query)
                 if (cleaned.length in 3..32) searchHints += cleaned
+            }
+
+            // Process negative skip feedback and replays from chronological events.
+            val latestTs = nowMs ?: recentEvents.maxOfOrNull { it.playedAtMs } ?: 0L
+            val positiveArtists = HashSet<String>()
+            for (event in recentEvents) {
+                val tk = trackKey(event.track)
+                if (event.isReplay && !event.outcome.isSkip) {
+                    replayKeys += tk
+                    bump(event.track.artist.name, 0.9)
+                }
+                if (latestTs > 0L && event.playedAtMs < latestTs - WEEK_MS) continue
+                when (event.outcome) {
+                    ListenOutcome.InstantSkip -> {
+                        skipTrackPenalties[tk] = maxOf(skipTrackPenalties[tk] ?: 0.0, 3.5)
+                        for (token in splitArtistTokens(event.track.artist.name)) {
+                            val next = ((skipArtistPenalties[token] ?: 0.0) + 0.7).coerceAtMost(2.1)
+                            skipArtistPenalties[token] = next
+                        }
+                    }
+                    ListenOutcome.EarlySkip -> {
+                        skipTrackPenalties[tk] = maxOf(skipTrackPenalties[tk] ?: 0.0, 2.0)
+                        for (token in splitArtistTokens(event.track.artist.name)) {
+                            val next = ((skipArtistPenalties[token] ?: 0.0) + 0.35).coerceAtMost(1.05)
+                            skipArtistPenalties[token] = next
+                        }
+                    }
+                    ListenOutcome.Substantial, ListenOutcome.Complete -> {
+                        for (token in splitArtistTokens(event.track.artist.name)) {
+                            positiveArtists += token
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            // Dampen artist cooldown if the listener also substantially enjoyed that artist recently.
+            for (token in positiveArtists) {
+                val existing = skipArtistPenalties[token] ?: continue
+                val dampened = existing * 0.4
+                if (dampened < 0.15) skipArtistPenalties.remove(token) else skipArtistPenalties[token] = dampened
             }
         }
 
@@ -283,7 +399,11 @@ object RecommendationEngine {
             artistWeights = weights,
             recentTrackKeys = recentKeys,
             favouriteTrackKeys = favKeys,
+            forgottenTrackKeys = forgottenTrackKeys,
             forgottenArtists = forgottenArtists,
+            replayTrackKeys = replayKeys,
+            skipTrackPenalties = skipTrackPenalties,
+            skipArtistPenalties = skipArtistPenalties,
             searchHints = searchHints,
         )
         return profile to orderedTopArtists
@@ -298,9 +418,10 @@ object RecommendationEngine {
         listening: Listening,
         topArtists: List<RankedArtist> = emptyList(),
         topTracks: List<RankedTrack> = emptyList(),
+        recentEvents: List<PlayRecord> = emptyList(),
     ): List<String> {
         val style = listening.discoveryQuery()
-        val (_, tasteArtists) = buildProfile(listening, topArtists, topTracks)
+        val (_, tasteArtists) = buildProfile(listening, topArtists, topTracks, recentEvents = recentEvents)
         return buildList {
             if (style != null) add(style)
             tasteArtists.take(2).forEach { artist ->
@@ -314,9 +435,10 @@ object RecommendationEngine {
         listening: Listening,
         topArtists: List<RankedArtist> = emptyList(),
         topTracks: List<RankedTrack> = emptyList(),
+        recentEvents: List<PlayRecord> = emptyList(),
     ): List<String> {
         val style = listening.discoveryStyle?.takeIf { listening.setupComplete && it in DiscoveryStyles }
-        val (_, tasteArtists) = buildProfile(listening, topArtists, topTracks)
+        val (_, tasteArtists) = buildProfile(listening, topArtists, topTracks, recentEvents = recentEvents)
         return buildList {
             tasteArtists.firstOrNull()?.let { add("$it official remix") }
             if (style != null) add("$style official remix")
@@ -325,8 +447,8 @@ object RecommendationEngine {
     }
 
     /**
-     * Ranks real, playable candidates using taste affinity, freshness, audio/metadata quality,
-     * and artist diversity reranking. Strictly preserves `Availability.Stream`.
+     * Ranks real, playable candidates using taste affinity, freshness, skips, replays,
+     * audio/metadata quality, and artist diversity reranking. Strictly preserves `Availability.Stream`.
      */
     fun rank(
         candidates: List<Track>,
@@ -334,10 +456,12 @@ object RecommendationEngine {
         topArtists: List<RankedArtist> = emptyList(),
         topTracks: List<RankedTrack> = emptyList(),
         forgotten: List<Track> = emptyList(),
+        recentEvents: List<PlayRecord> = emptyList(),
+        nowMs: Long? = null,
         limit: Int = 12,
         maxPerArtist: Int = 2,
     ): List<Track> {
-        val (profile, _) = buildProfile(listening, topArtists, topTracks, forgotten)
+        val (profile, _) = buildProfile(listening, topArtists, topTracks, forgotten, recentEvents, nowMs)
         val pool = candidates
             .filter { it.availability == Availability.Stream && !listening.isHidden(it) }
             .distinctBy { it.provider to it.id }
@@ -356,7 +480,10 @@ object RecommendationEngine {
                 else -> -1.2
             }
             val alreadyFavouritePenalty = if (key in profile.favouriteTrackKeys && affinity > 0.0) -0.6 else 0.0
-            val forgottenBoost = if (splitArtistTokens(track.artist.name).any { it in profile.forgottenArtists }) 0.8 else 0.0
+            val forgottenTrackBoost = if (key in profile.forgottenTrackKeys) 1.2 else 0.0
+            val forgottenArtistBoost = if (splitArtistTokens(track.artist.name).any { it in profile.forgottenArtists }) 0.8 else 0.0
+            val replayBoost = if (key in profile.replayTrackKeys && (recentPos == null || recentPos >= 5)) 0.75 else 0.0
+            val skipPenalty = (profile.skipTrackPenalties[key] ?: 0.0) + profile.artistSkipPenalty(track.artist.name)
             val searchBoost = if (
                 profile.searchHints.any { hint ->
                     val primary = primaryArtistKey(track.artist.name)
@@ -365,7 +492,8 @@ object RecommendationEngine {
             ) 0.45 else 0.0
 
             val quality = qualityScore(track)
-            val baseScore = affinity + freshnessPenalty + alreadyFavouritePenalty + forgottenBoost + searchBoost + quality
+            val baseScore = affinity + freshnessPenalty + alreadyFavouritePenalty +
+                forgottenTrackBoost + forgottenArtistBoost + replayBoost + searchBoost + quality - skipPenalty
             Triple(track, baseScore, index)
         }
 
@@ -416,9 +544,10 @@ object RecommendationEngine {
         tracks: List<Track>,
         listening: Listening,
         topArtists: List<RankedArtist> = emptyList(),
+        recentEvents: List<PlayRecord> = emptyList(),
         limit: Int = 5,
     ): List<Track> {
-        val (profile, _) = buildProfile(listening, topArtists)
+        val (profile, _) = buildProfile(listening, topArtists, recentEvents = recentEvents)
         val candidates = tracks
             .filter { it.availability == Availability.Stream && !listening.isHidden(it) }
             .distinctBy { it.provider to it.id }
@@ -435,8 +564,9 @@ object RecommendationEngine {
                 else -> 0.0
             }
             val affinity = (profile.scoreArtist(track.artist.name) * 0.15).coerceAtMost(0.9)
+            val skipPenalty = (profile.artistSkipPenalty(track.artist.name) * 0.4).coerceAtMost(0.9)
             val quality = if (LOW_QUALITY_TAGS.containsMatchIn(track.title)) -1.5 else 0.0
-            tier + affinity + quality
+            tier + affinity + quality - skipPenalty
         }.let { sorted ->
             val seenArtists = HashSet<String>()
             val unique = ArrayList<Track>(limit)
@@ -464,7 +594,7 @@ object RecommendationEngine {
         return score
     }
 
-    private fun trackKey(track: Track): String = "${track.provider}:${track.id}"
+    internal fun trackKey(track: Track): String = "${track.provider}:${track.id}"
 
     private fun splitArtistSegments(raw: String): List<String> =
         raw.replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")

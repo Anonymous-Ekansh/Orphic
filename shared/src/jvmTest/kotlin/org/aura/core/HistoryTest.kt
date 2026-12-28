@@ -115,6 +115,71 @@ class HistoryTest {
         assertEquals("t1", updated.track.id)
         assertEquals(23, updated.hourOfDay)
         assertEquals(175_000L, updated.playTimeMs)
+        assertEquals(ListenOutcome.Legacy, updated.outcome)
+        assertFalse(updated.isReplay)
         assertEquals(2L, store.stats(0L, 100_000L).totalPlays)
+    }
+
+    @Test
+    fun v3ToV4MigrationPreservesRowsAndExcludesSkipsFromStats() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        driver.execute(
+            null,
+            "CREATE TABLE local_file (uri TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT, duration INTEGER NOT NULL, artwork TEXT);",
+            0,
+        )
+        driver.execute(
+            null,
+            """CREATE TABLE play_event (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider TEXT NOT NULL,
+                track_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                album TEXT,
+                duration_ms INTEGER NOT NULL,
+                artwork TEXT,
+                played_at_ms INTEGER NOT NULL,
+                play_time_ms INTEGER NOT NULL,
+                hour_of_day INTEGER NOT NULL DEFAULT -1
+            );""",
+            0,
+        )
+        driver.execute(
+            null,
+            "INSERT INTO play_event(provider, track_id, title, artist, album, duration_ms, artwork, played_at_ms, play_time_ms, hour_of_day) VALUES ('YouTube', 'v3song', 'V3 Song', 'Legacy Artist', NULL, 200000, NULL, 10000, 150000, 20);",
+            0,
+        )
+        AuraDatabase.Schema.migrate(driver, 3, AuraDatabase.Schema.version)
+        val store = HistoryStore(AuraDatabase(driver))
+
+        val legacy = store.recentEvents(10).single()
+        assertEquals("v3song", legacy.track.id)
+        assertEquals(ListenOutcome.Legacy, legacy.outcome)
+        assertEquals(-1, legacy.dayOfWeek)
+        assertEquals(0L, legacy.sessionId)
+        assertFalse(legacy.isReplay)
+
+        // InstantSkip (<10s) and EarlySkip (10-30s) must be persisted in recentEvents
+        // for recommendations, but excluded from Your recap stats & Forgotten Favourites.
+        val skipped = Track("sk1", "YouTube", "Skipped Fast", Artist("Skipper"), durationMs = 200_000L, availability = Availability.Stream)
+        val early = Track("sk2", "YouTube", "Skipped Early", Artist("Skipper"), durationMs = 200_000L, availability = Availability.Stream)
+        val real = Track("r1", "YouTube", "Loved Song", Artist("Fav"), durationMs = 200_000L, availability = Availability.Stream)
+
+        store.recordEvent(PlayRecord(skipped, 20_000L, 2_500L, hourOfDay = 21, dayOfWeek = 4, sessionId = 55L, outcome = ListenOutcome.InstantSkip))
+        store.recordEvent(PlayRecord(early, 25_000L, 14_000L, hourOfDay = 21, dayOfWeek = 4, sessionId = 55L, outcome = ListenOutcome.EarlySkip))
+        store.recordEvent(PlayRecord(real, 30_000L, 12_000L, hourOfDay = 21, dayOfWeek = 4, sessionId = 55L, outcome = ListenOutcome.EarlySkip, isReplay = true))
+        store.updatePlayOutcome(real, 30_000L, 190_000L, ListenOutcome.Complete, isReplay = true)
+
+        assertEquals(4, store.recentEvents(10).size)
+        val stats = store.stats(0L, 50_000L)
+        assertEquals(2L, stats.totalPlays) // legacy + real only
+        assertEquals(340_000L, stats.totalMs)
+        assertEquals(setOf("v3song", "r1"), stats.topTracks.map { it.track.id }.toSet())
+        val updatedReal = store.recentEvents(10).first { it.track.id == "r1" }
+        assertEquals(ListenOutcome.Complete, updatedReal.outcome)
+        assertTrue(updatedReal.isReplay)
+        assertEquals(4, updatedReal.dayOfWeek)
+        assertEquals(55L, updatedReal.sessionId)
     }
 }

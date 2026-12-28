@@ -138,4 +138,61 @@ class InnerTubeParsingTest {
         assertEquals(StreamFailure.Busy, classifyFailure(Exception("Sign in to confirm you're not a bot")))
         assertEquals(StreamFailure.SignIn, classifyFailure(Exception("Please sign in to continue")))
     }
+
+    @Test fun radioPanelParsesTracksExcludesSeedAndExtractsContinuation() {
+        val root = obj(
+            """
+            {
+              "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                  "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                      "tabs": [{
+                        "tabRenderer": {
+                          "content": {
+                            "musicQueueRenderer": {
+                              "content": {
+                                "playlistPanelRenderer": {
+                                  "contents": [
+                                    {"playlistPanelVideoRenderer": {
+                                      "videoId": "SeedTrack01",
+                                      "title": {"runs": [{"text": "Seed Song"}]},
+                                      "shortBylineText": {"runs": [{"text": "Seed Artist"}]},
+                                      "lengthText": {"runs": [{"text": "3:20"}]}
+                                    }},
+                                    {"playlistPanelVideoRenderer": {
+                                      "videoId": "NextTrack02",
+                                      "title": {"runs": [{"text": "Midnight Glow"}]},
+                                      "shortBylineText": {"runs": [{"text": "Nova - Topic • 2025"}]},
+                                      "lengthText": {"runs": [{"text": "3:45"}]}
+                                    }},
+                                    {"playlistPanelVideoRenderer": {
+                                      "videoId": "NextTrack03",
+                                      "title": {"runs": [{"text": "Long Mix"}]},
+                                      "longBylineText": {"runs": [{"text": "DJ Echo"}]},
+                                      "lengthText": {"runs": [{"text": "4:10"}]}
+                                    }}
+                                  ],
+                                  "continuations": [
+                                    {"nextRadioContinuationData": {"continuation": "RADIO_CONT_1"}}
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }]
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        val page = InnerTubeJson.parseRadioPage(root, excludeId = "SeedTrack01")
+        assertEquals(listOf("NextTrack02", "NextTrack03"), page.tracks.map { it.id })
+        assertEquals("Nova", page.tracks.first().artist.name)
+        assertEquals(225_000L, page.tracks.first().durationMs)
+        assertEquals("RADIO_CONT_1", page.continuation)
+    }
 }
