@@ -136,7 +136,7 @@ internal class PlaybackContinuity(
     override fun onEvents(player: Player, events: Player.Events) {
         if (!player.playWhenReady || player.playerError == null) cancelRetry()
         if (player.playbackState == Player.STATE_READY) attempted = false
-        buffer.preload = player.isPlaying && player.repeatMode != Player.REPEAT_MODE_ONE &&
+        buffer.preload = app.sound.state.value.profile.fadeSeconds == 0 && player.isPlaying && player.repeatMode != Player.REPEAT_MODE_ONE &&
             app.sleepTimer.value != SleepTimer.EndOfTrack && app.youtube.audioQuality != AudioQuality.DataSaver
     }
 

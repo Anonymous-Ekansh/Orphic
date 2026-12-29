@@ -71,7 +71,8 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 ## Features
 
 - **Discovery and recommendations:** Home feed, mood stations, mashups and remixes, artist pages, and Autoplay radio when a queue nears the end. Recommendations adapt on-device from favourites, playlists, listen completion, replays, skips, and related-artist graphs.
-- **Audio playback:** Background playback with Media3, 5-band equalizer with bass boost and presets, independent speed and pitch controls, skip silence, loudness normalization, sleep timer, and a signal path readout.
+- **Audio playback** supports background listening, queue and position restoration, independent speed and pitch, skip silence, metadata-based normalization, a sleep timer and source format details.
+- **Sound controls** include a 10-band parametric EQ, AutoEq text import, bass boost, balance, mono and up to 12 seconds of crossfade. Open **Equalizer** to adjust the current output. Crossfade defaults to off for gapless playback on compatible recordings.
 - **Video mode:** Switch between audio and an official music video inline or fullscreen while audio keeps playing. Falls back to cover art if no video stream is available.
 - **Lyrics and sharing:** Time-synced lyrics from [LRCLIB](https://lrclib.net/docs) with offline caching, tap-to-seek, and exportable PNG lyric cards.
 - **Library and offline files:** Import local audio files via Android's Storage Access Framework without moving them, play previously saved files, manage favourites and playlists, import playlists from public links or optional YouTube Music and Spotify sign-in, and export/restore JSON backups.
@@ -85,7 +86,8 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 - Spotify listings and imported playlists are metadata only. Orphic does not substitute YouTube search results for Spotify recordings. Select a playable recording from its source.
 - Only play audio you have permission to access. Current streaming providers supply no separate offline or disk-cache grant to Orphic, so new downloads and persistent audio caching are unavailable. Existing local files remain accessible.
 - Provider imports are limited to 500 tracks. An incomplete fetch at the limit is rejected. This limit does not apply to local playlists. Backups are limited to 10 MiB. Legacy files must contain recognizable library data.
-- Android Auto and crossfade between tracks are not implemented yet.
+- Crossfade requires a ready second decoder and turns off during video playback, repeat-one and end-of-track sleep. Sound processing supports mono and stereo PCM16. Bluetooth resume is optional and requires an identifiable headset.
+- Android Auto is not implemented yet.
 
 ## Privacy
 
@@ -93,8 +95,8 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 - Names, nicknames, play events and ranking stay on your device. **Include me in listener counts** is optional and off by default, including on upgrades. Configured builds offer it during setup and under **Settings → Library & privacy**.
 - When enabled, Orphic signs in anonymously with Firebase and updates one Firestore record per anonymous ID on foreground visits. It sends the app version and a server timestamp. The required name field is always the literal “Listener”. No nickname, music data or search history is sent to Firebase. Turning it off stops new reports. It does not erase previous records or cancel a write already submitted. Pause history controls listening activity separately.
 - Search, discovery and Autoplay send queries, artist names or recording IDs to YouTube and Spotify. Online suggestions can use names from your local library. Similar-artist lookups send artist names to Wikidata and MusicBrainz IDs to ListenBrainz Labs. Artwork, LRCLIB lyrics and GitHub update checks also use the network.
-- **Pause history** stops new play and search records, ListenBrainz submissions, personal Home queries and artist graph warm-up. Existing history stays saved. Explicit searches, streaming, online radio, general mixes, artwork and lyric lookups can still make requests.
-- Optional ListenBrainz scrobbling sends track details while enabled. Restoring a backup cannot enable it. Manual JSON exports include local file references, playback preferences, recent tracks and saved queries in plain text.
+- **Pause history** stops new play and search records, ListenBrainz submissions, personal Home queries and artist graph warm-up. Existing history stays saved. Pause history also removes the saved queue and disables position checkpoints. Explicit searches, streaming, online radio, general mixes, artwork and lyric lookups can still make requests.
+- Optional ListenBrainz scrobbling sends track details while enabled. Restoring a backup cannot enable it. Manual JSON exports include local file references, playback preferences, recent tracks and saved queries in plain text. Per-output sound profiles and queue checkpoints stay on the device and are excluded from library exports.
 - Optional YouTube Music, Spotify, and ListenBrainz credentials are encrypted with Android Keystore and excluded from backups and diagnostic logs.
 
 ## Build from source

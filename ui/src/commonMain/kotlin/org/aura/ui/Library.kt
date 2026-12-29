@@ -1512,8 +1512,8 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsValueRow(
                         icon = Glyph.Tune,
                         title = "Equalizer",
-                        subtitle = if (s.eqEnabled) "${s.eqPreset.label} · Bass ${(s.bassBoost / 10)}%" else "5-band EQ & bass boost (Off).",
-                        value = if (s.eqEnabled) s.eqPreset.label else "Off",
+                        subtitle = "10-band EQ, AutoEq, balance and crossfade.",
+                        value = "Sound",
                         pos = SegmentPos.Middle,
                         onClick = openEq,
                     )

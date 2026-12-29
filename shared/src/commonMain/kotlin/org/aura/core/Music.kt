@@ -104,17 +104,21 @@ data class AudioSignal(
     val loudnessDb: Float? = null,
     val audioSessionId: Int = 0,
 ) {
-    val isLossless: Boolean
-        get() = mimeType?.lowercase()?.let {
-            it.contains("flac") || it.contains("alac") || it.contains("wav") || it.contains("raw")
-        } == true
+    val qualityClass: String get() = when (mimeType?.substringBefore(';')?.lowercase()) {
+        "audio/flac", "audio/alac" -> "Lossless source"
+        "audio/raw" -> "PCM"
+        "audio/opus", "audio/vorbis", "audio/mpeg", "audio/mp4a-latm", "audio/aac" -> "Lossy source"
+        null -> "Waiting for decoder"
+        else -> "Unknown"
+    }
 
     fun badge(): String? {
         val label = when {
             codec?.contains("opus", true) == true || mimeType?.contains("opus", true) == true -> "OPUS"
             codec?.contains("flac", true) == true || mimeType?.contains("flac", true) == true -> "FLAC"
-            mimeType?.contains("wav", true) == true -> "PCM"
-            codec?.contains("mp4a", true) == true || mimeType?.contains("mp4", true) == true -> "AAC"
+            mimeType == "audio/raw" -> "PCM"
+            mimeType == "audio/alac" -> "ALAC"
+            codec?.contains("mp4a", true) == true || mimeType == "audio/mp4a-latm" || mimeType == "audio/aac" -> "AAC"
             mimeType?.contains("mpeg", true) == true -> "MP3"
             mimeType?.contains("vorbis", true) == true -> "OGG"
             else -> return null

@@ -16,7 +16,7 @@ internal class QueueResume(private val app: AuraApp, private val player: ExoPlay
     private val store = QueueStore(app.noBackupFilesDir)
     private var queue: SavedQueue? = null
     private var enabled = false
-    private var changed = false
+    private var changed = player.mediaItemCount != 0
     private var timer: Job? = null
 
     init {

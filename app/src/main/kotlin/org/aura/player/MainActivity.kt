@@ -76,6 +76,9 @@ class MainActivity : ComponentActivity() {
             val backupExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
                 if (uri != null) model.exportBackup(uri)
             }
+            val eqImporter = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+                if (uri != null) model.importCurve(uri)
+            }
             val backupImporter = rememberLauncherForActivityResult(OpenDocument()) { uri ->
                 if (uri != null) model.importBackup(uri)
             }
@@ -162,6 +165,9 @@ class MainActivity : ComponentActivity() {
                 onCountChange = model::setListenerCount,
                 picks = picks, retryPicks = model::refreshPicks,
                 mixes = mixes,
+                outputSound = model.sound.state.collectAsStateWithLifecycle().value,
+                setSound = model.sound::update,
+                importAutoEq = { eqImporter.launch(arrayOf("text/plain", "application/octet-stream")) },
                 openSystemEq = {
                     val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
                         putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
@@ -1376,6 +1382,33 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     private val applicationState = app as AuraApp
+    internal val sound get() = applicationState.sound
+
+    fun importCurve(uri: Uri) {
+        val before = sound.state.value
+        viewModelScope.launch {
+            try {
+                val profile = withContext(Dispatchers.IO) {
+                    val resolver = applicationState.contentResolver
+                    val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "AutoEq"
+                    val text = requireNotNull(resolver.openInputStream(uri)).bufferedReader().use { reader ->
+                        val buffer = java.nio.CharBuffer.allocate(65537)
+                        while (buffer.hasRemaining() && reader.read(buffer) > 0) Unit
+                        String(buffer.array(), 0, buffer.position())
+                    }
+                    AutoEq.import(text, name.removeSuffix(".txt"), before.profile)
+                }
+                check(before == sound.state.value)
+                sound.update(profile)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                message.value = "Couldn’t apply this profile. Select an AutoEq ParametricEQ file with a preamp and up to ten filters."
+            }
+        }
+    }
+
     val sleepTimer = applicationState.sleepTimer
     private val ready = viewModelScope.async(Dispatchers.IO) { store.read() }
 
@@ -1442,7 +1475,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             engine.setLoudnessNormalization(updated.loudnessNormalization)
         }
         if (updated.eqEnabled != previous.eqEnabled || updated.eqBands != previous.eqBands || updated.bassBoost != previous.bassBoost) {
-            engine.setEqualizer(updated.eqEnabled, updated.eqBands, updated.bassBoost)
+            applicationState.sound.legacy(updated)
         }
         if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
             engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
@@ -1557,7 +1590,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     youtube.audioQuality = loaded.audioQuality
                     engine.setSkipSilence(loaded.skipSilence)
                     engine.setLoudnessNormalization(loaded.loudnessNormalization)
-                    engine.setEqualizer(loaded.eqEnabled, loaded.eqBands, loaded.bassBoost)
+                    applicationState.sound.legacy(loaded)
                     engine.setMediaCacheEnabled(loaded.mediaCacheEnabled)
                 } catch (cancel: CancellationException) {
                     throw cancel

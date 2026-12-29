@@ -99,7 +99,7 @@ private fun Modifier.playerSwipes(
     val x by animateFloatAsState(offset.x, settle, label = "pullX")
     val y by animateFloatAsState(offset.y, settle, label = "pullY")
     // Keep the input surface stationary while the visible layer follows the finger.
-    return pointerInput(state.index, state.queue.size, density, verticalOnly) {
+    return pointerInput(state.index, state.queue.size, state.hasNext, state.hasPrevious, density, verticalOnly) {
         fun start(point: Offset) {
             left = point.x < size.width / 2f
             tracker.resetTracking()
@@ -1076,7 +1076,7 @@ private fun TwinHarmonicBar(
     val p = O
     val rows = buildList {
         signal.sourceClient?.let { add("Stream client" to it) }
-        add("Quality class" to if (signal.mimeType == null) "Waiting for decoder" else if (signal.isLossless) "Lossless" else "Lossy")
+        add("Quality class" to signal.qualityClass)
         signal.mimeType?.let { add("Container / MIME" to it) }
         signal.codec?.let { add("Codec" to it) }
         signal.bitrateKbps?.takeIf { it > 0 }?.let { add("Bitrate" to "$it kbps") }
@@ -1123,7 +1123,7 @@ private fun TwinHarmonicBar(
                             Text(k, color = p.sub, fontSize = 13.sp)
                             Text(
                                 v,
-                                color = if (k == "Quality class" && signal.isLossless) p.limeInk else p.ink,
+                                color = if (k == "Quality class" && signal.qualityClass == "Lossless source") p.limeInk else p.ink,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),

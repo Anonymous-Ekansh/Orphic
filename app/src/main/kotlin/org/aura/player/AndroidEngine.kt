@@ -29,9 +29,7 @@ class AndroidEngine(
     private var desiredPitch: Float = 1.0f
     private var desiredSkipSilence: Boolean = false
     private var desiredLoudnessNorm: Boolean = false
-    private var desiredEqEnabled: Boolean = false
-    private var desiredEqBands: IntArray = intArrayOf(0, 0, 0, 0, 0)
-    private var desiredBassBoost: Int = 0
+    private val app = context.applicationContext as AuraApp
     private var desiredCacheEnabled: Boolean = true
     private var desiredVideoMode: Boolean = false
     private val connection = MediaController.Builder(
@@ -52,7 +50,6 @@ class AndroidEngine(
                         it.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
                         applySkipSilence(it, desiredSkipSilence)
                         applyLoudnessNorm(it, desiredLoudnessNorm)
-                        applyEq(it)
                         applyCacheEnabled(it, desiredCacheEnabled)
                     }
                     sync()
@@ -74,21 +71,13 @@ class AndroidEngine(
         controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_LOUDNESS_NORM, Bundle.EMPTY), args)
     }
 
-    private fun applyEq(controller: MediaController) {
-        val args = Bundle().apply {
-            putBoolean(PlaybackService.ARG_ENABLED, desiredEqEnabled)
-            putIntArray(PlaybackService.ARG_BANDS, desiredEqBands)
-            putInt(PlaybackService.ARG_BASS, desiredBassBoost)
-        }
-        controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_EQ_UPDATE, Bundle.EMPTY), args)
-    }
-
     private fun applyCacheEnabled(controller: MediaController, enabled: Boolean) {
         val args = Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) }
         controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_CACHE_ENABLED, Bundle.EMPTY), args)
     }
 
     fun close() {
+        app.videoActive.value = false
         ticker?.cancel()
         player?.removeListener(this)
         MediaController.releaseFuture(connection)
@@ -270,13 +259,6 @@ class AndroidEngine(
         player?.let { applyLoudnessNorm(it, enabled) }
     }
 
-    fun setEqualizer(enabled: Boolean, bands: List<Int>, bassBoost: Int) {
-        desiredEqEnabled = enabled
-        desiredEqBands = IntArray(5) { idx -> bands.getOrElse(idx) { 0 }.coerceIn(-1000, 1000) }
-        desiredBassBoost = bassBoost.coerceIn(0, 1000)
-        player?.let(::applyEq)
-    }
-
     fun setMediaCacheEnabled(enabled: Boolean) {
         desiredCacheEnabled = enabled
         player?.let { applyCacheEnabled(it, enabled) }
@@ -285,6 +267,7 @@ class AndroidEngine(
     override fun setVideoMode(enabled: Boolean) {
         if (desiredVideoMode == enabled) return
         desiredVideoMode = enabled
+        app.videoActive.value = enabled
         playback.value = playback.value.copy(videoMode = enabled)
     }
 }
