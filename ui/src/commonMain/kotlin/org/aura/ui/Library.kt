@@ -1564,7 +1564,7 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsSwitchRow(
                         icon = Glyph.History,
                         title = "Pause history",
-                        subtitle = "Stop saving newly played tracks locally.",
+                        subtitle = "Pause plays, searches, scrobbling and artist graph lookups.",
                         checked = s.pauseHistory,
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(pauseHistory = v) } },
@@ -1692,7 +1692,7 @@ private class QueuePreview(tracks: List<Track>) {
             Label("Version $installedVersion  ·  Free & open source  ·  Pixelify Sans & Outfit")
             Spacer(Modifier.height(8.dp))
             Text(
-                "Your listener profile and library stay on this device.",
+                "Your profile stays on this device. Online recommendations use artist names and track IDs.",
                 color = p.sub.copy(alpha = 0.88f),
                 fontSize = 12.sp,
                 lineHeight = 17.sp,

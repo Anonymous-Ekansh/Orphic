@@ -192,7 +192,10 @@ class ListeningTest {
         val paused = Listening(searchHistory = listOf("existing"), pauseHistory = true)
         assertEquals(listOf("existing"), paused.rememberedSearch("New Query").searchHistory)
 
+        assertFalse(paused.copy(listenBrainzEnabled = true).canScrobble())
         val active = paused.copy(pauseHistory = false)
+        assertTrue(active.copy(listenBrainzEnabled = true).canScrobble())
+        assertFalse(active.canScrobble())
         assertEquals(listOf("New Query", "existing"), active.rememberedSearch("New Query").searchHistory)
 
         // Default listener profile stays local with sync disabled, while legacy sync=true still decodes.

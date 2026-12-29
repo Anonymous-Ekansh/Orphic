@@ -116,7 +116,6 @@ class AuraApp : Application() {
                 single { ListenBrainzClient(get()) }
                 single { UpdateChecker(get()) }
                 single { ListenerProfileStore(app.noBackupFilesDir.resolve("listener.bin"), get<KeystoreCipher>()) }
-                single { FirebaseListeners(app) }
                 single { InnerTubeAuthClient(get(), System::currentTimeMillis, diagnostics) }
                 single { YouTubeLibraryClient(get(), System::currentTimeMillis, diagnostics) }
                 single {

@@ -155,7 +155,6 @@ class MainActivity : ComponentActivity() {
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
                 listener = model.listener.collectAsStateWithLifecycle().value,
-                cloudAvailable = model.cloudAvailable,
                 savingListener = model.savingListener.collectAsStateWithLifecycle().value,
                 listenerError = model.listenerError.collectAsStateWithLifecycle().value,
                 saveListener = model::saveListener,
@@ -367,8 +366,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val lbLabsClient by inject<ListenBrainzLabsClient>()
     private val updateChecker by inject<UpdateChecker>()
     private val listenerStore by inject<ListenerProfileStore>()
-    private val firebaseListeners by inject<FirebaseListeners>()
-    val cloudAvailable get() = firebaseListeners.available
     val listener = MutableStateFlow<ListenerProfile?>(null)
     val savingListener = MutableStateFlow(false)
     val listenerError = MutableStateFlow<String?>(null)
@@ -512,7 +509,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         foreground = false
     }
 
-    fun saveListener(name: String, nickname: String?, @Suppress("UNUSED_PARAMETER") sync: Boolean) {
+    fun saveListener(name: String, nickname: String?) {
         if (listener.value != null || savingListener.value || !ListenerProfile.validName(name)) return
         val cleanNick = nickname?.trim()?.take(ListenerProfile.MAX_LENGTH)?.ifEmpty { null }
         val profile = ListenerProfile(name.trim(), sync = false, nickname = cleanNick)
@@ -1046,7 +1043,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
             }
             val nowMs = System.currentTimeMillis()
-            val recentEvents = withContext(Dispatchers.IO) {
+            val recentEvents = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
                 runCatching {
                     historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
                 }.getOrDefault(emptyList())
@@ -1085,7 +1082,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         mixesJob?.cancel()
         val stats = allStats.value
         val queries = RecommendationEngine.remixQueries(
-            listening = listening.value,
+            listening = if (listening.value.pauseHistory) Listening(pauseHistory = true) else listening.value,
             topArtists = stats.topArtists,
             topTracks = stats.topTracks,
         )
@@ -1112,9 +1109,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val nowMs = System.currentTimeMillis()
         val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val snapshotListening = listening.value
+        if (snapshotListening.pauseHistory) {
+            picks.value = Feed("", loading = false)
+            pickReasons.value = emptyList()
+            return
+        }
         val stats = allStats.value
         picksJob = viewModelScope.launch {
-            val recentEvents = withContext(Dispatchers.IO) {
+            val recentEvents = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
                 runCatching {
                     historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
                 }.getOrDefault(emptyList())
@@ -1329,6 +1331,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         graphCache.putMbid(key, resolved)
                     }
                 } ?: return@launch
+                if (listening.value.pauseHistory) return@launch
                 val edges = lbLabsClient.similarArtists(mbid, target, limit = 20)
                 // Cache empty lists too so artists with no LB Labs data don't starve later seeds.
                 graphCache.putSimilarEdges(key, edges)
@@ -1415,6 +1418,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     private fun applySettings(previous: Listening, updated: Listening) {
+        if (updated.pauseHistory != previous.pauseHistory) {
+            warmGraphJob?.cancel()
+            autoplayJob?.cancel()
+            refreshMixes()
+        }
         if (updated.discoveryQuery() != previous.discoveryQuery() || updated.pauseHistory != previous.pauseHistory) {
             refreshPicks()
         }
@@ -1591,6 +1599,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     )
                 )
                 for (action in actions) {
+                    if (listening.value.pauseHistory) break
                     when (action) {
                         is PlayAction.MarkHeard -> change { it.heard(action.track) }
                         is PlayAction.InsertEvent -> {
@@ -1617,14 +1626,16 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         is PlayAction.NotifyNowPlaying -> {
                             val token = activeScrobbleToken
                             if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
-                                viewModelScope.launch(Dispatchers.IO) { listenBrainz.submitNowPlaying(token, action.track) }
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    if (listening.value.canScrobble()) listenBrainz.submitNowPlaying(token, action.track)
+                                }
                             }
                         }
                         is PlayAction.NotifyScrobble -> {
                             val token = activeScrobbleToken
                             if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
                                 viewModelScope.launch(Dispatchers.IO) {
-                                    listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
+                                    if (listening.value.canScrobble()) listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
                                 }
                             }
                         }
@@ -1658,7 +1669,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 autoplayJob = launch {
                     try {
                         val seed = req.seedTrack
-                        val recentEvents = withContext(Dispatchers.IO) {
+                        val recentEvents = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
                             val skipSinceMs = System.currentTimeMillis() - RecommendationEngine.WEEK_MS
                             runCatching {
                                 historyStore.recentHistoryForRanking(
@@ -1681,7 +1692,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                         .relatedArtistsForTrack(seed, listening.value, recentEvents, limit = 1)
                                         .firstOrNull()
                                         ?: seed.artist.name.takeIf { RecommendationEngine.isHideableArtist(it) }
-                                    if (relatedArtist != null) {
+                                    if (!listening.value.pauseHistory && relatedArtist != null) {
                                         withTimeoutOrNull(8_000L) { catalogue.load("$relatedArtist songs") }?.tracks.orEmpty()
                                     } else emptyList()
                                 }

@@ -146,10 +146,9 @@ fun Orphic(
     onDisconnectListenBrainz: () -> Unit = {},
     installedVersion: String,
     listener: ListenerProfile?,
-    cloudAvailable: Boolean,
     savingListener: Boolean,
     listenerError: String?,
-    saveListener: (String, String?, Boolean) -> Unit,
+    saveListener: (String, String?) -> Unit,
     update: UpdateStatus.Available?,
     dismissUpdate: () -> Unit,
     downloadUpdate: (UpdateStatus.Available) -> Unit,
@@ -237,7 +236,7 @@ fun Orphic(
             LocalMarquee provides listening.marqueeEnabled,
         ) {
             if (listener == null) {
-                ListenerWelcome(cloudAvailable, savingListener, listenerError, saveListener)
+                ListenerWelcome(savingListener, listenerError, saveListener)
                 return@CompositionLocalProvider
             }
             if (pendingBackupTitle != null && pendingBackupSummary != null) {

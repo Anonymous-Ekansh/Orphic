@@ -90,9 +90,10 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 ## Privacy
 
 - No ads, no required account, and no paid backend.
-- Search queries go only to the catalogue providers you search (YouTube / Spotify). Lyric lookups go to LRCLIB.
-- When **Pause history** is off, recommendation warm-up sends seed artist names to `www.wikidata.org` and artist MBIDs (no user data) to `labs.api.listenbrainz.org` to look up similar artists. Turning **Pause history** on pauses both listening history and saved search history.
-- No telemetry or active-listener reporting is sent. Firebase is not initialized at launch, and your listener profile (including guest mode) stays on this device.
+- Profiles, play events and ranking stay on your device. The app includes no Firebase SDK, analytics or listener reporting. A local Google Services file is ignored.
+- Search, discovery and Autoplay send queries, artist names or recording IDs to YouTube and Spotify. Online suggestions can use names from your local library. Similar-artist lookups send artist names to Wikidata and MusicBrainz IDs to ListenBrainz Labs. Artwork, LRCLIB lyrics and GitHub update checks also use the network.
+- **Pause history** stops new play and search records, ListenBrainz submissions, personal Home queries and artist graph warm-up. Existing history stays saved. Explicit searches, streaming, online radio, general mixes, artwork and lyric lookups can still make requests.
+- Optional ListenBrainz scrobbling sends track details while enabled. Restoring a backup cannot enable it. Manual JSON exports include local file references, playback preferences, recent tracks and saved queries in plain text.
 - Optional YouTube Music, Spotify, and ListenBrainz credentials are encrypted with Android Keystore and excluded from backups and diagnostic logs.
 
 ## Build from source
@@ -117,7 +118,7 @@ Optional checks:
 ./gradlew :app:assembleDebugAndroidTest  # Playback instrumentation test
 ```
 
-Both `app/google-services.json` and `keystore.properties` are optional and excluded from git. Public checkouts build debug APKs without them. To sign release builds locally, create `keystore.properties` at the repo root with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`, then run `./gradlew :app:assembleRelease`.
+No Firebase configuration is needed. The optional `keystore.properties` file is excluded from git. To sign release builds locally, create `keystore.properties` at the repo root with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`, then run `./gradlew :app:assembleRelease`.
 
 ## Project layout
 

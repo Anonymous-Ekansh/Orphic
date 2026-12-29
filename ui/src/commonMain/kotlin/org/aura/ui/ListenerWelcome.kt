@@ -28,10 +28,9 @@ import org.aura.core.ListenerProfile
  */
 @Composable
 internal fun ListenerWelcome(
-    @Suppress("UNUSED_PARAMETER") cloudAvailable: Boolean,
     saving: Boolean,
     error: String?,
-    onSave: (String, String?, Boolean) -> Unit,
+    onSave: (String, String?) -> Unit,
 ) {
     val p = O
     var name by rememberSaveable { mutableStateOf("") }
@@ -42,11 +41,11 @@ internal fun ListenerWelcome(
     val valid = ListenerProfile.validName(cleanName) && !saving
 
     fun submit() {
-        if (valid) onSave(cleanName, cleanNick, false)
+        if (valid) onSave(cleanName, cleanNick)
     }
 
     fun continueAsGuest() {
-        if (!saving) onSave("Listener", null, false)
+        if (!saving) onSave("Listener", null)
     }
 
     Box(

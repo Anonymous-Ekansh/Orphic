@@ -114,6 +114,7 @@ data class Listening(
     val hiddenTrackKeys: Set<String> = emptySet(),
     val hiddenArtists: Set<String> = emptySet(),
 ) {
+    fun canScrobble() = listenBrainzEnabled && !pauseHistory
     fun favourite(track: Track) = favourites.any(track::sameAs)
     fun toggle(track: Track) = copy(
         favourites = if (favourite(track)) favourites.filterNot(track::sameAs)
