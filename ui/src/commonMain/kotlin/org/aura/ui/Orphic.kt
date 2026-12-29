@@ -240,6 +240,23 @@ fun Orphic(
                 ListenerWelcome(cloudAvailable, savingListener, listenerError, saveListener)
                 return@CompositionLocalProvider
             }
+            if (pendingBackupTitle != null && pendingBackupSummary != null) {
+                AlertDialog(
+                    onDismissRequest = onDismissBackup,
+                    containerColor = p.sheetBg,
+                    title = { Text(pendingBackupTitle, color = p.ink, fontWeight = FontWeight.SemiBold) },
+                    text = { Text(pendingBackupSummary, color = p.sub, fontSize = 14.sp, lineHeight = 20.sp) },
+                    confirmButton = {
+                        Button(
+                            onClick = onConfirmBackup,
+                            colors = ButtonDefaults.buttonColors(containerColor = p.lime, contentColor = p.onLime),
+                        ) { Text("Replace library", fontWeight = FontWeight.SemiBold) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = onDismissBackup) { Text("Cancel", color = p.sub) }
+                    },
+                )
+            }
             if (!listening.setupComplete || editingStep != null) {
                 Welcome(
                     editingStep = editingStep,
@@ -493,23 +510,6 @@ fun Orphic(
                         onDismiss = {
                             onDismissImportConflict()
                             showImport = false
-                        },
-                    )
-                }
-                if (pendingBackupTitle != null && pendingBackupSummary != null) {
-                    AlertDialog(
-                        onDismissRequest = onDismissBackup,
-                        containerColor = p.sheetBg,
-                        title = { Text(pendingBackupTitle, color = p.ink, fontWeight = FontWeight.SemiBold) },
-                        text = { Text(pendingBackupSummary, color = p.sub, fontSize = 14.sp, lineHeight = 20.sp) },
-                        confirmButton = {
-                            Button(
-                                onClick = onConfirmBackup,
-                                colors = ButtonDefaults.buttonColors(containerColor = p.lime, contentColor = p.onLime),
-                            ) { Text("Replace library", fontWeight = FontWeight.SemiBold) }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = onDismissBackup) { Text("Cancel", color = p.sub) }
                         },
                     )
                 }

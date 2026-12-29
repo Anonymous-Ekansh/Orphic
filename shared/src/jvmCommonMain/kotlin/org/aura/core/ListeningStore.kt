@@ -4,9 +4,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import java.net.URI
 import java.io.File
 
 @Serializable
@@ -30,18 +30,28 @@ data class BackupPreview(
 /** Private UI metadata only. Never persist resolved media URLs or request headers. */
 class ListeningStore(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
-    private val backupJson = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
 
     fun read(): Listening = if (file.exists()) decode(file.readText()) else Listening(setupComplete = false)
     fun encode(value: Listening): String = json.encodeToString(Listening.serializer(), value)
     fun decode(text: String): Listening = json.decodeFromString(Listening.serializer(), text)
-    fun write(value: Listening) = writeAtomicText(file, encode(value))
+    fun write(value: Listening) = synchronized(writeLock) {
+        writeAtomicText(file, encode(value))
+    }
+
+    // A previous Activity may finish its disk commit after a new model read the file.
+    fun compareAndWrite(expected: Listening, value: Listening): Boolean = synchronized(writeLock) {
+        if (read() != expected) return@synchronized false
+        write(value)
+        true
+    }
 
     fun encodeBackup(value: Listening, exportedAtMs: Long = System.currentTimeMillis()): String =
         backupJson.encodeToString(
             BackupEnvelope.serializer(),
             BackupEnvelope(format = BACKUP_FORMAT, version = BACKUP_VERSION, exportedAtMs = exportedAtMs, library = value),
-        )
+        ).also {
+            require(it.encodeToByteArray().size <= MAX_BACKUP_BYTES) { "Library exceeds the backup size limit." }
+        }
 
     /**
      * Validates a user-selected backup file without modifying existing data.
@@ -63,37 +73,28 @@ class ListeningStore(private val file: File) {
             return Result.failure(IllegalArgumentException("That file is not valid JSON."))
         }
 
-        val formatEl = root["format"]
-        val preview = if (formatEl != null) {
-            val format = (formatEl as? JsonPrimitive)?.contentOrNull
-            if (format != BACKUP_FORMAT) {
-                return Result.failure(IllegalArgumentException("That file is not an Orphic backup."))
+        val preview = try {
+            if ("format" in root) {
+                require(root["format"] == JsonPrimitive(BACKUP_FORMAT))
+                val version = (root["version"] as? JsonPrimitive)?.intOrNull
+                if (version != BACKUP_VERSION) {
+                    return Result.failure(IllegalArgumentException("Missing or unsupported Orphic backup version."))
+                }
+                val backup = backupJson.decodeFromJsonElement(BackupEnvelope.serializer(), root)
+                require(backup.exportedAtMs > 0)
+                // V1 always writes every field. Missing defaults, wrong types and unknown keys
+                // must not silently turn a damaged document into an empty library.
+                require(backupJson.encodeToJsonElement(BackupEnvelope.serializer(), backup) == root)
+                BackupPreview(backup.library, version, false, backup.exportedAtMs)
+            } else {
+                // Old exports omitted defaults and had no marker. Require actual library data.
+                require(root.keys.all { it in legacyKeys })
+                val legacy = json.decodeFromJsonElement(Listening.serializer(), root)
+                require(legacy.playlists.isNotEmpty() || legacy.favourites.isNotEmpty() || legacy.recent.isNotEmpty())
+                BackupPreview(legacy, 0, true)
             }
-            val version = (root["version"] as? JsonPrimitive)?.intOrNull
-                ?: return Result.failure(IllegalArgumentException("Backup version is missing or invalid."))
-            if (version !in 1..BACKUP_VERSION) {
-                return Result.failure(IllegalArgumentException("Backup version $version isn’t supported by this app."))
-            }
-            val libraryObj = root["library"] as? JsonObject
-                ?: return Result.failure(IllegalArgumentException("Backup library data is missing or corrupted."))
-            val decoded = try {
-                json.decodeFromJsonElement(Listening.serializer(), libraryObj)
-            } catch (_: Exception) {
-                return Result.failure(IllegalArgumentException("Backup contents are corrupted or invalid."))
-            }
-            val exportedAt = (root["exportedAtMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
-            BackupPreview(library = decoded, version = version, legacy = false, exportedAtMs = exportedAt)
-        } else {
-            val hasRecognizedKey = root.keys.any { it in LEGACY_KEYS }
-            if (!hasRecognizedKey) {
-                return Result.failure(IllegalArgumentException("That file is not an Orphic backup."))
-            }
-            val decoded = try {
-                json.decodeFromJsonElement(Listening.serializer(), root.jsonObject)
-            } catch (_: Exception) {
-                return Result.failure(IllegalArgumentException("Backup contents are corrupted or invalid."))
-            }
-            BackupPreview(library = decoded, version = 0, legacy = true)
+        } catch (_: Exception) {
+            return Result.failure(IllegalArgumentException("Incomplete or unrecognized Orphic backup."))
         }
 
         validateLibrary(preview.library)?.let { reason ->
@@ -113,14 +114,31 @@ class ListeningStore(private val file: File) {
             if (track.id.isBlank() || track.provider.isBlank() || track.title.isBlank()) {
                 return "Backup contains a track with missing metadata."
             }
-            if (track.id.startsWith("file:", ignoreCase = true) && track.id.contains("..")) {
-                return "Backup contains an unsafe local file reference."
+            if (track.durationMs < 0 || track.artist.name.isBlank()) return "Invalid track details."
+            if (track.provider == "Device") {
+                val uri = runCatching { URI(track.id) }.getOrNull()
+                val local = when (uri?.scheme) {
+                    "content" -> !uri.authority.isNullOrBlank()
+                    "file" -> uri.authority == null && uri.path?.let { path ->
+                        isOwnedFile(file.absoluteFile.parentFile!!.resolve("downloads"), File(path))
+                    } == true
+                    else -> false
+                }
+                if (!local || track.availability == Availability.Stream) return "Invalid local audio reference."
+            } else if (track.availability == Availability.Local || ':' in track.id) {
+                return "Invalid provider reference."
+            }
+            if (listOfNotNull(track.credit?.page, track.credit?.licenseUrl).any { !it.startsWith("https://") }) {
+                return "Invalid track source link."
             }
             return null
         }
         lib.favourites.forEach { validateTrack(it)?.let { err -> return err } }
         lib.recent.forEach { validateTrack(it)?.let { err -> return err } }
+        val names = mutableSetOf<String>()
         for (pl in lib.playlists) {
+            if (!names.add(pl.name)) return "Backup has duplicate playlist names."
+            if ((pl.source == null) != (pl.sourceId == null)) return "Incomplete playlist source."
             if (pl.name.isBlank()) return "Backup contains a playlist with an empty name."
             pl.tracks.forEach { validateTrack(it)?.let { err -> return err } }
         }
@@ -131,11 +149,12 @@ class ListeningStore(private val file: File) {
         const val BACKUP_FORMAT = "orphic-backup"
         const val BACKUP_VERSION = 1
         const val MAX_BACKUP_BYTES = 10 * 1024 * 1024
-        private val LEGACY_KEYS = setOf(
-            "favourites", "playlists", "recent", "searchHistory", "librarySort",
-            "themeMode", "accent", "motionMode", "eqPreset", "eqBands",
-            "audioQuality", "playbackSpeed", "playbackPitch", "setupComplete",
-            "hiddenTrackKeys", "hiddenArtists", "autoplayEnabled",
-        )
+        private val writeLock = Any()
+        private val backupJson = Json { encodeDefaults = true }
+        private val legacyKeys by lazy {
+            backupJson.encodeToJsonElement(Listening.serializer(), Listening()).let {
+                (it as JsonObject).keys + setOf("snow", "playerStyle")
+            }
+        }
     }
 }

@@ -5,24 +5,19 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
-/**
- * Writes [bytes] to [file] via a sibling temp file so crashes never leave truncated data.
- * Creates missing parent directories and falls back cleanly if atomic rename is unsupported.
- */
+/** Sync a unique sibling before publishing it. Fail closed if atomic replacement is unsupported. */
 fun writeAtomic(file: File, bytes: ByteArray) {
-    val parent = file.parentFile
-    if (parent != null && !parent.exists()) parent.mkdirs()
-    val pending = File(parent, "${file.name}.tmp")
+    val parent = requireNotNull(file.absoluteFile.parentFile)
+    if (!parent.exists()) parent.mkdirs()
+    val pending = File.createTempFile(".${file.name}.", ".tmp", parent)
     try {
-        pending.writeBytes(bytes)
-        try {
-            Files.move(pending.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-        } catch (_: Exception) {
-            Files.move(pending.toPath(), file.toPath(), REPLACE_EXISTING)
+        pending.outputStream().use {
+            it.write(bytes)
+            it.fd.sync()
         }
-    } catch (error: Exception) {
-        runCatching { pending.delete() }
-        throw error
+        Files.move(pending.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+    } finally {
+        pending.delete()
     }
 }
 

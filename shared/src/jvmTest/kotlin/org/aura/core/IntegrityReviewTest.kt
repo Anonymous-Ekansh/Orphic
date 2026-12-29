@@ -47,4 +47,38 @@ class IntegrityReviewTest {
         assertEquals(queue, merged.playlists.single().tracks)
         assertEquals(merged, PlaylistImportMerger.apply(merged, "Mix", queue).first)
     }
+
+    @Test fun refuseIncompleteEnvelopesAndUnrelatedLegacyCollisions() {
+        val store = ListeningStore(java.io.File("unused"))
+        for (bad in listOf(
+            """{"themeMode":"Light","notOrphic":true}""",
+            """{"playlists":[]}""",
+            """{"format":"orphic-backup","version":1,"library":{"unrelated":true}}""",
+            """{"format":"orphic-backup","version":1,"exportedAtMs":123,"library":{}}""",
+            """{"version":99,"favourites":[]}""",
+            """{"playlists":[{"name":"Mix","tracks":[]},{"name":"Mix","tracks":[]}]}""",
+        )) assertTrue(store.decodeBackup(bad).isFailure, bad)
+    }
+
+    @Test fun interruptedOrStaleWriterCannotReplaceLatestLibrary() {
+        val dir = kotlin.io.path.createTempDirectory("restore-test").toFile()
+        try {
+            val file = dir.resolve("listening.json")
+            val original = Listening(playlists = listOf(Playlist("Mix", queue)))
+            val store = ListeningStore(file)
+            store.write(original)
+            file.resolveSibling("listening.json.tmp").writeText("{")
+            assertEquals(original, ListeningStore(file).read())
+            val latest = original.toggle(song)
+            assertTrue(store.compareAndWrite(original, latest))
+            assertFalse(ListeningStore(file).compareAndWrite(original, Listening()))
+            assertEquals(latest, store.read())
+            assertEquals(latest, store.decodeBackup(store.encode(latest)).getOrThrow().library)
+            val invalid = store.encodeBackup(latest).replace("\"themeMode\":\"Dark\",", "")
+            assertTrue(store.decodeBackup(invalid).isFailure)
+            assertEquals(latest, store.read())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

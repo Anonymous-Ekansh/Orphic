@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
             val selectedMood by model.selectedMood.collectAsStateWithLifecycle()
             val moodFeed by model.moodFeed.collectAsStateWithLifecycle()
             val listening by model.listening.collectAsStateWithLifecycle()
+            val pending by model.pendingBackup.collectAsStateWithLifecycle()
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
             val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val darkTheme = when (listening.themeMode) {
@@ -173,22 +174,22 @@ class MainActivity : ComponentActivity() {
                 },
                 exportBackup = { backupExporter.launch("orphic-backup.json") },
                 importBackup = { backupImporter.launch(arrayOf("application/json", "text/*")) },
-                pendingBackupTitle = model.pendingBackup.collectAsStateWithLifecycle().value?.let { preview ->
+                pendingBackupTitle = pending?.let { preview ->
                     if (preview.legacy) "Restore legacy backup?" else "Restore Orphic backup v${preview.version}?"
                 },
-                pendingBackupSummary = model.pendingBackup.collectAsStateWithLifecycle().value?.let { preview ->
+                pendingBackupSummary = pending?.let { preview ->
                     val current = listening
                     val emptyWarning = preview.isEmpty &&
                         (current.playlists.isNotEmpty() || current.favourites.isNotEmpty() || current.recent.isNotEmpty())
                     buildString {
                         append("${preview.library.playlists.size} playlists, ${preview.library.favourites.size} favourites, ${preview.library.recent.size} recent tracks.")
-                        append("\n\nThis will replace your current playlists, favourites, and settings.")
+                        append("\n\nThis replaces playlists, favourites, recent tracks, saved searches and settings. Accounts and scrobbling consent stay on this device.")
                         if (emptyWarning) {
                             append("\n\nWarning: this backup is empty and will clear your current library.")
                         }
                     }
                 },
-                onConfirmBackup = model::confirmRestoreBackup,
+                onConfirmBackup = { pending?.let { model.confirmRestoreBackup(it, listening) } },
                 onDismissBackup = model::dismissRestoreBackup,
                 exportDiagnostics = { logExporter.launch("orphic-diagnostics.txt") },
                 clearLyricsCache = model::clearLyricsCache,
@@ -1385,24 +1386,20 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     val previous = listening.value
                     val updated = edit(previous)
                     if (updated != previous) {
-                        withContext(Dispatchers.IO) { store.write(updated) }
-                        listening.value = updated
+                        withContext(NonCancellable) {
+                            if (!withContext(Dispatchers.IO) { store.compareAndWrite(previous, updated) }) {
+                                listening.value = withContext(Dispatchers.IO) { store.read() }
+                                throw StaleLibrary()
+                            }
+                            listening.value = updated
+                        }
                         onSaved?.invoke(updated)
-                        if (updated.discoveryQuery() != previous.discoveryQuery() || updated.pauseHistory != previous.pauseHistory) {
-                            refreshPicks()
-                        }
-                        if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
-                        if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
-                        if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
-                        if (updated.skipSilence != previous.skipSilence) engine.setSkipSilence(updated.skipSilence)
-                        if (updated.loudnessNormalization != previous.loudnessNormalization) {
-                            engine.setLoudnessNormalization(updated.loudnessNormalization)
-                        }
-                        if (updated.eqEnabled != previous.eqEnabled || updated.eqBands != previous.eqBands || updated.bassBoost != previous.bassBoost) {
-                            engine.setEqualizer(updated.eqEnabled, updated.eqBands, updated.bassBoost)
-                        }
-                        if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
-                            engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
+                        try {
+                            applySettings(previous, updated)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            message.value = "Library saved. Reopen Orphic to apply playback settings."
                         }
                     } else {
                         onSaved?.invoke(previous)
@@ -1418,6 +1415,25 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
+    private fun applySettings(previous: Listening, updated: Listening) {
+        if (updated.discoveryQuery() != previous.discoveryQuery() || updated.pauseHistory != previous.pauseHistory) {
+            refreshPicks()
+        }
+        if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
+        if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
+        if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
+        if (updated.skipSilence != previous.skipSilence) engine.setSkipSilence(updated.skipSilence)
+        if (updated.loudnessNormalization != previous.loudnessNormalization) {
+            engine.setLoudnessNormalization(updated.loudnessNormalization)
+        }
+        if (updated.eqEnabled != previous.eqEnabled || updated.eqBands != previous.eqBands || updated.bassBoost != previous.bassBoost) {
+            engine.setEqualizer(updated.eqEnabled, updated.eqBands, updated.bassBoost)
+        }
+        if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
+            engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
+        }
+    }
+
     fun clearLyricsCache() {
         viewModelScope.launch(Dispatchers.IO) {
             lyricsCache.clear()
@@ -1429,8 +1445,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching {
                 val app = getApplication<Application>()
+                ready.await()
                 val encoded = store.encodeBackup(listening.value)
-                app.contentResolver.openOutputStream(uri)?.use { out ->
+                app.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                     out.write(encoded.toByteArray(Charsets.UTF_8))
                 } ?: error("Unable to open backup destination")
             }
@@ -1456,7 +1473,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 if (bytes.size > ListeningStore.MAX_BACKUP_BYTES) {
                     error("That backup file is too large (limit 10 MB).")
                 }
-                store.decodeBackup(bytes.toString(Charsets.UTF_8)).getOrThrow()
+                store.decodeBackup(bytes.decodeToString(throwOnInvalidSequence = true)).getOrThrow()
             }
             val preview = result.getOrNull()
             if (preview == null) {
@@ -1469,12 +1486,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
-    fun confirmRestoreBackup() {
-        val preview = pendingBackup.value ?: return
-        pendingBackup.value = null
-        val restored = preview.library
+    fun confirmRestoreBackup(preview: BackupPreview, expected: Listening) {
+        if (!pendingBackup.compareAndSet(preview, null)) return
+        // An imported preference must never enable submissions with this device’s credentials.
+        val restored = preview.library.copy(listenBrainzEnabled = expected.listenBrainzEnabled)
         change(
-            edit = { restored },
+            edit = { if (it == expected) restored else throw StaleLibrary() },
             onSaved = {
                 message.value = "Backup restored (${restored.playlists.size} playlists, ${restored.favourites.size} favourites)."
             },
