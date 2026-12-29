@@ -55,6 +55,10 @@ class InnerTubeParsingTest {
         )
         assertEquals(listOf(251, 140, 249), InnerTubeJson.audioFormats(root, AudioQuality.High).map { it.itag })
         assertEquals(140, InnerTubeJson.audioFormats(root, AudioQuality.Balanced).first().itag)
+        assertEquals(140, InnerTubeJson.audioFormats(root, AudioQuality.PreferAac).first().itag)
+        assertEquals(251, InnerTubeJson.audioFormats(root, AudioQuality.PreferLossless).first().itag)
+        val withFlac = obj(root.toString().replace("audio/mp4", "audio/flac"))
+        assertEquals(140, InnerTubeJson.audioFormats(withFlac, AudioQuality.PreferLossless).first().itag)
         assertEquals(249, InnerTubeJson.audioFormats(root, AudioQuality.DataSaver).first().itag)
         assertEquals(-4.2f, InnerTubeJson.loudnessDb(root))
     }

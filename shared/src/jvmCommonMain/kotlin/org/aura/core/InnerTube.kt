@@ -300,11 +300,20 @@ internal object InnerTubeJson {
                 approxDurationMs = str(obj, "approxDurationMs")?.toLongOrNull(),
             )
         }
+        val high = compareByDescending<AudioFormat> { it.url != null }
+            .thenByDescending { it.bitrate }
+            .thenByDescending { it.mimeType.contains("opus", ignoreCase = true) }
+            .thenBy { it.itag }
         val comparator = when (quality) {
-            AudioQuality.High -> compareByDescending<AudioFormat> { it.url != null }
-                .thenByDescending { it.bitrate }
-                .thenByDescending { it.mimeType.contains("opus", ignoreCase = true) }
-                .thenBy { it.itag }
+            AudioQuality.High -> high
+            AudioQuality.PreferLossless -> compareByDescending<AudioFormat> {
+                it.mimeType.substringBefore(';').trim().lowercase() in setOf("audio/flac", "audio/x-flac") ||
+                    (it.mimeType.startsWith("audio/mp4;", true) && it.mimeType.contains("flac", true))
+            }.then(high)
+            AudioQuality.PreferAac -> compareByDescending<AudioFormat> {
+                it.mimeType.substringBefore(';').trim().lowercase() in setOf("audio/aac", "audio/mp4a-latm") ||
+                    it.mimeType.contains("mp4a.40.", true)
+            }.then(high)
             AudioQuality.Balanced -> compareByDescending<AudioFormat> { it.url != null }
                 .thenByDescending { it.bitrate in 70_000L..140_000L }
                 .thenBy { kotlin.math.abs(it.bitrate - 110_000L) }

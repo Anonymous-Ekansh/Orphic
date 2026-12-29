@@ -426,6 +426,8 @@ private fun SearchStart(
     onQuickSearch: (String) -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
     onOpenMood: (Mood) -> Unit = {},
+    forYouSections: List<RecommendationSection> = emptyList(),
+    onOpenForYou: () -> Unit = {},
 ) {
     val p = O
     val focus = LocalFocusManager.current
@@ -580,6 +582,9 @@ private fun SearchStart(
                     a.change { it.rememberedSearch(query) }
                     search(query)
                 }
+            }
+            if (landing) item(key = "forYou") {
+                ForYouBanner(forYouSections, a.saved.adventure, onOpenForYou)
             }
             if (searching && showLoading) item(key = "loading") {
                 Column(

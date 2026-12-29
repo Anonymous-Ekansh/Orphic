@@ -22,6 +22,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class AuraApp : Application() {
+    val libraryRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val pauseHistory = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
     internal val sound by lazy { SoundOutputs(this) }
     val videoActive = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -111,6 +112,8 @@ class AuraApp : Application() {
                 single { LyricsDiskCache(app.cacheDir.resolve("lyrics_cache.json")) }
                 single { LyricsClient(get(), System::currentTimeMillis, get<LyricsDiskCache>()) }
                 single { HomeFeedCache(app.filesDir.resolve("home_cache.json")) }
+                single { RecommendationTasteStore(app.filesDir.resolve("recommendation_state.json")) }
+                single { ForYouCache(app.filesDir.resolve("for_you_cache.json")) }
                 single { GraphCache(app.cacheDir.resolve("graph_cache.json")) }
                 single { WikidataMbidClient(get()) }
                 single { ListenBrainzLabsClient(get()) }

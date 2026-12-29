@@ -105,7 +105,7 @@ data class AudioSignal(
     val audioSessionId: Int = 0,
 ) {
     val qualityClass: String get() = when (mimeType?.substringBefore(';')?.lowercase()) {
-        "audio/flac", "audio/alac" -> "Lossless source"
+        "audio/flac", "audio/x-flac", "audio/alac" -> "Lossless source"
         "audio/raw" -> "PCM"
         "audio/opus", "audio/vorbis", "audio/mpeg", "audio/mp4a-latm", "audio/aac" -> "Lossy source"
         null -> "Waiting for decoder"

@@ -27,6 +27,7 @@ internal fun StatsSheet(
     onShare: (String) -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
+    recommendationQuality: RecommendationQuality = RecommendationQuality(),
 ) {
     val p = O
     var allTime by remember { mutableStateOf(false) }
@@ -120,6 +121,32 @@ internal fun StatsSheet(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                if (recommendationQuality.hasData) {
+                    Spacer(Modifier.height(14.dp))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .surfacePanel(SegmentPos.Single)
+                            .padding(16.dp),
+                    ) {
+                        Caption("Recommendation quality", p.limeInk)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            recommendationQuality.summaryLine(),
+                            color = p.ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Label(
+                            "${recommendationQuality.overall.plays} plays from For you · " +
+                                "${recommendationQuality.overall.repeats} repeats · " +
+                                "${recommendationQuality.overall.notForMe} not for me",
+                            p.sub,
                         )
                     }
                 }

@@ -45,7 +45,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlin.coroutines.coroutineContext
 import org.aura.core.*
 import org.aura.ui.Orphic
 import org.aura.ui.BrowsePage
@@ -135,6 +138,10 @@ class MainActivity : ComponentActivity() {
             val mixes by model.mixes.collectAsStateWithLifecycle()
             val selectedMood by model.selectedMood.collectAsStateWithLifecycle()
             val moodFeed by model.moodFeed.collectAsStateWithLifecycle()
+            val forYouSections by model.forYouSections.collectAsStateWithLifecycle()
+            val forYouLoading by model.forYouLoading.collectAsStateWithLifecycle()
+            val forYouNotice by model.forYouNotice.collectAsStateWithLifecycle()
+            val recommendationQuality by model.recommendationQuality.collectAsStateWithLifecycle()
             val listening by model.listening.collectAsStateWithLifecycle()
             val pending by model.pendingBackup.collectAsStateWithLifecycle()
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
@@ -154,7 +161,7 @@ class MainActivity : ComponentActivity() {
                 remember(results) { model.results.page(results) },
                 model.sources, model.results::selectSource, model.results::selectFilter, model::search,
                 library, mergedPlayback, model.engine,
-                { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
+                { picker.launch(arrayOf("audio/*", "application/x-flac", "application/flac", "application/x-m4a")) }, model::forget, model::more,
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
                 listener = model.listener.collectAsStateWithLifecycle().value,
@@ -295,6 +302,14 @@ class MainActivity : ComponentActivity() {
                 openMood = { mood -> model.openMood(mood, refresh = false) },
                 refreshMood = { mood -> model.openMood(mood, refresh = true) },
                 closeMood = model::closeMood,
+                forYouSections = forYouSections,
+                forYouLoading = forYouLoading,
+                forYouNotice = forYouNotice,
+                recommendationQuality = recommendationQuality,
+                openForYou = model::openForYou,
+                refreshForYou = model::refreshForYou,
+                onPlayRecommendation = model::playRecommendation,
+                onNotForMe = model::notForMe,
                 update = update,
                 dismissUpdate = model::dismissUpdate,
                 downloadUpdate = { release ->
@@ -363,6 +378,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val spotify by inject<SpotifyProvider>()
     private val homeCache by inject<HomeFeedCache>()
     private val historyStore by inject<HistoryStore>()
+    private val recommendationStore by inject<RecommendationTasteStore>()
+    private val forYouCache by inject<ForYouCache>()
     private val authStore by inject<AuthStore>()
     private val ytLibrary by inject<YouTubeLibraryClient>()
     private val spotifyAuthStore by inject<SpotifyAuthStore>()
@@ -634,6 +651,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             val now = System.currentTimeMillis()
             monthStats.value = historyStore.stats(now - HistoryStore.THIRTY_DAYS_MS, now)
             allStats.value = historyStore.stats(0L, now)
+            recommendationQuality.value = recommendationStore.load().quality
         }
     }
 
@@ -1039,6 +1057,254 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val autoplay = AutoplayCoordinator()
     private var picksRefreshedAtMs = 0L
     private var completedSincePicksRefresh = 0
+    val forYouSections = MutableStateFlow<List<RecommendationSection>>(emptyList())
+    val forYouLoading = MutableStateFlow(false)
+    val forYouNotice = MutableStateFlow<String?>(null)
+    val recommendationQuality = MutableStateFlow(RecommendationQuality())
+    private var forYouJob: Job? = null
+    private var forYouBuiltDay = -1L
+    private var forYouAdventure: AdventureLevel? = null
+    private var forYouRefreshedAtMs = 0L
+    private var lastTasteSnapshot: TasteSnapshot? = null
+    private val recWrites = Mutex()
+    private val forYouFreshMs = 6L * 60L * 60L * 1000L
+    private val recommendationContexts = object : LinkedHashMap<String, RecommendationPlayContext>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RecommendationPlayContext>?): Boolean = size > 64
+    }
+
+    private class RecommendationPlayContext(
+        val sectionId: String,
+        val features: DoubleArray,
+        val atMs: Long,
+        var skipped: Boolean = false,
+        var completed: Boolean = false,
+        var repeated: Boolean = false,
+    )
+
+    private fun currentHour(): Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+
+    private fun recTrackKey(track: Track): String = "${track.provider}:${track.id}"
+
+    private fun tasteSnapshotFor(
+        listeningNow: Listening,
+        events: List<PlayRecord>,
+        nowMs: Long,
+        hour: Int,
+    ): TasteSnapshot = TasteEngine.snapshot(listeningNow, events, nowMs, hour)
+
+    private fun recordRecommendation(
+        sectionId: String,
+        kind: RecommendationFeedbackKind,
+        features: DoubleArray?,
+        good: Boolean,
+    ) {
+        viewModelScope.launch {
+            recWrites.withLock {
+                val updated = withContext(Dispatchers.IO) {
+                    recommendationStore.update { state ->
+                        RecommendationFeedback.apply(state, sectionId, kind, features, good)
+                    }
+                }
+                recommendationQuality.value = updated.quality
+            }
+        }
+    }
+
+    private fun handleRecommendationOutcome(track: Track, outcome: ListenOutcome, isReplay: Boolean) {
+        val key = recTrackKey(track)
+        val context = recommendationContexts[key] ?: return
+        if (outcome.isSkip) {
+            if (!context.skipped) {
+                context.skipped = true
+                recordRecommendation(context.sectionId, RecommendationFeedbackKind.Skip, context.features, good = false)
+            }
+            return
+        }
+        if (isReplay && !context.repeated) {
+            context.repeated = true
+            recordRecommendation(context.sectionId, RecommendationFeedbackKind.Repeat, context.features, good = true)
+        }
+        if ((outcome == ListenOutcome.Complete || outcome == ListenOutcome.Substantial) && !context.completed) {
+            context.completed = true
+            recordRecommendation(context.sectionId, RecommendationFeedbackKind.Complete, context.features, good = true)
+        }
+    }
+
+    fun openForYou() {
+        viewModelScope.launch {
+            if (listening.value.pauseHistory) {
+                refreshForYou()
+                return@launch
+            }
+            if (forYouSections.value.isEmpty()) {
+                val cached = withContext(Dispatchers.IO) { forYouCache.load() }
+                if (cached != null && cached.sections.isNotEmpty() && forYouSections.value.isEmpty()) {
+                    forYouSections.value = cached.sections
+                    forYouBuiltDay = cached.dayKey
+                    forYouRefreshedAtMs = cached.savedAtMs
+                    forYouAdventure = cached.adventure?.let(AdventureLevel::fromKey)
+                }
+                val state = withContext(Dispatchers.IO) { recommendationStore.load() }
+                recommendationQuality.value = state.quality
+            }
+            val now = System.currentTimeMillis()
+            val stale = forYouSections.value.isEmpty() ||
+                forYouBuiltDay != TasteEngine.dayKey(now) ||
+                forYouAdventure != listening.value.adventure ||
+                now - forYouRefreshedAtMs > forYouFreshMs
+            if (stale) refreshForYou()
+        }
+    }
+
+    fun refreshForYou() {
+        val now = System.currentTimeMillis()
+        val listeningNow = listening.value
+        if (listeningNow.pauseHistory) {
+            forYouJob?.cancel()
+            forYouSections.value = emptyList()
+            forYouNotice.value = "Pause history is on. Turn it off to get personal recommendations."
+            forYouLoading.value = false
+            forYouBuiltDay = -1L
+            recommendationContexts.clear()
+            return
+        }
+        forYouJob?.cancel()
+        forYouLoading.value = true
+        forYouNotice.value = null
+        forYouJob = viewModelScope.launch {
+            try {
+                val hour = currentHour()
+                val events = withContext(Dispatchers.IO) {
+                    runCatching {
+                        historyStore.recentHistoryForRanking(
+                            skipSinceMs = now - 120L * TasteEngine.DAY_MS,
+                            positiveLimit = 600L,
+                            skipLimit = 300L,
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                val snapshot = withContext(Dispatchers.Default) { tasteSnapshotFor(listeningNow, events, now, hour) }
+                lastTasteSnapshot = snapshot
+                val requests = SmartSectionPlanner.requests(snapshot, listeningNow, now, hour)
+                val state = withContext(Dispatchers.IO) { recommendationStore.load() }
+                val ranker = OnDeviceRanker.fromState(state.ranker)
+                val gate = Semaphore(3)
+                val sections = coroutineScope {
+                    requests.map { request ->
+                        async(Dispatchers.IO) {
+                            gate.withPermit {
+                                buildForYouSection(request, snapshot, listeningNow, ranker, now, hour)
+                            }
+                        }
+                    }.awaitAll()
+                }.filter { it.cards.isNotEmpty() || it.notice != null }
+                forYouSections.value = sections
+                forYouBuiltDay = TasteEngine.dayKey(now)
+                forYouAdventure = listeningNow.adventure
+                forYouRefreshedAtMs = System.currentTimeMillis()
+                if (sections.any { it.cards.isNotEmpty() }) {
+                    forYouCache.save(sections, forYouRefreshedAtMs, listeningNow.adventure.name)
+                } else {
+                    forYouNotice.value = "No playable picks right now. Check your connection and refresh."
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                forYouNotice.value = "Could not refresh recommendations right now."
+            } finally {
+                if (forYouJob == coroutineContext[Job]) forYouLoading.value = false
+            }
+        }
+    }
+
+    private suspend fun buildForYouSection(
+        request: SectionRequest,
+        snapshot: TasteSnapshot,
+        listeningNow: Listening,
+        ranker: OnDeviceRanker,
+        now: Long,
+        hour: Int,
+    ): RecommendationSection {
+        fun result(cards: List<RecommendationCard>, notice: String? = null) = RecommendationSection(
+            id = request.key,
+            kind = request.kind,
+            title = request.title,
+            subtitle = request.subtitle,
+            cards = cards,
+            loading = false,
+            notice = notice,
+        )
+        if (request.localOnly) {
+            return result(SmartSectionPlanner.rankLocal(request, snapshot, listeningNow, now, hour, ranker, limit = 12))
+        }
+        val candidates = LinkedHashMap<String, Track>()
+        var notice: String? = null
+        val seedTracks = request.seeds.take(if (request.kind == SmartSection.ContinueTheVibe) 2 else 1)
+        for (seed in seedTracks) {
+            if (seed.provider == youtube.name && seed.availability == Availability.Stream) {
+                val related = runCatching {
+                    withTimeoutOrNull(8_000L) { youtube.related(seed) }.orEmpty()
+                }.getOrDefault(emptyList())
+                related.forEach { candidates.putIfAbsent("${it.provider}:${it.id}", it) }
+            }
+        }
+        for (query in request.queries.take(3)) {
+            if (candidates.size >= 32) break
+            val feed = try {
+                withTimeoutOrNull(10_000L) { catalogue.load(query) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+            if (feed == null) {
+                if (notice == null) notice = "Some sources took too long. Tap Refresh to try again."
+                continue
+            }
+            feed.notice?.let { if (notice == null) notice = it }
+            feed.tracks.forEach { candidates.putIfAbsent("${it.provider}:${it.id}", it) }
+        }
+        val ranked = SmartSectionPlanner.rank(
+            request = request,
+            candidates = candidates.values.toList(),
+            snapshot = snapshot,
+            listening = listeningNow,
+            nowMs = now,
+            hourOfDay = hour,
+            ranker = ranker,
+            limit = 12,
+        )
+        return result(ranked, if (ranked.isEmpty()) notice else null)
+    }
+
+    fun playRecommendation(section: RecommendationSection, track: Track) {
+        val now = System.currentTimeMillis()
+        val hour = currentHour()
+        val listeningNow = listening.value
+        val snapshot = lastTasteSnapshot ?: tasteSnapshotFor(listeningNow, emptyList(), now, hour)
+        val features = RankerFeatures.extract(track, snapshot, listeningNow, hour)
+        recommendationContexts[recTrackKey(track)] =
+            RecommendationPlayContext(sectionId = section.id, features = features, atMs = now)
+        recordRecommendation(section.id, RecommendationFeedbackKind.Play, null, good = true)
+        engine.play(Playlist(section.title, section.cards.map { it.track }), track)
+    }
+
+    fun notForMe(track: Track) {
+        val key = recTrackKey(track)
+        val sectionId = forYouSections.value.firstOrNull { section -> section.cards.any { it.track.sameAs(track) } }?.id
+            ?: recommendationContexts[key]?.sectionId
+        val snapshot = lastTasteSnapshot
+        val features = snapshot?.let { RankerFeatures.extract(track, it, listening.value, currentHour()) }
+        if (sectionId != null) {
+            recordRecommendation(sectionId, RecommendationFeedbackKind.NotForMe, features, good = false)
+        }
+        recommendationContexts.remove(key)
+        forYouSections.value = forYouSections.value.map { section ->
+            section.copy(cards = section.cards.filterNot { it.track.sameAs(track) })
+        }.filter { it.cards.isNotEmpty() || it.notice != null }
+        change { it.hideTrack(track) }
+    }
+
     val mixes = MutableStateFlow(Feed())
     private var mixesJob: Job? = null
     val selectedMood = MutableStateFlow<Mood?>(null)
@@ -1434,8 +1700,18 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 throw StaleLibrary()
                             }
                             listening.value = updated
+                            if (previous.playlists !== updated.playlists || previous.favourites !== updated.favourites ||
+                                previous.recent !== updated.recent || previous.pauseHistory != updated.pauseHistory) {
+                                applicationState.libraryRevision.value++
+                            }
                         }
                         onSaved?.invoke(updated)
+                        val addedFavourites = updated.favourites.filter { fav -> previous.favourites.none { it.sameAs(fav) } }
+                        for (fav in addedFavourites) {
+                            recommendationContexts[recTrackKey(fav)]?.let { ctx ->
+                                recordRecommendation(ctx.sectionId, RecommendationFeedbackKind.Save, ctx.features, good = true)
+                            }
+                        }
                         try {
                             applySettings(previous, updated)
                         } catch (cancel: CancellationException) {
@@ -1466,6 +1742,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         if (updated.discoveryQuery() != previous.discoveryQuery() || updated.pauseHistory != previous.pauseHistory) {
             refreshPicks()
+        }
+        if (updated.adventure != previous.adventure ||
+            updated.preferredLanguages != previous.preferredLanguages ||
+            updated.preferredGenres != previous.preferredGenres ||
+            updated.pauseHistory != previous.pauseHistory
+        ) {
+            if (forYouSections.value.isNotEmpty() || updated.pauseHistory) refreshForYou()
         }
         if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
         if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
@@ -1647,6 +1930,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         is PlayAction.MarkHeard -> change { it.heard(action.track) }
                         is PlayAction.InsertEvent -> {
                             withContext(Dispatchers.IO) { historyStore.recordEvent(action.record) }
+                            handleRecommendationOutcome(action.record.track, action.record.outcome, action.record.isReplay)
                             if (!action.record.outcome.isSkip) {
                                 refreshStats()
                                 refreshCacheSize()
@@ -1662,6 +1946,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                     isReplay = action.isReplay,
                                 )
                             }
+                            handleRecommendationOutcome(action.track, action.outcome, action.isReplay)
                             if (!action.outcome.isSkip) {
                                 refreshStats()
                             }
@@ -1683,6 +1968,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                             }
                         }
                         is PlayAction.TrackCompleted -> {
+                            handleRecommendationOutcome(action.track, ListenOutcome.Substantial, false)
                             completedSincePicksRefresh++
                             if (RecommendationEngine.needsTasteRefresh(picksRefreshedAtMs, System.currentTimeMillis(), completedSincePicksRefresh)) {
                                 refreshPicks()
@@ -1699,6 +1985,18 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }
         }
         discovery.search("")
+        viewModelScope.launch(Dispatchers.IO) {
+            recommendationQuality.value = recommendationStore.load().quality
+            if (!listening.value.pauseHistory) {
+                val cached = forYouCache.load()
+                if (cached != null && cached.sections.isNotEmpty() && forYouSections.value.isEmpty()) {
+                    forYouSections.value = cached.sections
+                    forYouBuiltDay = cached.dayKey
+                    forYouRefreshedAtMs = cached.savedAtMs
+                    forYouAdventure = cached.adventure?.let(AdventureLevel::fromKey)
+                }
+            }
+        }
         observeNowPlaying()
         observeAutoplay()
         reloadAuth()
@@ -1741,15 +2039,47 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 }
                             }
                         }
+                        val listenNow = listening.value
+                        val hour = currentHour()
+                        val nowMs = System.currentTimeMillis()
+                        val snapshot = tasteSnapshotFor(listenNow, recentEvents, nowMs, hour)
+                        lastTasteSnapshot = snapshot
+                        val vibeRequest = SectionRequest(
+                            kind = SmartSection.ContinueTheVibe,
+                            key = SmartSection.ContinueTheVibe.id,
+                            title = SmartSection.ContinueTheVibe.title,
+                            subtitle = SmartSection.ContinueTheVibe.subtitle,
+                            seeds = listOf(seed),
+                        )
+                        val rankerState = withContext(Dispatchers.IO) { recommendationStore.load() }
+                        val ranked = SmartSectionPlanner.rank(
+                            request = vibeRequest,
+                            candidates = rawCandidates,
+                            snapshot = snapshot,
+                            listening = listenNow,
+                            nowMs = nowMs,
+                            hourOfDay = hour,
+                            ranker = OnDeviceRanker.fromState(rankerState.ranker),
+                            limit = 8,
+                        )
                         val accepted = autoplay.acceptResults(
                             request = req,
                             currentPlayback = engine.state.value,
-                            candidates = rawCandidates,
-                            listening = listening.value,
+                            candidates = ranked.map { it.track },
+                            listening = listenNow,
                             recentEvents = recentEvents,
-                            nowMs = System.currentTimeMillis(),
+                            nowMs = nowMs,
                         )
-                        for (track in accepted) engine.append(track)
+                        for (track in accepted) {
+                            if (!listenNow.pauseHistory) {
+                                recommendationContexts[recTrackKey(track)] = RecommendationPlayContext(
+                                    sectionId = SmartSection.ContinueTheVibe.id,
+                                    features = RankerFeatures.extract(track, snapshot, listenNow, hour),
+                                    atMs = nowMs,
+                                )
+                            }
+                            engine.append(track)
+                        }
                     } catch (cancel: CancellationException) {
                         autoplay.onRequestFailed(req)
                         throw cancel
@@ -1942,6 +2272,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun refresh() {
+        applicationState.libraryRevision.value++
         load(0)
         val current = results.feed.value
         if (current.heading == null && (current.source == local.library.name || (current.source == null && current.query.isNotBlank()))) {

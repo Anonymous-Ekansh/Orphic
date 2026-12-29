@@ -3,6 +3,8 @@ package org.aura.player
 import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
 import android.provider.OpenableColumns
 import org.aura.core.DeviceLibrary
@@ -25,18 +27,23 @@ class LocalAudio(private val context: Context, db: AuraDatabase) {
     }
 
     fun add(uri: Uri): Boolean {
+        if (uri.scheme != "content") return false
         val reader = MediaMetadataRetriever()
         try {
-            reader.setDataSource(context, uri)
-            fun tag(key: Int) = reader.extractMetadata(key)?.trim()?.ifEmpty { null }
-            if (tag(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != "yes") return false
-            val duration = tag(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+            val tagged = runCatching { reader.setDataSource(context, uri) }.isSuccess
+            fun tag(key: Int) = if (tagged) runCatching { reader.extractMetadata(key)?.trim()?.ifEmpty { null } }
+                .getOrNull() else null
+            // Some document providers expose untagged ADTS AAC and FLAC without
+            // HAS_AUDIO. Validate an actual audio track before persisting the grant.
+            val duration = if (tag(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
+                tag(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            else audioDuration(uri) ?: return false
             val title = tag(MediaMetadataRetriever.METADATA_KEY_TITLE)
                 ?: resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                     if (it.moveToFirst()) it.getString(0) else null
                 } ?: "Untitled"
             resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            val artwork = reader.embeddedPicture?.takeIf { it.size <= 4_000_000 }?.let {
+            val artwork = runCatching { reader.embeddedPicture }.getOrNull()?.takeIf { it.size <= 4_000_000 }?.let {
                 val cover = cover(uri)
                 writeAtomic(cover, it)
                 Uri.fromFile(cover).toString()
@@ -48,6 +55,22 @@ class LocalAudio(private val context: Context, db: AuraDatabase) {
             return false
         } finally {
             reader.release()
+        }
+    }
+
+    private fun audioDuration(uri: Uri): Long? {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(context, uri, null)
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") != true) continue
+                return if (format.containsKey(MediaFormat.KEY_DURATION))
+                    format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(0L) / 1000 else 0L
+            }
+            return null
+        } finally {
+            extractor.release()
         }
     }
 

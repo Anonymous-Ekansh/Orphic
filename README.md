@@ -71,7 +71,10 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 ## Features
 
 - **Discovery and recommendations:** Home feed, mood stations, mashups and remixes, artist pages, and Autoplay radio when a queue nears the end. Recommendations adapt on-device from favourites, playlists, listen completion, replays, skips, and related-artist graphs.
+- **For you:** A personal screen with Made for You, Discover Weekly, On Repeat, Rediscover, Late Night, Hidden Gems, Daily Mixes by language and genre, Continue the Vibe, Because You Played and Fresh Releases. It tags Hindi, Punjabi, Tamil, Telugu and other Indian music, and other languages, on the device. Comfort, Balanced and Explore levels set how much new music appears. Play, skip, save, repeat and "Not for me" actions update the taste model and an on-device ranker. A quality card shows completion, skip, save and repeat rates. Settings include a language and genre picker.
 - **Audio playback** supports background listening, queue and position restoration, independent speed and pitch, skip silence, metadata-based normalization, a sleep timer and source format details.
+- **Android Auto** lets you browse favourites, playlists, on-device files and recent tracks. Select a song to play from its position in the collection, or use voice search for a saved playlist, song, artist or album. Pause history hides recent tracks from the car.
+- **FLAC and AAC** files can be added from **Library → Local → Add audio**. Under **Streaming quality**, choose **Prefer lossless** or **Prefer AAC**. Orphic falls back to high quality when the provider has no playable stream in that format. **Signal path** shows the source actually decoded. AAC is lossy. FLAC playback does not guarantee bit-perfect output through Android, Bluetooth or a car stereo.
 - **Sound controls** include a 10-band parametric EQ, AutoEq text import, bass boost, balance, mono and up to 12 seconds of crossfade. Open **Equalizer** to adjust the current output. Crossfade defaults to off for gapless playback on compatible recordings.
 - **Video mode:** Switch between audio and an official music video inline or fullscreen while audio keeps playing. Falls back to cover art if no video stream is available.
 - **Lyrics and sharing:** Time-synced lyrics from [LRCLIB](https://lrclib.net/docs) with offline caching, tap-to-seek, and exportable PNG lyric cards.
@@ -87,7 +90,7 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 - Only play audio you have permission to access. Current streaming providers supply no separate offline or disk-cache grant to Orphic, so new downloads and persistent audio caching are unavailable. Existing local files remain accessible.
 - Provider imports are limited to 500 tracks. An incomplete fetch at the limit is rejected. This limit does not apply to local playlists. Backups are limited to 10 MiB. Legacy files must contain recognizable library data.
 - Crossfade requires a ready second decoder and turns off during video playback, repeat-one and end-of-track sleep. Sound processing supports mono and stereo PCM16. Bluetooth resume is optional and requires an identifiable headset.
-- Android Auto is not implemented yet.
+- Android Auto uses the phone’s media library. A compatible host and an installation accepted by that host are required. The car interface is audio-only.
 
 ## Privacy
 

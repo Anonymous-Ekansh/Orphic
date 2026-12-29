@@ -904,7 +904,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                     if (tracks.isEmpty()) item {
                         when {
                             list != null -> Empty(Glyph.Library, "Empty playlist", "Add songs from their track menus.")
-                            section == "Local" -> Empty(Glyph.Folder, "Your music lives here", "Import audio files stored on this device.", "Add audio", add)
+                            section == "Local" -> Empty(Glyph.Folder, "Your music lives here", "Import FLAC, AAC, M4A and other audio files from this device.", "Add audio", add)
                             section == "Favourites" -> Empty(Glyph.Heart, "No favourites yet", "Tap the heart on a song to save it here.")
                             else -> Empty(Glyph.History, "No listening history", "Tracks you play will appear here.")
                         }
@@ -1456,7 +1456,11 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsValueRow(
                         icon = Glyph.Bars,
                         title = "Streaming quality",
-                        subtitle = "Preferred bitrate for online streams.",
+                        subtitle = when (s.audioQuality) {
+                            AudioQuality.PreferLossless -> "Prefer FLAC when offered. Otherwise use high quality."
+                            AudioQuality.PreferAac -> "Prefer AAC when offered. Otherwise use high quality."
+                            else -> "Applies to online streams. Local files use their original format."
+                        },
                         value = s.audioQuality.label,
                         pos = SegmentPos.First,
                         onClick = { pickQuality = true },

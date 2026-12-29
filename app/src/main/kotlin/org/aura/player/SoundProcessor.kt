@@ -52,6 +52,9 @@ internal class SoundProcessor(private val current: () -> SoundProfile) : BaseAud
     }
 
     override fun queueInput(input: java.nio.ByteBuffer) {
+        // Media3 can poll a fresh pipeline with AudioProcessor.EMPTY_BUFFER.
+        // replaceOutputBuffer(0) may return that same buffer, which cannot copy itself.
+        if (!input.hasRemaining()) return
         val profile = current()
         val rate = inputAudioFormat.sampleRate
         val stereo = inputAudioFormat.channelCount == 2
