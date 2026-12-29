@@ -129,4 +129,62 @@ class ListeningTest {
         assertEquals(initial, initial.renamePlaylist("Focus", "chill"))
         assertEquals(initial, initial.saveQueueAsPlaylist("focus", listOf(t2)))
     }
+
+    @Test fun backupValidationDistinguishesValidEmptyLegacyAndInvalidInputs() {
+        val folder = Files.createTempDirectory("orphic-backup").toFile()
+        try {
+            val store = ListeningStore(folder.resolve("user.json"))
+            val song = Track("v1", "YouTube", "Track One", Artist("Artist"), durationMs = 200_000L, availability = Availability.Stream)
+            val populated = Listening(
+                favourites = listOf(song),
+                playlists = listOf(Playlist("Saved", listOf(song), description = "Notes")),
+            )
+
+            // Valid v1 envelope round-trips cleanly.
+            val encoded = store.encodeBackup(populated, exportedAtMs = 1_700_000_000L)
+            val valid = store.decodeBackup(encoded).getOrThrow()
+            assertFalse(valid.legacy)
+            assertEquals(1, valid.version)
+            assertEquals(populated, valid.library)
+            assertFalse(valid.isEmpty)
+
+            // Deliberately exported empty v1 backup succeeds and reports isEmpty = true.
+            val emptyExport = store.encodeBackup(Listening())
+            val emptyPreview = store.decodeBackup(emptyExport).getOrThrow()
+            assertTrue(emptyPreview.isEmpty)
+            assertFalse(emptyPreview.legacy)
+
+            // Legitimate legacy raw Listening JSON with recognized keys succeeds.
+            val legacy = store.decodeBackup("""{"favourites":[],"playlists":[{"name":"Old","tracks":[]}],"themeMode":"Light"}""").getOrThrow()
+            assertTrue(legacy.legacy)
+            assertEquals(ThemeMode.Light, legacy.library.themeMode)
+
+            // Invalid, unrelated, truncated, unsupported version, and unsafe files must all fail.
+            val rejected = listOf(
+                "",
+                "   ",
+                "{}",
+                """{"unrelated":true}""",
+                """{"foo":"bar","count":1}""",
+                "[]",
+                """{"format":"other-app","version":1,"library":{}}""",
+                """{"format":"orphic-backup","version":99,"library":{}}""",
+                """{"format":"orphic-backup","version":1}""",
+                """{"format":"orphic-backup","version":1,"library":{"playlists":[{"name":"","tracks":[]}]}}""",
+                """{"format":"orphic-backup","version":1,"library":{"playbackSpeed":9.0}}""",
+                """{"format":"orphic-backup","version":1,"library":{"eqBands":[0,0]}}""",
+                """{"format":"orphic-backup","version":1,"library":{"favourites":[{"id":"file:///data/user/0/org.aura.player/files/../databases/aura.db","provider":"Device","title":"Bad","artist":{"name":"X"}}]}}""",
+                """{"format":"orphic-backup","version":1,"library":""", // truncated
+            )
+            for (bad in rejected) {
+                assertTrue(store.decodeBackup(bad).isFailure, "Expected rejection for: $bad")
+            }
+
+            // Oversized input rejected.
+            val huge = "x".repeat(ListeningStore.MAX_BACKUP_BYTES + 10)
+            assertTrue(store.decodeBackup(huge).isFailure)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
 }

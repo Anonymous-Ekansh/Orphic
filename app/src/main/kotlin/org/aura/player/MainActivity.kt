@@ -173,6 +173,23 @@ class MainActivity : ComponentActivity() {
                 },
                 exportBackup = { backupExporter.launch("orphic-backup.json") },
                 importBackup = { backupImporter.launch(arrayOf("application/json", "text/*")) },
+                pendingBackupTitle = model.pendingBackup.collectAsStateWithLifecycle().value?.let { preview ->
+                    if (preview.legacy) "Restore legacy backup?" else "Restore Orphic backup v${preview.version}?"
+                },
+                pendingBackupSummary = model.pendingBackup.collectAsStateWithLifecycle().value?.let { preview ->
+                    val current = listening
+                    val emptyWarning = preview.isEmpty &&
+                        (current.playlists.isNotEmpty() || current.favourites.isNotEmpty() || current.recent.isNotEmpty())
+                    buildString {
+                        append("${preview.library.playlists.size} playlists, ${preview.library.favourites.size} favourites, ${preview.library.recent.size} recent tracks.")
+                        append("\n\nThis will replace your current playlists, favourites, and settings.")
+                        if (emptyWarning) {
+                            append("\n\nWarning: this backup is empty and will clear your current library.")
+                        }
+                    }
+                },
+                onConfirmBackup = model::confirmRestoreBackup,
+                onDismissBackup = model::dismissRestoreBackup,
                 exportDiagnostics = { logExporter.launch("orphic-diagnostics.txt") },
                 clearLyricsCache = model::clearLyricsCache,
                 shareText = { text ->
@@ -1010,6 +1027,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun search(query: String) = results.search(query)
     val library = MutableStateFlow(Page(emptyList()))
     val message = MutableStateFlow<String?>(null)
+    val pendingBackup = MutableStateFlow<BackupPreview?>(null)
     val lyrics = MutableStateFlow<Lyrics?>(null)
     val lyricsLoading = MutableStateFlow(false)
     val related = MutableStateFlow<List<Track>>(emptyList())
@@ -1451,7 +1469,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching {
                 val app = getApplication<Application>()
-                val encoded = store.encode(listening.value)
+                val encoded = store.encodeBackup(listening.value)
                 app.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(encoded.toByteArray(Charsets.UTF_8))
                 } ?: error("Unable to open backup destination")
@@ -1462,20 +1480,49 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun importBackup(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val parsed = runCatching {
+            val result = runCatching {
                 val app = getApplication<Application>()
-                val text = app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: error("Unable to read backup file")
-                store.decode(text)
+                val bytes = app.contentResolver.openInputStream(uri)?.use { input ->
+                    val maxPlusOne = ListeningStore.MAX_BACKUP_BYTES + 1
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    while (out.size() < maxPlusOne) {
+                        val read = input.read(buf, 0, minOf(buf.size, maxPlusOne - out.size()))
+                        if (read < 0) break
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                } ?: error("Unable to read backup file.")
+                if (bytes.size > ListeningStore.MAX_BACKUP_BYTES) {
+                    error("That backup file is too large (limit 10 MB).")
+                }
+                store.decodeBackup(bytes.toString(Charsets.UTF_8)).getOrThrow()
             }
-            val restored = parsed.getOrNull()
-            if (restored == null) {
-                message.value = "Couldn’t read that backup file. Existing data is unchanged."
+            val preview = result.getOrNull()
+            if (preview == null) {
+                val reason = result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "Couldn’t read that backup file."
+                message.value = "$reason Existing data is unchanged."
                 return@launch
             }
-            change { restored }
-            message.value = "Backup restored (${restored.playlists.size} playlists, ${restored.favourites.size} favourites)."
+            pendingBackup.value = preview
         }
+    }
+
+    fun confirmRestoreBackup() {
+        val preview = pendingBackup.value ?: return
+        pendingBackup.value = null
+        val restored = preview.library
+        change(
+            edit = { restored },
+            onSaved = {
+                message.value = "Backup restored (${restored.playlists.size} playlists, ${restored.favourites.size} favourites)."
+            },
+        )
+    }
+
+    fun dismissRestoreBackup() {
+        pendingBackup.value = null
     }
 
     fun exportDiagnostics(uri: Uri) {

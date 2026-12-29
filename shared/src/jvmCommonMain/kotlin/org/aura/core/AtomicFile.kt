@@ -27,3 +27,10 @@ fun writeAtomic(file: File, bytes: ByteArray) {
 }
 
 fun writeAtomicText(file: File, text: String) = writeAtomic(file, text.encodeToByteArray())
+
+/** Returns true only when [candidate] resolves inside [rootDir] after following symlinks and `..`. */
+fun isOwnedFile(rootDir: File, candidate: File): Boolean = runCatching {
+    val root = rootDir.canonicalPath
+    val target = candidate.canonicalPath
+    target.startsWith(root + File.separator)
+}.getOrDefault(false)

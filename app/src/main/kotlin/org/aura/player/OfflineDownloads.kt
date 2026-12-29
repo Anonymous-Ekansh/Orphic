@@ -264,9 +264,12 @@ class OfflineDownloads(
             val path = runCatching { Uri.parse(track.id).path }.getOrNull()
             if (!path.isNullOrBlank()) {
                 val file = File(path)
-                val stem = file.nameWithoutExtension
-                runCatching { file.delete() }
-                runCatching { File(dir, "$stem.art").delete() }
+                if (isOwnedFile(dir, file)) {
+                    val stem = file.nameWithoutExtension
+                    runCatching { file.delete() }
+                    val art = File(dir, "$stem.art")
+                    if (isOwnedFile(dir, art)) runCatching { art.delete() }
+                }
             }
             local.library.forget(track.id)
         } else {

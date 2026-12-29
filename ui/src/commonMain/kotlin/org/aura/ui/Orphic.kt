@@ -94,6 +94,10 @@ fun Orphic(
     openSystemEq: () -> Unit = {},
     exportBackup: () -> Unit = {},
     importBackup: () -> Unit = {},
+    pendingBackupTitle: String? = null,
+    pendingBackupSummary: String? = null,
+    onConfirmBackup: () -> Unit = {},
+    onDismissBackup: () -> Unit = {},
     exportDiagnostics: () -> Unit = {},
     clearLyricsCache: () -> Unit = {},
     shareText: (String) -> Unit = {},
@@ -489,6 +493,23 @@ fun Orphic(
                         onDismiss = {
                             onDismissImportConflict()
                             showImport = false
+                        },
+                    )
+                }
+                if (pendingBackupTitle != null && pendingBackupSummary != null) {
+                    AlertDialog(
+                        onDismissRequest = onDismissBackup,
+                        containerColor = p.sheetBg,
+                        title = { Text(pendingBackupTitle, color = p.ink, fontWeight = FontWeight.SemiBold) },
+                        text = { Text(pendingBackupSummary, color = p.sub, fontSize = 14.sp, lineHeight = 20.sp) },
+                        confirmButton = {
+                            Button(
+                                onClick = onConfirmBackup,
+                                colors = ButtonDefaults.buttonColors(containerColor = p.lime, contentColor = p.onLime),
+                            ) { Text("Replace library", fontWeight = FontWeight.SemiBold) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = onDismissBackup) { Text("Cancel", color = p.sub) }
                         },
                     )
                 }

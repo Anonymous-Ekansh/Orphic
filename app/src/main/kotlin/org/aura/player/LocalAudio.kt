@@ -6,6 +6,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import org.aura.core.DeviceLibrary
+import org.aura.core.isOwnedFile
 import org.aura.core.writeAtomic
 import org.aura.db.AuraDatabase
 import java.io.File
@@ -56,11 +57,16 @@ class LocalAudio(private val context: Context, db: AuraDatabase) {
         library.forget(id)
         val uri = Uri.parse(id)
         if (uri.scheme == "file") {
+            val downloadsDir = File(context.filesDir, "downloads")
             uri.path?.let { path ->
                 val audio = File(path)
-                val stem = audio.nameWithoutExtension
-                runCatching { audio.delete() }
-                runCatching { File(audio.parentFile, "$stem.art").delete() }
+                // Never delete files outside app-private downloads, even for restored/crafted URIs.
+                if (isOwnedFile(downloadsDir, audio)) {
+                    val stem = audio.nameWithoutExtension
+                    runCatching { audio.delete() }
+                    val art = File(downloadsDir, "$stem.art")
+                    if (isOwnedFile(downloadsDir, art)) runCatching { art.delete() }
+                }
             }
             return
         }

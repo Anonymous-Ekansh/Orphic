@@ -31,4 +31,22 @@ class OfflineDownloadTest {
         assertEquals(-1L, parseContentRangeTotal(null))
         assertEquals(-1L, parseContentRangeTotal("bytes 0-100/"))
     }
+
+    @Test fun ownedFileCheckAllowsDownloadsAndBlocksTraversal() {
+        val root = java.nio.file.Files.createTempDirectory("orphic-dl-test").toFile()
+        try {
+            val downloads = java.io.File(root, "downloads").apply { mkdirs() }
+            val inside = java.io.File(downloads, "abc.m4a").apply { writeText("ok") }
+            val sibling = java.io.File(root, "aura.db").apply { writeText("db") }
+            val traversal = java.io.File(downloads, "../aura.db")
+            val prefixSpoof = java.io.File(root, "downloads_evil/abc.m4a")
+
+            assertTrue(isOwnedFile(downloads, inside))
+            assertFalse(isOwnedFile(downloads, sibling))
+            assertFalse(isOwnedFile(downloads, traversal))
+            assertFalse(isOwnedFile(downloads, prefixSpoof))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
