@@ -620,15 +620,12 @@ object RecommendationEngine {
     }
 
     /**
-     * Phase 2 graph-aware ranker with provenance reasons.
+     * Graph-aware ranker with provenance reasons.
      *
-     * Fixes Phase 1's echo-chamber limitation by:
-     * 1. Soft-saturating artist affinity (`4.5 * (1 - exp(-raw / 4.0))`) so repeat plays
-     *    cannot crush strong unseen discoveries.
-     * 2. Scoring graph edges (`edgeWeight * source.prior`) + multi-source consensus (`+0.8`).
-     * 3. Keeping discovery balance by reserving up to ~half of picks for unseen artists when
-     *    high-quality graph discoveries are available.
-     * Strictly preserves `Availability.Stream` and all Phase 1 skip/hidden/diversity rules.
+     * Soft-saturates artist affinity (`4.5 * (1 - exp(-raw / 4.0))`) so repeat plays do not
+     * drown out unseen graph neighbors, rewards multi-source consensus (`+0.8`), and reserves
+     * up to half of picks for unseen artists when strong graph candidates are available.
+     * Preserves `Availability.Stream`, skip penalties, hidden filters, and artist caps.
      */
     fun rankGraphCandidates(
         candidates: List<GraphCandidate>,

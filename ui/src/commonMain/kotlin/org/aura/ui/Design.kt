@@ -113,7 +113,6 @@ internal val LocalMarquee = staticCompositionLocalOf { true }
 internal val O: OrphicPalette
     @Composable @ReadOnlyComposable get() = LocalPalette.current
 
-// Shared spacing and shapes
 internal val Gut = 20.dp
 internal val SegmentGap = 3.dp
 internal val SegmentLarge = 21.dp

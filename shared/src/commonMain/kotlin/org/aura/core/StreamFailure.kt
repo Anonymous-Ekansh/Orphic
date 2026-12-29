@@ -1,7 +1,5 @@
 package org.aura.core
 
-import kotlin.coroutines.cancellation.CancellationException
-
 /** Keep the current recording and position. Never resolve a failure by substituting another song. */
 enum class StreamFailure(val message: String, val retryOnce: Boolean = false) {
     Denied("This recording isn’t allowed to play here."),

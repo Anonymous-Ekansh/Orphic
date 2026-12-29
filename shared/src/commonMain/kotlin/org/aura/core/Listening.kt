@@ -199,18 +199,3 @@ val DiscoveryStyles = listOf("Pop", "Hip-hop", "Indie", "Electronic", "Rock",
 /** Never forward arbitrary text from a backup or listening history to providers. */
 fun Listening.discoveryQuery(): String? = discoveryStyle?.takeIf { setupComplete && it in DiscoveryStyles }
     ?.let { "$it music" }
-
-/** Rank real provider results locally, preserving the provider item and playback entitlement. */
-fun Listening.picksFrom(
-    candidates: List<Track>,
-    topArtists: List<RankedArtist> = emptyList(),
-    topTracks: List<RankedTrack> = emptyList(),
-    forgotten: List<Track> = emptyList(),
-): List<Track> = RecommendationEngine.rank(
-    candidates = candidates,
-    listening = this,
-    topArtists = topArtists,
-    topTracks = topTracks,
-    forgotten = forgotten,
-    limit = 12,
-)

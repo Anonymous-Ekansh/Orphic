@@ -20,17 +20,6 @@ class ListeningTest {
         }
     }
 
-    @Test fun picksRespectPermissionsHistoryAndProviderIdentity() {
-        val song = Track("1", "A", "One", Artist("Band"), availability = Availability.Stream)
-        val other = song.copy(provider = "B", artist = Artist("Group"))
-        val candidates = listOf(song, other, song, song.copy(id = "2", availability = Availability.MetadataOnly))
-        val profile = Listening().heard(other.copy(id = "old"))
-        assertEquals(listOf(other, song), profile.picksFrom(candidates))
-        assertEquals(listOf(song, other), profile.copy(pauseHistory = true).picksFrom(candidates))
-        assertEquals(song, profile.toggle(song).picksFrom(candidates).first())
-        assertEquals(other, profile.heard(song).picksFrom(candidates).first())
-    }
-
     @Test fun savedMusicUsesProviderAndIdAndSurvivesReopening() {
         val folder = Files.createTempDirectory("orphic").toFile()
         val file = folder.resolve("user.json")

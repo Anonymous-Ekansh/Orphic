@@ -50,7 +50,6 @@ object LocalCooccurrenceGraph {
             }
         }
 
-        // 1. Co-occurrence across user playlists (explicit curation).
         for (playlist in listening.playlists) {
             val tracks = playlist.tracks
                 .filter { !listening.isHidden(it) }
@@ -66,7 +65,6 @@ object LocalCooccurrenceGraph {
             }
         }
 
-        // 2. Co-occurrence within completed/substantial listening sessions (when history is active).
         if (!listening.pauseHistory) {
             val bySession = recentEvents
                 .filter { it.sessionId > 0L && !it.outcome.isSkip && !listening.isHidden(it.track) }

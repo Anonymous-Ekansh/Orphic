@@ -103,7 +103,6 @@ object LyricCardExporter {
         val ambientGlow = Color.HSVToColor(110, floatArrayOf(hsv[0], (hsv[1] * 0.85f).coerceIn(0.28f, 0.88f), 0.62f))
         val brightAccent = Color.HSVToColor(255, floatArrayOf(hsv[0], (hsv[1] * 0.65f).coerceIn(0.25f, 0.75f), 0.94f))
 
-        // Base vertical gradient
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, 0f, HEIGHT.toFloat(),
@@ -114,7 +113,6 @@ object LyricCardExporter {
         }
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), bgPaint)
 
-        // Ambient radial wash behind the artwork & quote
         val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
                 WIDTH * 0.5f, HEIGHT * 0.28f, WIDTH * 0.72f,
@@ -125,7 +123,6 @@ object LyricCardExporter {
         }
         canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), glowPaint)
 
-        // Subtle inner frosted panel
         val panelRect = RectF(64f, 84f, WIDTH - 64f, HEIGHT - 84f)
         val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(178, 18, 20, 26) }
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -136,7 +133,6 @@ object LyricCardExporter {
         canvas.drawRoundRect(panelRect, 48f, 48f, panelPaint)
         canvas.drawRoundRect(panelRect, 48f, 48f, strokePaint)
 
-        // Subtle pixel corner accent
         val pixelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = LIME }
         val px = 14f
         canvas.drawRect(WIDTH - 124f, 134f, WIDTH - 124f + px, 134f + px, pixelPaint)
@@ -151,7 +147,6 @@ object LyricCardExporter {
         val bodyFont = loadFont(context, "composeResources/org.aura.resources/font/outfit.ttf") ?: Typeface.DEFAULT
         val bodySemi = loadFont(context, "composeResources/org.aura.resources/font/outfit_semibold.ttf") ?: bodyFont
 
-        // Header brand mark
         val brandPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LIME
             textSize = 42f
@@ -159,7 +154,6 @@ object LyricCardExporter {
         }
         canvas.drawText("orphic.", 122f, 168f, brandPaint)
 
-        // Track metadata row (artwork thumbnail + title/artist)
         val artSize = 118f
         val artRect = RectF(122f, 230f, 122f + artSize, 230f + artSize)
         if (artwork != null) {
@@ -194,14 +188,12 @@ object LyricCardExporter {
         canvas.drawText(safeTitle, 122f + artSize + 30f, 282f, titlePaint)
         canvas.drawText(safeArtist, 122f + artSize + 30f, 326f, artistPaint)
 
-        // Quote divider line
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(90, Color.red(brightAccent), Color.green(brightAccent), Color.blue(brightAccent))
             strokeWidth = 3f
         }
         canvas.drawLine(122f, 412f, 240f, 412f, linePaint)
 
-        // Quote text (dynamically sized to look balanced for short or long lines)
         val quoteSize = when {
             quote.length <= 42 -> 74f
             quote.length <= 84 -> 62f
@@ -228,7 +220,6 @@ object LyricCardExporter {
         layout.draw(canvas)
         canvas.restore()
 
-        // Footer caption
         val footPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(150, 167, 163, 194)
             textSize = 24f

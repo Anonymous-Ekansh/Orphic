@@ -600,7 +600,6 @@ class InnerTubeSession(
             is JsonPrimitive -> element.contentOrNull?.takeIf { visitorRegex.containsMatchIn(it) }
             is JsonArray -> element.firstNotNullOfOrNull(::find)
             is JsonObject -> element.values.firstNotNullOfOrNull(::find)
-            else -> null
         }
         // Keep the value exactly as sw.js_data returns it; YouTube expects the raw encoded form.
         return find(root) ?: error("visitorData not found in sw.js_data")

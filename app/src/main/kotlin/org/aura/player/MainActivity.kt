@@ -1183,7 +1183,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 picks.value = Feed(query = primary, heading = heading, loading = true)
             }
 
-            // Fast path (strictly bounded: <=2 YT radio + <=1 Spotify neighborhood cold + <=2 unseen queries if sparse).
+            // Bounded fast path: at most 2 YouTube radio calls and 1 Spotify neighborhood lookup.
             val primaryArtist = seedArtists.firstOrNull()
             val (ytGraphCandidates, spotifyNeighborhood) = coroutineScope {
                 val radioJobs = seedTracks.map { seed ->
@@ -1212,7 +1212,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 radioJobs.awaitAll().flatten() to spotJob.await()
             }
 
-            // Collect offline local co-occurrence edges + cached ListenBrainz Labs edges + Spotify related artists.
             val allEdges = ArrayList<ArtistEdge>()
             val snapshotForGraph = listening.value
             allEdges += withContext(Dispatchers.Default) {
@@ -1262,7 +1261,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
             }
 
-            // Fill with at most 2 high-consensus unseen artist queries (or style/seed queries) only when sparse.
+            // Run at most 2 extra consensus or seed queries only when the graph pool is sparse.
             val extraTargets = if (explicitStyle != null || candidatePool.size < 16) {
                 val consensusQueries = consensus.take(2).map { edge -> edge to "${edge.displayName} songs" }
                 val fallbackQueries = if (consensusQueries.isEmpty() || explicitStyle != null) {
@@ -1326,7 +1325,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 loading = false,
             )
 
-            // Non-blocking background warm-up: resolve at most 1 uncached seed artist via Wikidata P434 -> ListenBrainz Labs.
+            // Warm at most 1 uncached seed artist in the background so Home never blocks on Wikidata or ListenBrainz.
             if (!listening.value.pauseHistory) {
                 warmGraphEdgesInBackground(seedArtists)
             }

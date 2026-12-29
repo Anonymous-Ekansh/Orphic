@@ -1,207 +1,146 @@
 <div align="center">
-
   <a href="https://github.com/Anonymous-Ekansh/Orphic">
-    <img src="docs/brand/hero.png" width="840" alt="orphic. — fall under the sound" />
+    <img src="docs/brand/hero.png" width="760" alt="Orphic" />
   </a>
 
-  <br /><br />
-
-  <p>
-    <strong>A free, ad-free, privacy-first Android music player</strong><br />
-    built with Kotlin Multiplatform, Compose Multiplatform, and Media3.
-  </p>
+  <p>A free, open-source, ad-free Android music player built with Kotlin Multiplatform, Compose Multiplatform, and Media3.</p>
 
   <p>
     <a href="https://github.com/Anonymous-Ekansh/Orphic/releases/latest">
       <img alt="Download v0.7.0 APK" src="docs/brand/badges/download.svg" />
     </a>
-    &nbsp;
-    <a href="https://github.com/Anonymous-Ekansh/Orphic/stargazers">
-      <img alt="GitHub Stars" src="https://img.shields.io/github/stars/Anonymous-Ekansh/Orphic?style=for-the-badge&color=b6ff3b&labelColor=101014" />
-    </a>
   </p>
 
   <p>
-    <img alt="Android 8.0+" src="docs/brand/badges/android.svg" />
-    <img alt="Kotlin Multiplatform" src="docs/brand/badges/kotlin.svg" />
-    <img alt="Compose Multiplatform" src="docs/brand/badges/compose.svg" />
-    <img alt="No Ads" src="docs/brand/badges/ads.svg" />
-    <img alt="License GPL-3.0" src="docs/brand/badges/license.svg" />
-    <img alt="Offline Tests" src="docs/brand/badges/tests.svg" />
+    Android 8.0+ &middot; GPL-3.0 &middot; No ads or mandatory account
   </p>
-
-  <p>
-    <a href="#showcase">Showcase</a> &middot;
-    <a href="#features">Features</a> &middot;
-    <a href="#sources--provenance">Sources</a> &middot;
-    <a href="#architecture">Architecture</a> &middot;
-    <a href="#build">Build</a> &middot;
-    <a href="#support">Support</a>
-  </p>
-
 </div>
 
----
+Orphic streams music from public catalogues, plays local audio files from your device, and keeps your library, history, and preferences on the phone.
 
-## About
+## Download and install
 
-Orphic pairs a minimalist, retro-pixel identity (**Pixelify Sans** and **Outfit** on obsidian `#050508`, pure black AMOLED, and crisp Light surfaces with restrained `#B6FF3B` lime accents) with modern music discovery, glassmorphic controls, synced lyrics, video mode, and local library management.
+1. Open the [latest release](https://github.com/Anonymous-Ekansh/Orphic/releases/latest).
+2. Under **Assets**, tap `orphic-v0.7.0-android.apk` to download it.
+3. Open the downloaded file on your Android phone. If prompted, allow your browser or file manager to install apps from that source.
+4. Orphic checks GitHub Releases when you open the app and lets you know when a newer version is available.
 
-- **No mandatory account.** Open the app and start listening immediately.
-- **No ads and no paid backend.** Runs on-device against public catalogues and your own files.
-- **Privacy by default.** Library, play history, downloads, and preferences stay local. Optional service credentials are encrypted separately with **Android Keystore AES-256-GCM** and excluded from backups and diagnostic logs.
+If you installed an earlier debug-signed build before `v0.7.0` release signing was added, export a backup from **Settings**, uninstall the old app once, and install the latest release APK. Future signed releases upgrade in place.
 
-## Privacy
-
-- Search queries go only to the selected catalogue providers (YouTube / Spotify), and lyric lookups go to LRCLIB.
-- When **Pause history** is off, recommendation graph warm-up sends seed artist names to `www.wikidata.org` and artist MBIDs (no user data) to `labs.api.listenbrainz.org` to fetch similar-artist metadata.
-- First-launch listener count sync via Firebase is **optional** (toggleable before continuing): when enabled, only your entered name, optional nickname, anonymous install ID, app version, and last-open timestamp are written. Your music library and play history are never uploaded.
-
----
-
-## Showcase
+## Screenshots
 
 <div align="center">
   <table>
     <tr>
       <td width="33%" align="center">
         <img src="docs/screenshots/home.png" alt="Home screen" width="100%" /><br />
-        <sub><b>Home &amp; Speed Dial</b></sub>
+        <sub>Home</sub>
       </td>
       <td width="33%" align="center">
         <img src="docs/screenshots/now_playing.png" alt="Now Playing" width="100%" /><br />
-        <sub><b>Now Playing &amp; Video Mode</b></sub>
+        <sub>Now Playing</sub>
       </td>
       <td width="33%" align="center">
-        <img src="docs/screenshots/mood.png" alt="Mood Station" width="100%" /><br />
-        <sub><b>Dedicated Mood Stations</b></sub>
+        <img src="docs/screenshots/mood.png" alt="Mood station" width="100%" /><br />
+        <sub>Mood stations</sub>
       </td>
     </tr>
     <tr>
       <td width="33%" align="center">
-        <img src="docs/screenshots/search.png" alt="Search and Moods" width="100%" /><br />
-        <sub><b>Search &amp; Pixel Moods</b></sub>
+        <img src="docs/screenshots/search.png" alt="Search" width="100%" /><br />
+        <sub>Search</sub>
       </td>
       <td width="33%" align="center">
         <img src="docs/screenshots/library.png" alt="Library" width="100%" /><br />
-        <sub><b>Library &amp; History</b></sub>
+        <sub>Library</sub>
       </td>
       <td width="33%" align="center">
         <img src="docs/screenshots/settings.png" alt="Settings" width="100%" /><br />
-        <sub><b>Settings &amp; Controls</b></sub>
+        <sub>Settings</sub>
       </td>
     </tr>
   </table>
+  <p>
+    <img src="docs/screenshots/lyrics_card.png" width="320" alt="Shareable lyrics card" />
+    &nbsp;&nbsp;&nbsp;&nbsp;
+    <img src="docs/screenshots/widget.png" width="440" alt="Home screen widget" />
+  </p>
+  <sub>Shareable lyrics card and home screen widget</sub>
 </div>
-
-### Shareable Lyric Cards
-
-<div align="center">
-  <img src="docs/screenshots/lyrics_card.png" width="380" alt="Orphic shareable lyrics card" /><br />
-  <sub><b>Exported 1080x1350 PNG card rendered with Pixelify Sans, Outfit, and adaptive artwork tint</b></sub>
-</div>
-
-### Home Screen Widgets
-
-<div align="center">
-  <img src="docs/screenshots/widget.png" width="540" alt="Orphic frosted glass home screen widget" /><br />
-  <sub><b>Orphic Glass Bar (4x1) with blurred artwork backdrop and live Twin-Harmonic Ribbon progress</b></sub>
-</div>
-
----
 
 ## Features
 
-### Discovery & Recommendations
-- **Global cold start.** New listeners receive balanced multi-genre charts and discovery feeds without regional skew.
-- **On-device taste engine.** Ranks candidates using favourites, **substantial listens** (`>= 60%` of duration or `>= 60s`), play history grouped by time of day (`Morning` / `Afternoon` / `Evening` / `Night`), and forgotten favourites.
-- **Graph-based picks.** Queries related-track relationships to surface new similar artists, deduplicates cross-provider matches, filters spam tags (`slowed`, `reverb`, `nightcore`, `8d audio`), and enforces artist diversity.
-- **Dedicated Mood Stations.** 10 pixel-art mood stations (`Feel good`, `Focus`, `Chill`, `Workout`, `Romance`, `Party`, `Rainy day`, `Late drive`, `Sleep`, `Morning`) with **Play**, **Shuffle**, **New mix** rotation, and in-place switcher pills.
-- **Negative feedback.** Hide tracks (**Not interested**) or artists (**Hide \<artist\>**) directly from track options, with **Reset hidden items** in Settings.
-- **Home & Search.** Cold-start Home cache (`HomeFeedCache`), Spotlight cards, 3x2 **Speed dial**, **Mashup & Remixes**, deduplicated artist pages, and Search tabs for **`Songs`** &middot; **`Artists`** &middot; **`Suggestions`**.
+- **Discovery and recommendations:** Home feed, mood stations, mashups and remixes, artist pages, and Autoplay radio when a queue nears the end. Recommendations adapt on-device from favourites, playlists, listen completion, replays, skips, and related-artist graphs.
+- **Audio playback:** Background playback with Media3, bounded stream caching, 5-band equalizer with bass boost and presets, independent speed and pitch controls, skip silence, loudness normalization, sleep timer, and a signal path readout.
+- **Video mode:** Switch between audio and an official music video inline or fullscreen while audio keeps playing. Falls back to cover art if no video stream is available.
+- **Lyrics and sharing:** Time-synced lyrics from [LRCLIB](https://lrclib.net/docs) with offline caching, tap-to-seek, and exportable PNG lyric cards.
+- **Library and offline files:** Import local audio files via Android's Storage Access Framework without moving them, save playable streams for offline listening, manage favourites and playlists, import playlists from public links or optional YouTube Music and Spotify sign-in, and export/restore JSON backups.
+- **Customization and stats:** System, Dark, AMOLED, and Light themes that respect OS motion and Battery Saver settings, two home screen widgets, listening stats and recaps, and optional ListenBrainz scrobbling.
 
-### Playback, Video & Widgets
-- **Decoupled Video Mode.** Toggle between **Song** and **Video** inline or fullscreen while audio plays continuously via a synced secondary Media3 video follower, falling back cleanly to cover art when no official video exists.
-- **Twin-Harmonic Ribbon.** Smooth quadratic Bezier dual-wave progress bar with a diamond thumb across Now Playing, Lyrics, MiniPlayer, and home-screen widgets.
-- **Unified Artwork Loader.** Shared LRU and disk-cached `ArtworkLoader` powering Media3 notifications, lockscreen controls, Bluetooth, and both widgets (**Orphic Glass Bar 4x1** and **Orphic Poster 4x2**).
-- **Audio controls.** Built-in **5-band Equalizer & Bass Boost** (7 presets plus system EQ launcher), bounded **256 MB** stream cache, independent **speed** (`0.75x`–`2.0x`) and **pitch** (`0.75x`–`1.5x`), skip silence, loudness normalization, sleep timer, and live **Signal path** readout.
+## Limitations
 
-### Lyrics, Library & Privacy
-- **Synced lyrics & lyric cards.** Time-synced lyrics from [LRCLIB](https://lrclib.net/docs) cached offline, tap-to-seek, and **`1080x1350` PNG lyric cards** rendered with bundled **Pixelify Sans** and **Outfit**.
-- **Library & playlist import.** Local SAF audio files (kept in place), favourites, descriptions, track reordering, swipe-right to queue, and **one-tap Sync** for playlists imported from public links, optional **YouTube Music** sign-in, or native **Spotify** email one-time-code sign-in.
-- **Stats & backups.** SQLDelight `aura.db` (v3, non-destructive migrations) powers **Your recap** (30-day and all-time top tracks, artists, minutes, and shareable text recap), JSON backup/restore, redacted diagnostic log export, and optional encrypted **ListenBrainz** scrobbling.
-- **Updates & themes.** Launch-time GitHub Releases check with release notes and direct APK download link. Four themes (`System`, `Dark`, `AMOLED`, `Light`) honoring OS motion and Battery Saver settings.
+- Android only for now (no iOS or desktop builds yet).
+- Orphic is distributed via GitHub Releases, not Google Play.
+- Streaming availability and video mode depend on external public catalogues and may vary by recording or region.
+- Only download or play audio you have permission to access.
+- Android Auto and crossfade between tracks are not implemented yet.
 
----
+## Privacy
 
-## Sources & Provenance
+- No ads, no required account, and no paid backend.
+- Search queries go only to the catalogue providers you search (YouTube / Spotify). Lyric lookups go to LRCLIB.
+- When **Pause history** is off, recommendation warm-up sends seed artist names to `www.wikidata.org` and artist MBIDs (no user data) to `labs.api.listenbrainz.org` to look up similar artists.
+- Optional first-launch listener count sync via Firebase is toggleable before continuing. When enabled, it writes only your entered name, optional nickname, an anonymous install ID, app version, and last-open time. Your library and listening history are never uploaded.
+- Optional YouTube Music, Spotify, and ListenBrainz credentials are encrypted with Android Keystore and excluded from backups and diagnostic logs.
 
-| Source | Role |
-|---|---|
-| **Device** | Local audio files imported through Android Storage Access Framework (files stay in place). |
-| **YouTube** | Discovery, search, playlists, related tracks, and on-demand audio/video playback. |
-| **Spotify** | Discovery, metadata, and playlist import — matched tracks are independently verified before playback. |
-| **LRCLIB** | Time-synced lyrics cached locally (`lyrics_cache.json`). |
+## Build from source
 
-Only play audio you have permission to access.
-
----
-
-## Architecture
-
-```text
-app/                Android entry point, Media3 service, VideoDeck, EQ, ArtworkLoader, widgets & Keystore
-ui/                 Compose Multiplatform screens, design system, Mood Stations & Twin-Harmonic Ribbon
-shared/             KMP domain models, recommendation engine, providers, SQLDelight & atomic stores
-core/designsystem/  Brand assets & SIL OFL font licenses
-docs/               STATUS.md, brand banner & README screenshots
-```
-
-| Local File | Contents |
-|---|---|
-| `aura.db` | SQLDelight v3 — imported local audio and play history (with `hour_of_day`) |
-| `listening.json` | Playlists, favourites, recent tracks, hidden filters, and settings (backup-safe) |
-| `home_cache.json` | Cold-start Home discovery snapshot (v2) |
-| `lyrics_cache.json` | Bounded offline synced lyrics cache |
-| `listener.bin` | Encrypted optional listener welcome profile (`noBackupFilesDir`) |
-| `auth_session.bin` / `spotify_session.bin` / `scrobble_session.bin` | Encrypted optional tokens (never included in backups or logs) |
-
----
-
-## Build
-
-Requires **JDK 17** and **Android SDK 35**.
+Requirements: **JDK 17** and **Android SDK 35**.
 
 ```sh
-# Run deterministic unit tests and build the debug APK
+git clone https://github.com/Anonymous-Ekansh/Orphic.git
+cd Orphic
+
+# Run unit tests and build the debug APK
 ./gradlew :shared:jvmTest :app:assembleDebug
 
-# Install or upgrade in place (preserves aura.db, playlists, and sessions)
+# Install or upgrade on a connected Android device
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Optional verification commands:
+Optional checks:
 
 ```sh
 ./gradlew :shared:liveProviderTest       # Opt-in live metadata checks (no audio)
-./gradlew :app:assembleDebugAndroidTest  # Loopback-HTTPS playback instrumentation test
+./gradlew :app:assembleDebugAndroidTest  # Playback instrumentation test
 ```
 
-See [docs/STATUS.md](docs/STATUS.md) for recent milestones, verification results, and deferred roadmap items.
+Both `app/google-services.json` and `keystore.properties` are optional and excluded from git. Public checkouts build debug APKs without them. To sign release builds locally, create `keystore.properties` at the repo root with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`, then run `./gradlew :app:assembleRelease`.
 
----
+## Project layout
 
-## Support
+```text
+app/                Android app, Media3 playback service, downloads, widgets, and Keystore
+ui/                 Compose Multiplatform screens and design system
+shared/             KMP domain models, recommendation engine, providers, SQLDelight, and stores
+core/designsystem/  Brand assets, bundled fonts, and font licenses
+```
 
-If you find Orphic useful, consider starring the repository on GitHub so more listeners can discover it.
+## Contributing
 
-- **Email:** [helloworldiamekansh@gmail.com](mailto:helloworldiamekansh@gmail.com) (also in **Settings → Support → Contact us**)
-- **Issues:** [github.com/Anonymous-Ekansh/Orphic/issues](https://github.com/Anonymous-Ekansh/Orphic/issues)
+Bug reports, reproduction steps, and focused pull requests are welcome via [GitHub Issues](https://github.com/Anonymous-Ekansh/Orphic/issues).
 
----
+- Keep domain, provider, and storage logic in `shared/`, Compose UI in `ui/`, and Android-specific audio/file code in `app/`.
+- Keep `:shared:jvmTest` deterministic (put live network checks in `:shared:liveProviderTest`).
+- Avoid adding new dependencies, secrets, telemetry, or destructive database migrations.
+- Run `./gradlew :shared:jvmTest :app:assembleDebug` before opening a pull request.
 
-## Credits & License
+For direct contact: [helloworldiamekansh@gmail.com](mailto:helloworldiamekansh@gmail.com) (also available in **Settings > Support > Contact us**).
 
-- Released under the [GNU General Public License v3.0](LICENSE).
-- Bundled typography under SIL OFL: [Pixelify Sans](core/designsystem/licenses/pixelifysans.txt) and [Outfit](core/designsystem/licenses/outfit.txt).
-- Built with Kotlin Multiplatform, Compose Multiplatform, AndroidX Media3, SQLDelight, Ktor, Coil 3, Koin, and [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor).
+## License
+
+Orphic is licensed under the [GNU General Public License v3.0](LICENSE).
+
+Bundled fonts are licensed under the SIL Open Font License: [Pixelify Sans](core/designsystem/licenses/pixelifysans.txt) and [Outfit](core/designsystem/licenses/outfit.txt).
+
+Built with Kotlin Multiplatform, Compose Multiplatform, AndroidX Media3, SQLDelight, Ktor, Coil 3, Koin, and [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor).

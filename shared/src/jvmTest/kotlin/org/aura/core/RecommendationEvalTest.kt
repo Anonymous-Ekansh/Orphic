@@ -1,13 +1,11 @@
 package org.aura.core
 
-import java.util.Locale
 import kotlin.math.ln
 import kotlin.test.*
 
 /**
- * Deterministic offline evaluation harness for Orphic's recommendation engine.
- * Establishes a repeatable Phase 1 baseline across relevance, diversity, novelty,
- * skip suppression, and artist-cap compliance.
+ * Deterministic offline evaluation suite for the recommendation engine.
+ * Checks relevance, diversity, novelty, skip suppression, and artist-cap compliance.
  */
 class RecommendationEvalTest {
     private fun song(id: String, artist: String, title: String = "Track $id", provider: String = "YouTube") =
@@ -135,21 +133,13 @@ class RecommendationEvalTest {
         )
         val bootstrapRanked = RecommendationEngine.rank(bootstrapPool, Listening(playlists = listOf(imported)), limit = 4)
         assertEquals(setOf("p2", "p3"), bootstrapRanked.take(2).map { it.id }.toSet())
-
-        println(
-            String.format(
-                Locale.US,
-                "EVAL_BASELINE hr@5=%s ndcg@5=%.3f ild=%.3f novelty=%.3f skipSuppression=%s capViolations=%d",
-                hr, ndcg, ild, nov, skipSuppression, violations,
-            )
-        )
     }
 
     @Test fun phase2GraphDiscoveryBreaksEchoChamberAndRewardsConsensus() {
         val now = 150L * 24L * 60L * 60L * 1000L
         val hour = 60L * 60L * 1000L
 
-        // Heavy listener with high raw affinity for Tame Impala (would reach >10 raw weight in Phase 1).
+        // Heavy listener with high raw affinity for Tame Impala.
         val heavyEvents = (1..12).map { i ->
             PlayRecord(
                 song("ti$i", "Tame Impala"),
@@ -163,7 +153,7 @@ class RecommendationEvalTest {
             favourites = (1..4).map { song("fav$it", "Tame Impala") },
         )
 
-        // Build consensus edges: MGMT endorsed by 2 graphs, Linkin Park is single-source hub noise.
+        // MGMT is endorsed by 2 graphs; Linkin Park is a single-source edge.
         val consensus = RecommendationEngine.buildConsensusEdges(
             edges = listOf(
                 ArtistEdge("MGMT", RecommendationSource.SpotifyRelated, 0.9, "Tame Impala"),
@@ -213,8 +203,6 @@ class RecommendationEvalTest {
         assertTrue(lpIdx < neutralIdx, "Graph neighbor should beat unlinked neutral track")
         assertTrue(unseenInTop5 >= 3, "Discovery balance must keep >=3 unseen tracks in top 5, got $unseenInTop5")
         assertTrue(ranked.first { it.track.id == "new_mgmt" }.reason.contains("2 graphs"))
-
-        println("PHASE2_EVAL top=${ids.joinToString(",")} unseenInTop5=$unseenInTop5 mgmtReason='${ranked[mgmtIdx].reason}'")
     }
 
     @Test fun rankGraphCandidatesKeepsStrongerProvenanceOnDuplicateTitles() {
