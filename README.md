@@ -25,7 +25,7 @@ Orphic streams music from public catalogues, plays local audio files from your d
 3. Open the downloaded file on your Android phone. If prompted, allow your browser or file manager to install apps from that source.
 4. Orphic checks GitHub Releases when you open the app and lets you know when a newer version is available.
 
-If you installed an earlier debug-signed build before `v0.7.0` release signing was added, export a backup from **Settings**, uninstall the old app once, and install the latest release APK. Future signed releases upgrade in place.
+If you installed an earlier debug-signed build before `v0.7.0` release signing was added, export a backup from **Settings**, uninstall the old app once, and install the latest release APK. Future signed releases upgrade in place. Changes merged to `main` after `v0.7.0` (including Autoplay radio) will be included in the next release.
 
 ## Screenshots
 

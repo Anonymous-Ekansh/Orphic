@@ -15,3 +15,6 @@ app/google-services.json
 firebase-debug*.log
 firestore-debug*.log
 ui-debug.log
+
+# Local audit reports
+docs/audit/
