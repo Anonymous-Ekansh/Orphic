@@ -148,7 +148,9 @@ fun Orphic(
     listener: ListenerProfile?,
     savingListener: Boolean,
     listenerError: String?,
-    saveListener: (String, String?) -> Unit,
+    saveListener: (String, String?, Boolean) -> Unit,
+    countAvailable: Boolean,
+    onCountChange: (Boolean) -> Unit,
     update: UpdateStatus.Available?,
     dismissUpdate: () -> Unit,
     downloadUpdate: (UpdateStatus.Available) -> Unit,
@@ -236,7 +238,7 @@ fun Orphic(
             LocalMarquee provides listening.marqueeEnabled,
         ) {
             if (listener == null) {
-                ListenerWelcome(savingListener, listenerError, saveListener)
+                ListenerWelcome(countAvailable, savingListener, listenerError, saveListener)
                 return@CompositionLocalProvider
             }
             if (pendingBackupTitle != null && pendingBackupSummary != null) {
@@ -319,6 +321,8 @@ fun Orphic(
                                 ) { (showSettings, activeMood, page) ->
                                     if (showSettings) Settings(
                                         listener = listener,
+                                        countAvailable = countAvailable,
+                                        onCountChange = onCountChange,
                                         darkTheme = darkTheme,
                                         motion = effectiveMotion,
                                         current = state.current,

@@ -28,11 +28,13 @@ import org.aura.core.ListenerProfile
  */
 @Composable
 internal fun ListenerWelcome(
+    countAvailable: Boolean,
     saving: Boolean,
     error: String?,
-    onSave: (String, String?) -> Unit,
+    onSave: (String, String?, Boolean) -> Unit,
 ) {
     val p = O
+    var countEnabled by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var nickname by rememberSaveable { mutableStateOf("") }
 
@@ -41,11 +43,11 @@ internal fun ListenerWelcome(
     val valid = ListenerProfile.validName(cleanName) && !saving
 
     fun submit() {
-        if (valid) onSave(cleanName, cleanNick)
+        if (valid) onSave(cleanName, cleanNick, countEnabled)
     }
 
     fun continueAsGuest() {
-        if (!saving) onSave("Listener", null)
+        if (!saving) onSave("Listener", null, countEnabled)
     }
 
     Box(
@@ -122,8 +124,18 @@ internal fun ListenerWelcome(
                 ),
             )
 
+            if (countAvailable) {
+                SettingsSwitchRow(
+                    icon = Glyph.History,
+                    title = "Include me in listener counts",
+                    subtitle = "Send an anonymous ID, app version and last visit to Firebase.",
+                    checked = countEnabled,
+                    pos = SegmentPos.Single,
+                    onChange = { if (!saving) countEnabled = it },
+                )
+            }
             Text(
-                "Your listener profile stays on this device. No account or listener telemetry is sent.",
+                "Your name and nickname stay on this device.",
                 color = p.sub,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,

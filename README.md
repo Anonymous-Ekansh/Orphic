@@ -90,7 +90,8 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 ## Privacy
 
 - No ads, no required account, and no paid backend.
-- Profiles, play events and ranking stay on your device. The app includes no Firebase SDK, analytics or listener reporting. A local Google Services file is ignored.
+- Names, nicknames, play events and ranking stay on your device. **Include me in listener counts** is optional and off by default, including on upgrades. Configured builds offer it during setup and under **Settings → Library & privacy**.
+- When enabled, Orphic signs in anonymously with Firebase and updates one Firestore record per anonymous ID on foreground visits. It sends the app version and a server timestamp. The required name field is always the literal “Listener”. No nickname, music data or search history is sent to Firebase. Turning it off stops new reports. It does not erase previous records or cancel a write already submitted. Pause history controls listening activity separately.
 - Search, discovery and Autoplay send queries, artist names or recording IDs to YouTube and Spotify. Online suggestions can use names from your local library. Similar-artist lookups send artist names to Wikidata and MusicBrainz IDs to ListenBrainz Labs. Artwork, LRCLIB lyrics and GitHub update checks also use the network.
 - **Pause history** stops new play and search records, ListenBrainz submissions, personal Home queries and artist graph warm-up. Existing history stays saved. Explicit searches, streaming, online radio, general mixes, artwork and lyric lookups can still make requests.
 - Optional ListenBrainz scrobbling sends track details while enabled. Restoring a backup cannot enable it. Manual JSON exports include local file references, playback preferences, recent tracks and saved queries in plain text.
@@ -118,7 +119,9 @@ Optional checks:
 ./gradlew :app:assembleDebugAndroidTest  # Playback instrumentation test
 ```
 
-No Firebase configuration is needed. The optional `keystore.properties` file is excluded from git. To sign release builds locally, create `keystore.properties` at the repo root with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`, then run `./gradlew :app:assembleRelease`.
+Public builds work without Firebase configuration. For the optional listener counter, provide the untracked `app/google-services.json` for `org.aura.player`, enable anonymous Authentication and use a Firestore database with the permissions in `firestore.rules`. The app does not need permission to read the collection. From a trusted administrator environment, [count documents](https://firebase.google.com/docs/firestore/query-data/aggregation-queries) in `listeners`, filtering on `lastActive` for an activity window. This estimates participating installations. Reinstalls can create new IDs and earlier records remain in the collection.
+
+The optional `keystore.properties` file is excluded from git. To sign release builds locally, create `keystore.properties` at the repo root with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`, then run `./gradlew :app:assembleRelease`.
 
 ## Project layout
 

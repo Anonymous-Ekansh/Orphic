@@ -1223,6 +1223,8 @@ private class QueuePreview(tracks: List<Track>) {
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable internal fun Settings(
     listener: ListenerProfile,
+    countAvailable: Boolean,
+    onCountChange: (Boolean) -> Unit,
     darkTheme: Boolean,
     motion: Boolean,
     current: Track?,
@@ -1539,6 +1541,16 @@ private class QueuePreview(tracks: List<Track>) {
                         pos = SegmentPos.First,
                         onClick = openStats,
                     )
+                    if (countAvailable) {
+                        SettingsSwitchRow(
+                            icon = Glyph.History,
+                            title = "Include me in listener counts",
+                            subtitle = "Send an anonymous ID, app version and last visit to Firebase.",
+                            checked = listener.countEnabled,
+                            pos = SegmentPos.Middle,
+                            onChange = onCountChange,
+                        )
+                    }
                     SettingsValueRow(
                         icon = Glyph.Spark,
                         title = "ListenBrainz",

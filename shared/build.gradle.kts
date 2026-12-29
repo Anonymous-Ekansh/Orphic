@@ -36,6 +36,10 @@ kotlin {
         commonTest.dependencies { implementation(kotlin("test")) }
         androidMain.dependencies {
             api("app.cash.sqldelight:android-driver:2.1.0")
+            implementation(project.dependencies.platform("com.google.firebase:firebase-bom:35.3.0"))
+            implementation("com.google.firebase:firebase-auth")
+            implementation("com.google.firebase:firebase-firestore")
+            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
         }
         jvmTest.dependencies {
             implementation("app.cash.sqldelight:sqlite-driver:2.1.0")

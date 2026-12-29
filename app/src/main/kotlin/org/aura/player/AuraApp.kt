@@ -115,6 +115,7 @@ class AuraApp : Application() {
                 single { ScrobbleAuthStore(app.filesDir.resolve("scrobble_session.bin"), get<KeystoreCipher>()) }
                 single { ListenBrainzClient(get()) }
                 single { UpdateChecker(get()) }
+                single { FirebaseListeners(app) }
                 single { ListenerProfileStore(app.noBackupFilesDir.resolve("listener.bin"), get<KeystoreCipher>()) }
                 single { InnerTubeAuthClient(get(), System::currentTimeMillis, diagnostics) }
                 single { YouTubeLibraryClient(get(), System::currentTimeMillis, diagnostics) }

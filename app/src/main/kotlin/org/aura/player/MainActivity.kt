@@ -158,6 +158,8 @@ class MainActivity : ComponentActivity() {
                 savingListener = model.savingListener.collectAsStateWithLifecycle().value,
                 listenerError = model.listenerError.collectAsStateWithLifecycle().value,
                 saveListener = model::saveListener,
+                countAvailable = model.countAvailable,
+                onCountChange = model::setListenerCount,
                 picks = picks, retryPicks = model::refreshPicks,
                 mixes = mixes,
                 openSystemEq = {
@@ -366,6 +368,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val lbLabsClient by inject<ListenBrainzLabsClient>()
     private val updateChecker by inject<UpdateChecker>()
     private val listenerStore by inject<ListenerProfileStore>()
+    private val firebaseListeners by inject<FirebaseListeners>()
+    val countAvailable get() = firebaseListeners.available
+    private var countJob: Job? = null
     val listener = MutableStateFlow<ListenerProfile?>(null)
     val savingListener = MutableStateFlow(false)
     val listenerError = MutableStateFlow<String?>(null)
@@ -498,6 +503,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (foreground) return
         foreground = true
         if (profileReady.value) {
+            countVisit()
             checkUpdates(automatic = true)
             if (RecommendationEngine.needsTasteRefresh(picksRefreshedAtMs, System.currentTimeMillis(), completedSincePicksRefresh)) {
                 refreshPicks()
@@ -509,22 +515,49 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         foreground = false
     }
 
-    fun saveListener(name: String, nickname: String?) {
+    fun saveListener(name: String, nickname: String?, countEnabled: Boolean) {
         if (listener.value != null || savingListener.value || !ListenerProfile.validName(name)) return
         val cleanNick = nickname?.trim()?.take(ListenerProfile.MAX_LENGTH)?.ifEmpty { null }
-        val profile = ListenerProfile(name.trim(), sync = false, nickname = cleanNick)
+        persistListener(ListenerProfile(name.trim(), nickname = cleanNick, countEnabled = countEnabled && countAvailable))
+    }
+
+    fun setListenerCount(enabled: Boolean) {
+        val profile = listener.value ?: return
+        if (!countAvailable || savingListener.value || profile.countEnabled == enabled) return
+        if (!enabled) countJob?.cancel()
+        persistListener(profile.copy(sync = false, countEnabled = enabled))
+    }
+
+    private fun persistListener(profile: ListenerProfile) {
         savingListener.value = true
         listenerError.value = null
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { listenerStore.save(profile) }
                 listener.value = profile
+                countVisit()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                listenerError.value = "Couldn’t save your name on this device. Please try again."
+                val error = "Couldn’t save your listener preferences. Please try again."
+                if (listener.value == null) listenerError.value = error else message.value = error
             } finally {
                 savingListener.value = false
+            }
+        }
+    }
+
+    private fun countVisit() {
+        val profile = listener.value ?: return
+        if (!foreground || !profile.countEnabled || !countAvailable || countJob?.isActive == true) return
+        countJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                withTimeoutOrNull(30_000) { firebaseListeners.opened(profile, version) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // Anonymous sign-in may be offline. Try again on the next foreground visit.
+                android.util.Log.w("Orphic", "Listener count deferred")
             }
         }
     }
@@ -1560,6 +1593,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 runCatching { listenerStore.load() }.getOrNull()
             }
             profileReady.value = true
+            countVisit()
             refreshStats()
             refreshCacheSize()
             refreshDownloadsLabel()

@@ -207,6 +207,20 @@ class ListeningTest {
         )
         assertEquals("Alex", decoded.name)
         assertTrue(decoded.sync)
+        assertFalse(decoded.countEnabled)
+        assertFailsWith<IllegalStateException> { decoded.countFields("1", 123L) }
         assertEquals("@alex", decoded.nickname)
+    }
+
+    @Test fun listenerCountRequiresConsentAndNeverSerializesNamesToFirestore() {
+        val profile = ListenerProfile("Private name", nickname = "@private")
+        assertFalse(profile.countEnabled)
+        val optedIn = profile.copy(countEnabled = true)
+        val encoded = kotlinx.serialization.json.Json.encodeToString(ListenerProfile.serializer(), optedIn)
+        val restored = kotlinx.serialization.json.Json.decodeFromString(ListenerProfile.serializer(), encoded)
+        assertEquals(optedIn, restored)
+        assertEquals(mapOf<String, Any>("name" to "Listener", "appVersion" to "0.7.0", "lastActive" to 123L),
+            restored.countFields("0.7.0", 123L))
+        assertFailsWith<IllegalStateException> { restored.copy(countEnabled = false).countFields("0.7.0", 456L) }
     }
 }
