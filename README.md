@@ -122,6 +122,7 @@ Optional checks:
 ```sh
 ./gradlew :shared:liveProviderTest       # Opt-in live metadata checks (no audio)
 ./gradlew :app:assembleDebugAndroidTest  # Playback instrumentation test
+./gradlew :shared:jvmTest --tests "org.aura.core.SmartRecommendationEvalTest"  # Offline For You evaluation; report in shared/build/reports/recommendation-eval.txt
 ```
 
 Public builds work without Firebase configuration. For the optional listener counter, provide the untracked `app/google-services.json` for `org.aura.player`, enable anonymous Authentication and use a Firestore database with the permissions in `firestore.rules`. The app does not need permission to read the collection. From a trusted administrator environment, [count documents](https://firebase.google.com/docs/firestore/query-data/aggregation-queries) in `listeners`, filtering on `lastActive` for an activity window. This estimates participating installations. Reinstalls can create new IDs and earlier records remain in the collection.
