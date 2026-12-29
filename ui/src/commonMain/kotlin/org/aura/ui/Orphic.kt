@@ -49,6 +49,7 @@ internal class Actions(
     val downloadTrack: (Track) -> Unit = {},
     val removeDownload: (Track) -> Unit = {},
     val clearDownloadError: (String) -> Unit = {},
+    val defaultLyricsLanguage: String = "en",
     val options: (Track, Pair<Playlist, Int>?) -> Unit,
 )
 
@@ -177,6 +178,10 @@ fun Orphic(
     onPlayRecommendation: (RecommendationSection, Track) -> Unit = { _, _ -> },
     onPlaySearch: (Feed, Track) -> Unit = { _, _ -> },
     onNotForMe: (Track) -> Unit = {},
+    lyricsTranslation: LyricsTranslationResult? = null,
+    lyricsTranslating: Boolean = false,
+    onRetryLyricsTranslation: () -> Unit = {},
+    defaultLyricsLanguage: String = "en",
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var showForYou by rememberSaveable { mutableStateOf(false) }
@@ -196,7 +201,7 @@ fun Orphic(
     val screens = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard, downloadStates, onDownloadTrack, onRemoveDownload) {
+    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard, downloadStates, onDownloadTrack, onRemoveDownload, defaultLyricsLanguage) {
         Actions(
             listening, change, engine, sleepTimer, setSleepTimer,
             openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard,
@@ -207,6 +212,7 @@ fun Orphic(
             downloadTrack = onDownloadTrack,
             removeDownload = onRemoveDownload,
             clearDownloadError = onClearDownloadError,
+            defaultLyricsLanguage = defaultLyricsLanguage,
         ) { track, from ->
             origin = from
             options = track
@@ -310,7 +316,9 @@ fun Orphic(
                             boundsTransform = { _, _ -> androidx.compose.animation.core.spring(.9f, 410f) },
                         ) else Modifier
                         if (isFull) {
-                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover, dynamicAccent, videoStage, immersive) { fullscreenVideo = it }
+                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover, dynamicAccent, videoStage, immersive,
+                                lyricsTranslation = lyricsTranslation, lyricsTranslating = lyricsTranslating,
+                                onRetryTranslation = onRetryLyricsTranslation) { fullscreenVideo = it }
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 AnimatedContent(

@@ -42,6 +42,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -133,6 +135,8 @@ class MainActivity : ComponentActivity() {
             val message by model.message.collectAsStateWithLifecycle()
             val lyrics by model.lyrics.collectAsStateWithLifecycle()
             val lyricsLoading by model.lyricsLoading.collectAsStateWithLifecycle()
+            val lyricsTranslation by model.lyricsTranslation.collectAsStateWithLifecycle()
+            val lyricsTranslating by model.lyricsTranslating.collectAsStateWithLifecycle()
             val related by model.related.collectAsStateWithLifecycle()
             val profileReady by model.profileReady.collectAsStateWithLifecycle()
             val picks by model.picks.collectAsStateWithLifecycle()
@@ -147,6 +151,9 @@ class MainActivity : ComponentActivity() {
             val listening by model.listening.collectAsStateWithLifecycle()
             val pending by model.pendingBackup.collectAsStateWithLifecycle()
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
+            val defaultLyricsLanguage = remember {
+                defaultLyricsTranslationLanguage(resources.configuration.locales[0].toLanguageTag())
+            }
             val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val darkTheme = when (listening.themeMode) {
                 ThemeMode.Dark, ThemeMode.Amoled -> true
@@ -326,6 +333,10 @@ class MainActivity : ComponentActivity() {
                         model.message.value = "Install a browser to open the update."
                     }
                 },
+                lyricsTranslation = lyricsTranslation,
+                lyricsTranslating = lyricsTranslating,
+                onRetryLyricsTranslation = model::retryLyricsTranslation,
+                defaultLyricsLanguage = defaultLyricsLanguage,
             )
             // One-shot launch intro honors explicit Off / OS animator scale == 0,
             // while still playing cleanly when Battery Saver is enabled.
@@ -391,6 +402,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val catalogue by inject<Catalogue>()
     private val lyricsClient by inject<LyricsClient>()
     private val lyricsCache by inject<LyricsDiskCache>()
+    private val lyricsTranslator by inject<LyricsTranslator>()
     private val youtube by inject<YouTubeProvider>()
     private val spotify by inject<SpotifyProvider>()
     private val homeCache by inject<HomeFeedCache>()
@@ -1074,6 +1086,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val pendingBackup = MutableStateFlow<BackupPreview?>(null)
     val lyrics = MutableStateFlow<Lyrics?>(null)
     val lyricsLoading = MutableStateFlow(false)
+    val lyricsTranslation = MutableStateFlow<LyricsTranslationResult?>(null)
+    val lyricsTranslating = MutableStateFlow(false)
+    private val lyricsTranslationAttempt = MutableStateFlow(0)
     val related = MutableStateFlow<List<Track>>(emptyList())
     private var loading: Job? = null
     private var lyricJob: Job? = null
@@ -2054,7 +2069,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun clearLyricsCache() {
         viewModelScope.launch(Dispatchers.IO) {
             lyricsCache.clear()
-            message.value = "Cleared offline lyrics cache."
+            lyricsTranslator.clearCache()
+            message.value = "Cleared lyrics and translation cache."
         }
     }
 
@@ -2319,6 +2335,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         discovery.search("")
         observeNowPlaying()
+        observeLyricsTranslation()
         observeAutoplay()
         reloadAuth()
     }
@@ -2490,6 +2507,42 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 if (sessionSeed?.sameAs(track) == true) updateSession()
                             }
                         }
+                    }
+                }
+        }
+    }
+
+    fun retryLyricsTranslation() {
+        lyricsTranslationAttempt.value++
+    }
+
+    private fun observeLyricsTranslation() {
+        viewModelScope.launch {
+            combine(
+                listening.map { it.lyricsTranslationLanguage }.distinctUntilChanged(),
+                lyrics,
+                lyricsTranslationAttempt,
+            ) { language, currentLyrics, attempt -> Triple(language, currentLyrics, attempt) }
+                .collectLatest { (language, currentLyrics, _) ->
+                    if (language == null || currentLyrics == null || currentLyrics.lines.isEmpty()) {
+                        lyricsTranslation.value = null
+                        lyricsTranslating.value = false
+                        return@collectLatest
+                    }
+                    val lineTexts = currentLyrics.lines.map { it.text }
+                    lyricsTranslation.value = null
+                    lyricsTranslating.value = true
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            lyricsTranslator.translate(lineTexts, language)
+                        }
+                        lyricsTranslation.value = result
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                        lyricsTranslation.value = LyricsTranslationResult.Unavailable
+                    } finally {
+                        if (coroutineContext.isActive) lyricsTranslating.value = false
                     }
                 }
         }

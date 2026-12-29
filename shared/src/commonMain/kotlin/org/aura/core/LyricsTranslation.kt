@@ -1,0 +1,432 @@
+package org.aura.core
+
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.*
+import io.ktor.client.request.*
+import io.ktor.client.statement.*
+import io.ktor.http.*
+import io.ktor.http.content.TextContent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.*
+
+internal const val LYRICS_TRANSLATION_CACHE_VERSION = 1
+
+data class LyricsTranslationLanguage(
+    val code: String,
+    val name: String,
+    val nativeName: String,
+)
+
+/** Languages offered in the lyrics reader. Codes match the translation provider. */
+object LyricsTranslationLanguages {
+    val all: List<LyricsTranslationLanguage> = listOf(
+        LyricsTranslationLanguage("en", "English", "English"),
+        LyricsTranslationLanguage("hi", "Hindi", "हिन्दी"),
+        LyricsTranslationLanguage("bn", "Bengali", "বাংলা"),
+        LyricsTranslationLanguage("mr", "Marathi", "मराठी"),
+        LyricsTranslationLanguage("te", "Telugu", "తెలుగు"),
+        LyricsTranslationLanguage("ta", "Tamil", "தமிழ்"),
+        LyricsTranslationLanguage("gu", "Gujarati", "ગુજરાતી"),
+        LyricsTranslationLanguage("kn", "Kannada", "ಕನ್ನಡ"),
+        LyricsTranslationLanguage("ml", "Malayalam", "മലയാളം"),
+        LyricsTranslationLanguage("pa", "Punjabi", "ਪੰਜਾਬੀ"),
+        LyricsTranslationLanguage("or", "Odia", "ଓଡ଼ିଆ"),
+        LyricsTranslationLanguage("as", "Assamese", "অসমীয়া"),
+        LyricsTranslationLanguage("ur", "Urdu", "اردو"),
+        LyricsTranslationLanguage("ne", "Nepali", "नेपाली"),
+        LyricsTranslationLanguage("si", "Sinhala", "සිංහල"),
+        LyricsTranslationLanguage("sa", "Sanskrit", "संस्कृतम्"),
+        LyricsTranslationLanguage("sd", "Sindhi", "سنڌي"),
+        LyricsTranslationLanguage("ar", "Arabic", "العربية"),
+        LyricsTranslationLanguage("zh-CN", "Chinese (Simplified)", "简体中文"),
+        LyricsTranslationLanguage("zh-TW", "Chinese (Traditional)", "繁體中文"),
+        LyricsTranslationLanguage("ja", "Japanese", "日本語"),
+        LyricsTranslationLanguage("ko", "Korean", "한국어"),
+        LyricsTranslationLanguage("es", "Spanish", "Español"),
+        LyricsTranslationLanguage("fr", "French", "Français"),
+        LyricsTranslationLanguage("de", "German", "Deutsch"),
+        LyricsTranslationLanguage("it", "Italian", "Italiano"),
+        LyricsTranslationLanguage("pt", "Portuguese", "Português"),
+        LyricsTranslationLanguage("nl", "Dutch", "Nederlands"),
+        LyricsTranslationLanguage("ru", "Russian", "Русский"),
+        LyricsTranslationLanguage("uk", "Ukrainian", "Українська"),
+        LyricsTranslationLanguage("pl", "Polish", "Polski"),
+        LyricsTranslationLanguage("tr", "Turkish", "Türkçe"),
+        LyricsTranslationLanguage("id", "Indonesian", "Bahasa Indonesia"),
+        LyricsTranslationLanguage("ms", "Malay", "Bahasa Melayu"),
+        LyricsTranslationLanguage("th", "Thai", "ไทย"),
+        LyricsTranslationLanguage("vi", "Vietnamese", "Tiếng Việt"),
+        LyricsTranslationLanguage("fa", "Persian", "فارسی"),
+        LyricsTranslationLanguage("he", "Hebrew", "עברית"),
+        LyricsTranslationLanguage("el", "Greek", "Ελληνικά"),
+        LyricsTranslationLanguage("sv", "Swedish", "Svenska"),
+        LyricsTranslationLanguage("da", "Danish", "Dansk"),
+        LyricsTranslationLanguage("no", "Norwegian", "Norsk"),
+        LyricsTranslationLanguage("fi", "Finnish", "Suomi"),
+        LyricsTranslationLanguage("cs", "Czech", "Čeština"),
+        LyricsTranslationLanguage("ro", "Romanian", "Română"),
+        LyricsTranslationLanguage("hu", "Hungarian", "Magyar"),
+        LyricsTranslationLanguage("sw", "Swahili", "Kiswahili"),
+        LyricsTranslationLanguage("tl", "Filipino", "Filipino"),
+    )
+
+    fun find(code: String?): LyricsTranslationLanguage? {
+        val wanted = code?.trim()?.lowercase()?.replace('_', '-') ?: return null
+        if (wanted.isEmpty()) return null
+        all.firstOrNull { it.code.lowercase() == wanted }?.let { return it }
+        return when (wanted) {
+            "zh", "zh-hans", "zh-cn", "zh-sg" -> all.firstOrNull { it.code == "zh-CN" }
+            "zh-hant", "zh-tw", "zh-hk", "zh-mo" -> all.firstOrNull { it.code == "zh-TW" }
+            "iw" -> all.firstOrNull { it.code == "he" }
+            "in" -> all.firstOrNull { it.code == "id" }
+            "ji" -> all.firstOrNull { it.code == "yi" }
+            "fil" -> all.firstOrNull { it.code == "tl" }
+            else -> null
+        }
+    }
+
+    fun label(code: String?): String = find(code)?.name ?: code?.takeIf { it.isNotBlank() } ?: "Translate"
+}
+
+/** Uses the device language when it is supported; otherwise English. */
+fun defaultLyricsTranslationLanguage(localeTag: String?): String {
+    val tag = localeTag?.trim()?.lowercase()?.replace('_', '-').orEmpty()
+    if (tag.isBlank()) return "en"
+    if (tag.startsWith("zh")) {
+        return when {
+            "hant" in tag || "tw" in tag || "hk" in tag || "mo" in tag -> "zh-TW"
+            else -> "zh-CN"
+        }
+    }
+    val base = tag.substringBefore('-')
+    val language = when (base) {
+        "iw" -> "he"
+        "in" -> "id"
+        "ji" -> "yi"
+        "jw" -> "jv"
+        "mo" -> "ro"
+        "fil" -> "tl"
+        else -> base
+    }
+    return LyricsTranslationLanguages.all
+        .firstOrNull { it.code.substringBefore('-').lowercase() == language }
+        ?.code ?: "en"
+}
+
+@Serializable
+data class CachedLyricsTranslation(
+    val version: Int = LYRICS_TRANSLATION_CACHE_VERSION,
+    val sourceLanguage: String,
+    val targetLanguage: String,
+    val lines: List<String> = emptyList(),
+    val sameLanguage: Boolean = false,
+)
+
+interface LyricsTranslationCache {
+    fun get(key: String): CachedLyricsTranslation?
+    fun put(key: String, value: CachedLyricsTranslation)
+    fun clear()
+}
+
+sealed interface LyricsTranslationResult {
+    data class Translated(
+        val lines: List<String>,
+        val sourceLanguage: String,
+        val targetLanguage: String,
+        val fromCache: Boolean = false,
+    ) : LyricsTranslationResult
+
+    data class SameLanguage(val language: String) : LyricsTranslationResult
+    data object Unavailable : LyricsTranslationResult
+}
+
+/**
+ * Translates lyric lines with Google's keyless web endpoint.
+ *
+ * Lines are batched with private-use delimiters so each answer maps back to the
+ * exact source line. A malformed answer is rejected (or retried line by line)
+ * instead of showing translated text against the wrong timestamp. Results are
+ * kept in a small memory cache plus a bounded disk cache so repeat listens work
+ * offline.
+ */
+class LyricsTranslator(
+    private val client: HttpClient,
+    private val diskCache: LyricsTranslationCache? = null,
+) {
+    private data class Slot(val lineIndex: Int, val text: String)
+    private data class Batch(val slots: List<Slot>, val payload: String)
+    private data class BatchAnswer(val translations: List<String>, val sourceLanguage: String, val weight: Int)
+    private data class RawAnswer(val text: String, val sourceLanguage: String)
+
+    private val memoryLock = Mutex()
+    private val memory = linkedMapOf<String, CachedLyricsTranslation>()
+
+    suspend fun translate(lines: List<String>, targetLanguage: String): LyricsTranslationResult {
+        val target = targetLanguage.trim()
+        if (!validTarget(target) || lines.isEmpty()) return LyricsTranslationResult.Unavailable
+        val slots = buildList {
+            lines.forEachIndexed { index, text ->
+                if (text.isNotBlank() && text.any { it.isLetterOrDigit() }) {
+                    add(Slot(index, text.trim()))
+                }
+            }
+        }
+        if (slots.isEmpty()) {
+            // Instrumental markers and punctuation need no translation.
+            return LyricsTranslationResult.Translated(lines, "", target)
+        }
+
+        val key = cacheKey(target, lines)
+        val cached = memoryGet(key) ?: diskGet(key)?.also { memoryPut(key, it) }
+        if (cached != null &&
+            cached.version == LYRICS_TRANSLATION_CACHE_VERSION &&
+            cached.targetLanguage.equals(target, ignoreCase = true)
+        ) {
+            if (cached.sameLanguage) return LyricsTranslationResult.SameLanguage(cached.sourceLanguage)
+            if (cached.lines.size == lines.size) {
+                return LyricsTranslationResult.Translated(
+                    lines = cached.lines,
+                    sourceLanguage = cached.sourceLanguage,
+                    targetLanguage = cached.targetLanguage,
+                    fromCache = true,
+                )
+            }
+        }
+
+        val batches = batches(slots)
+        val answers = coroutineScope {
+            batches.chunked(MAX_PARALLEL_REQUESTS).flatMap { group ->
+                group.map { batch -> async { requestBatch(batch, target) } }.awaitAll()
+            }
+        }
+        if (answers.any { it == null }) return LyricsTranslationResult.Unavailable
+        val complete = answers.filterNotNull()
+        val source = dominantSource(complete) ?: return LyricsTranslationResult.Unavailable
+
+        if (sameLanguage(source, target)) {
+            store(
+                key,
+                CachedLyricsTranslation(
+                    sourceLanguage = source,
+                    targetLanguage = target,
+                    sameLanguage = true,
+                ),
+            )
+            return LyricsTranslationResult.SameLanguage(source)
+        }
+
+        val translated = complete.flatMap { it.translations }
+        if (translated.size != slots.size) return LyricsTranslationResult.Unavailable
+        val output = lines.toMutableList()
+        slots.forEachIndexed { index, slot ->
+            val text = translated[index].trim()
+            if (text.isNotEmpty()) output[slot.lineIndex] = text
+        }
+        val record = CachedLyricsTranslation(
+            sourceLanguage = source,
+            targetLanguage = target,
+            lines = output,
+        )
+        store(key, record)
+        return LyricsTranslationResult.Translated(
+            lines = output,
+            sourceLanguage = source,
+            targetLanguage = target,
+            fromCache = false,
+        )
+    }
+
+    suspend fun clearCache() {
+        memoryLock.withLock { memory.clear() }
+        runCatching { diskCache?.clear() }
+    }
+
+    private fun validTarget(target: String): Boolean =
+        target.isNotEmpty() && target.length <= 16 && TARGET_PATTERN.matches(target)
+
+    private fun cacheKey(target: String, lines: List<String>): String = buildString {
+        append(LYRICS_TRANSLATION_CACHE_VERSION).append('\u0000').append(target.lowercase())
+        lines.forEach { append('\u0000').append(it) }
+    }
+
+    private fun batches(slots: List<Slot>): List<Batch> {
+        val result = mutableListOf<Batch>()
+        var current = mutableListOf<Slot>()
+        var length = 0
+        fun flush() {
+            if (current.isEmpty()) return
+            result += Batch(current.toList(), payload(current))
+            current = mutableListOf()
+            length = 0
+        }
+        slots.forEach { slot ->
+            val added = slot.text.length + if (current.isEmpty()) 0 else 8
+            if (current.isNotEmpty() && (length + added > MAX_BATCH_CHARS || current.size >= MAX_BATCH_LINES)) flush()
+            current += slot
+            length += added
+        }
+        flush()
+        return result
+    }
+
+    private fun payload(slots: List<Slot>): String = buildString {
+        slots.forEachIndexed { index, slot ->
+            if (index > 0) append('\n').append(marker(index)).append('\n')
+            append(slot.text.replace('\uE000', ' ').replace('\uE001', ' '))
+        }
+    }
+
+    private fun marker(index: Int): String = "\uE000${index.toString().padStart(4, '0')}\uE001"
+
+    private suspend fun requestBatch(batch: Batch, target: String): BatchAnswer? {
+        val answer = requestText(batch.payload, target) ?: return null
+        val parts = splitTranslatedMarkers(answer.text)
+        if (parts.size == batch.slots.size && parts.none { it.isBlank() }) {
+            return BatchAnswer(parts, answer.sourceLanguage, batch.payload.length)
+        }
+
+        // The delimiters were lost or changed. Translate each line separately
+        // instead of guessing how the returned text maps to timestamps.
+        val single = coroutineScope {
+            batch.slots.chunked(MAX_PARALLEL_REQUESTS).flatMap { group ->
+                group.map { slot ->
+                    async {
+                        val line = requestText(slot.text, target) ?: return@async null
+                        val text = line.text.trim()
+                        if (text.isBlank()) null
+                        else BatchAnswer(listOf(text), line.sourceLanguage, slot.text.length)
+                    }
+                }.awaitAll()
+            }
+        }
+        if (single.any { it == null }) return null
+        val complete = single.filterNotNull()
+        val source = dominantSource(complete) ?: return null
+        return BatchAnswer(complete.flatMap { it.translations }, source, batch.payload.length)
+    }
+
+    private suspend fun requestText(text: String, target: String): RawAnswer? {
+        val form = Parameters.build {
+            append("client", "dict-chrome-ex")
+            append("sl", "auto")
+            append("tl", target)
+            append("dt", "t")
+            append("q", text)
+        }.formUrlEncode()
+        val response = try {
+            client.post(ENDPOINT) {
+                header(HttpHeaders.UserAgent, "Orphic/0.4 (personal Android music player)")
+                header(HttpHeaders.Accept, ContentType.Application.Json.toString())
+                setBody(TextContent(form, ContentType.Application.FormUrlEncoded))
+                timeout {
+                    connectTimeoutMillis = 5_000
+                    requestTimeoutMillis = 12_000
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return null
+        }
+        if (response.status.value != 200) return null
+        val body = try {
+            response.bodyAsText()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return null
+        }
+        return parseResponse(body)
+    }
+
+    private fun parseResponse(body: String): RawAnswer? = runCatching {
+        val root = Json.parseToJsonElement(body) as? JsonArray ?: return@runCatching null
+        val segments = root.getOrNull(0) as? JsonArray ?: return@runCatching null
+        val translated = buildString {
+            for (segment in segments) {
+                val row = segment as? JsonArray ?: continue
+                append((row.getOrNull(0) as? JsonPrimitive)?.contentOrNull.orEmpty())
+            }
+        }
+        val source = (root.getOrNull(2) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        if (source.isBlank()) null else RawAnswer(translated, source)
+    }.getOrNull()
+
+    private fun dominantSource(answers: List<BatchAnswer>): String? =
+        answers.groupBy { normalizeTag(it.sourceLanguage) }
+            .filterKeys { it.isNotBlank() }
+            .maxByOrNull { (_, group) -> group.sumOf { it.weight } }
+            ?.key
+
+    private fun normalizeTag(raw: String): String {
+        val parts = raw.trim().lowercase().replace('_', '-').split('-').filter { it.isNotBlank() }
+        if (parts.isEmpty()) return ""
+        val primary = when (parts[0]) {
+            "iw" -> "he"
+            "in" -> "id"
+            "ji" -> "yi"
+            "jw" -> "jv"
+            "mo" -> "ro"
+            "fil" -> "tl"
+            else -> parts[0]
+        }
+        if (primary == "zh") {
+            val rest = parts.drop(1)
+            return when {
+                "hans" in rest || "cn" in rest || "sg" in rest -> "zh-cn"
+                "hant" in rest || "tw" in rest || "hk" in rest || "mo" in rest -> "zh-tw"
+                else -> "zh"
+            }
+        }
+        return primary
+    }
+
+    private fun sameLanguage(first: String, second: String): Boolean {
+        val a = normalizeTag(first)
+        val b = normalizeTag(second)
+        return a.isNotBlank() && a == b
+    }
+
+    private suspend fun memoryGet(key: String): CachedLyricsTranslation? = memoryLock.withLock {
+        memory.remove(key)?.also { memory[key] = it }
+    }
+
+    private suspend fun memoryPut(key: String, value: CachedLyricsTranslation) = memoryLock.withLock {
+        memory.remove(key)
+        memory[key] = value
+        while (memory.size > MEMORY_ENTRIES) {
+            val oldest = memory.keys.firstOrNull() ?: break
+            memory.remove(oldest)
+        }
+    }
+
+    private fun diskGet(key: String): CachedLyricsTranslation? =
+        runCatching { diskCache?.get(key) }.getOrNull()
+
+    private suspend fun store(key: String, value: CachedLyricsTranslation) {
+        memoryPut(key, value)
+        runCatching { diskCache?.put(key, value) }
+    }
+
+    companion object {
+        private const val ENDPOINT = "https://translate.googleapis.com/translate_a/single"
+        private const val MAX_BATCH_CHARS = 3_500
+        private const val MAX_BATCH_LINES = 50
+        private const val MAX_PARALLEL_REQUESTS = 2
+        private const val MEMORY_ENTRIES = 12
+        private val TARGET_PATTERN = Regex("[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?")
+        // Either private-use character can close a marker: some destinations
+        // (notably Chinese) replace U+E001 with a second U+E000.
+        internal val MARKER_REGEX = Regex("\\uE000[^\\uE000\\uE001]*[\\uE000\\uE001]")
+    }
+}
+
+/** Splits a translated batch at private-use delimiters. */
+internal fun splitTranslatedMarkers(body: String): List<String> =
+    body.split(LyricsTranslator.MARKER_REGEX).map(String::trim)
