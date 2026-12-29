@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         checkMotion()
         val freshLaunch = savedInstanceState == null
+        if (freshLaunch) handleVoiceRequest(intent)
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
             val backupExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
@@ -347,6 +348,17 @@ class MainActivity : ComponentActivity() {
     }
     private val motion = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = checkMotion()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleVoiceRequest(intent)
+    }
+
+    private fun handleVoiceRequest(request: Intent) {
+        if (request.action != android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return
+        val query = request.getStringExtra(android.app.SearchManager.QUERY) ?: return
+        if (query.length <= 256) model.playFromVoice(query.trim())
     }
 
     override fun onStart() {
@@ -1901,6 +1913,26 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     val sleepTimer = applicationState.sleepTimer
     private val ready = viewModelScope.async(Dispatchers.IO) { store.read() }
+
+    private var voiceRequest: Job? = null
+
+    fun playFromVoice(query: String) {
+        voiceRequest?.cancel()
+        voiceRequest = viewModelScope.launch {
+            val queue = try {
+                val saved = writes.withLock { ready.await(); listening.value }
+                withContext(Dispatchers.IO) {
+                    CarCatalogue(saved, local.library.indexedTracks(), catalogue.providers).queue("", query)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+            if (queue == null) message.value = "No playable match in your library."
+            else engine.play(Playlist("Voice search", queue.items), queue.items[queue.startIndex], queue.startIndex)
+        }
+    }
 
     fun setSleepTimer(timer: SleepTimer) {
         sleepTimer.value = timer

@@ -94,7 +94,8 @@ internal open class CarLibrary(
         val player = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
         if (!own(controller)) {
             player.remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
-            if (!library) player.remove(Player.COMMAND_SET_MEDIA_ITEM)
+            val assistant = controller.isTrusted && controller.packageName == "com.google.android.googlequicksearchbox"
+            if (!library && !assistant) player.remove(Player.COMMAND_SET_MEDIA_ITEM)
         }
         return MediaSession.ConnectionResult.accept(commands, player.build())
     }
