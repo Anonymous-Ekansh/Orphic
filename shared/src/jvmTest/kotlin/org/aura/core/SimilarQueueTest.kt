@@ -41,6 +41,18 @@ class SimilarQueueTest {
         assertEquals(listOf("seed", "r1", "r2", "f1"), queue.map { it.id })
     }
 
+    @Test fun relatedFromSearchSeedSitsRightAfterSeedAndFallbackStaysAfterIt() {
+        val fallback = listOf(
+            track("f1", "Channa Mereya", "Arijit Singh"),
+            track("f2", "Tum Hi Ho", "Arijit Singh"),
+        )
+        val related = listOf(track("r1", "Raataan Lambiyan", "Jubin Nautiyal"))
+        val initial = SimilarQueueBuilder.build(seed, emptyList(), fallback)
+        assertEquals(listOf("seed", "f1", "f2"), initial.map { it.id })
+        val final = SimilarQueueBuilder.build(seed, related, initial.drop(1))
+        assertEquals(listOf("seed", "r1", "f1", "f2"), final.map { it.id })
+    }
+
     @Test fun appendSkipsExistingAndSameSongVariants() {
         val existing = listOf(seed, track("r1", "Raataan Lambiyan", "Jubin Nautiyal"))
         val candidates = listOf(

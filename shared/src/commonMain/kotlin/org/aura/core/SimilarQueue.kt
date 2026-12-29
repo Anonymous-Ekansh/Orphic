@@ -57,7 +57,7 @@ object SimilarQueueBuilder {
         return queue
     }
 
-    /** Extra related tracks to append to [existing] without duplicates or same-song variants. */
+    /** Extra related tracks to insert after the seed in [existing], without duplicates or same-song variants. */
     fun append(
         seed: Track,
         existing: List<Track>,

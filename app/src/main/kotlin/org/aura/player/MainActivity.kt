@@ -1335,7 +1335,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             if (related.isEmpty()) return@launch
             val current = engine.state.value.queue
             if (current.map(::recTrackKey) != initialKeys) return@launch
-            for (extra in SimilarQueueBuilder.append(track, current, related)) engine.append(extra)
+            // Put related songs right after the picked track and keep search results as fallback.
+            val extras = SimilarQueueBuilder.append(track, current, related)
+            if (extras.isEmpty()) return@launch
+            for (extra in extras) engine.append(extra)
+            for (offset in extras.indices) engine.move(current.size + offset, 1 + offset)
         }
     }
 
