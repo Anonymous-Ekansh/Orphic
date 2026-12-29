@@ -2,11 +2,11 @@ package org.aura.core
 
 import kotlinx.serialization.Serializable
 
-/** The Firebase UID belongs to the installation and is managed by Firebase Auth. */
+/** Local listener profile saved on this device. [sync] is kept for stored profile compatibility. */
 @Serializable
 data class ListenerProfile(
     val name: String,
-    val sync: Boolean,
+    val sync: Boolean = false,
     val nickname: String? = null,
 ) {
     init {

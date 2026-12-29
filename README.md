@@ -89,8 +89,8 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 
 - No ads, no required account, and no paid backend.
 - Search queries go only to the catalogue providers you search (YouTube / Spotify). Lyric lookups go to LRCLIB.
-- When **Pause history** is off, recommendation warm-up sends seed artist names to `www.wikidata.org` and artist MBIDs (no user data) to `labs.api.listenbrainz.org` to look up similar artists.
-- Optional first-launch listener count sync via Firebase is toggleable before continuing. When enabled, it writes only your entered name, optional nickname, an anonymous install ID, app version, and last-open time. Your library and listening history are never uploaded.
+- When **Pause history** is off, recommendation warm-up sends seed artist names to `www.wikidata.org` and artist MBIDs (no user data) to `labs.api.listenbrainz.org` to look up similar artists. Turning **Pause history** on pauses both listening history and saved search history.
+- No telemetry or active-listener reporting is sent. Firebase is not initialized at launch, and your listener profile (including guest mode) stays on this device.
 - Optional YouTube Music, Spotify, and ListenBrainz credentials are encrypted with Android Keystore and excluded from backups and diagnostic logs.
 
 ## Build from source

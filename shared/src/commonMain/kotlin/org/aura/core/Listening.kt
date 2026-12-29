@@ -122,6 +122,7 @@ data class Listening(
     fun heard(track: Track) = if (pauseHistory) this
         else copy(recent = (listOf(track) + recent.filterNot(track::sameAs)).take(20))
     fun rememberedSearch(raw: String): Listening {
+        if (pauseHistory) return this
         val query = raw.trim()
         if (query.length < 2) return this
         return copy(

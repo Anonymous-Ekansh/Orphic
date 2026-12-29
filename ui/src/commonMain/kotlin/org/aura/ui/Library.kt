@@ -1694,8 +1694,7 @@ private class QueuePreview(tracks: List<Track>) {
             Label("Version $installedVersion  ·  Free & open source  ·  Pixelify Sans & Outfit")
             Spacer(Modifier.height(8.dp))
             Text(
-                if (listener.sync) "Orphic shares your name, installation ID, app version and last open time with the developer via Firebase. Your library stays on this device."
-                else "Your listener profile and library stay on this device.",
+                "Your listener profile and library stay on this device.",
                 color = p.sub.copy(alpha = 0.88f),
                 fontSize = 12.sp,
                 lineHeight = 17.sp,

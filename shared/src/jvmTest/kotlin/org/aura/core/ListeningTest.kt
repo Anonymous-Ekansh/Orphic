@@ -187,4 +187,23 @@ class ListeningTest {
             folder.deleteRecursively()
         }
     }
+
+    @Test fun pauseHistoryAlsoStopsRememberedSearchAndListenerDefaultsLocalOnly() {
+        val paused = Listening(searchHistory = listOf("existing"), pauseHistory = true)
+        assertEquals(listOf("existing"), paused.rememberedSearch("New Query").searchHistory)
+
+        val active = paused.copy(pauseHistory = false)
+        assertEquals(listOf("New Query", "existing"), active.rememberedSearch("New Query").searchHistory)
+
+        // Default listener profile stays local with sync disabled, while legacy sync=true still decodes.
+        val local = ListenerProfile(name = "Listener")
+        assertFalse(local.sync)
+        val decoded = kotlinx.serialization.json.Json.decodeFromString(
+            ListenerProfile.serializer(),
+            """{"name":"Alex","sync":true,"nickname":"@alex"}""",
+        )
+        assertEquals("Alex", decoded.name)
+        assertTrue(decoded.sync)
+        assertEquals("@alex", decoded.nickname)
+    }
 }

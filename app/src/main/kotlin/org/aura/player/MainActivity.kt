@@ -501,7 +501,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (foreground) return
         foreground = true
         if (profileReady.value) {
-            syncListener()
             checkUpdates(automatic = true)
             if (RecommendationEngine.needsTasteRefresh(picksRefreshedAtMs, System.currentTimeMillis(), completedSincePicksRefresh)) {
                 refreshPicks()
@@ -513,37 +512,22 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         foreground = false
     }
 
-    fun saveListener(name: String, nickname: String?, sync: Boolean) {
+    fun saveListener(name: String, nickname: String?, @Suppress("UNUSED_PARAMETER") sync: Boolean) {
         if (listener.value != null || savingListener.value || !ListenerProfile.validName(name)) return
         val cleanNick = nickname?.trim()?.take(ListenerProfile.MAX_LENGTH)?.ifEmpty { null }
-        val profile = ListenerProfile(name.trim(), sync && cloudAvailable, cleanNick)
+        val profile = ListenerProfile(name.trim(), sync = false, nickname = cleanNick)
         savingListener.value = true
         listenerError.value = null
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { listenerStore.save(profile) }
                 listener.value = profile
-                syncListener()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 listenerError.value = "Couldn’t save your name on this device. Please try again."
             } finally {
                 savingListener.value = false
-            }
-        }
-    }
-
-    private fun syncListener() {
-        val profile = listener.value?.takeIf { it.sync } ?: return
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                withTimeoutOrNull(30_000) { firebaseListeners.opened(profile, version) }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                // First sign-in requires a connection. Retry on the next foreground visit.
-                android.util.Log.w("Orphic", "Listener sync deferred")
             }
         }
     }
@@ -1576,7 +1560,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 runCatching { listenerStore.load() }.getOrNull()
             }
             profileReady.value = true
-            if (foreground) syncListener()
             refreshStats()
             refreshCacheSize()
             refreshDownloadsLabel()
