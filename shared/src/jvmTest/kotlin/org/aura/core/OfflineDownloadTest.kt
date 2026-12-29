@@ -49,4 +49,16 @@ class OfflineDownloadTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun downloadAuthorizationNeverInfersRightsForSpotifyOrMetadataOnly() {
+        val ytStream = Track("abc", "YouTube", "Song", Artist("A"), availability = Availability.Stream)
+        val spotifyStream = Track("sp1", "Spotify", "Song", Artist("A"), availability = Availability.Stream)
+        val metadataOnly = Track("m1", "YouTube", "Song", Artist("A"), availability = Availability.MetadataOnly)
+        val local = Track("content://media/1", "Device", "Song", Artist("A"), availability = Availability.Local)
+
+        assertTrue(ytStream.canDownloadOffline())
+        assertFalse(spotifyStream.canDownloadOffline())
+        assertFalse(metadataOnly.canDownloadOffline())
+        assertFalse(local.canDownloadOffline())
+    }
 }

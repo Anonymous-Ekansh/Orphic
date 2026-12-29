@@ -82,6 +82,9 @@ class OfflineDownloads(
         if (track.availability != Availability.Stream) {
             return Result.failure(IllegalStateException("Only online streams can be downloaded."))
         }
+        if (!track.canDownloadOffline()) {
+            return Result.failure(IllegalStateException("Offline download isn’t available for this source."))
+        }
         val key = downloadKey(track)
         if (!inFlight.add(key)) {
             return Result.failure(IllegalStateException("Download already in progress."))
@@ -93,7 +96,6 @@ class OfflineDownloads(
                 val stream = when (track.provider) {
                     YouTubeProvider.NAME -> youtube.resolveStream(track.id, force = false)
                         ?: youtube.resolveStream(track.id, force = true)
-                    SpotifyProvider.NAME -> spotify.resolveStream(track)
                     else -> null
                 } ?: error("Couldn’t resolve an audio stream for this track.")
 

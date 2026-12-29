@@ -121,5 +121,35 @@ class SpotifyParsingTest {
         assertNotNull(matchScore("Tum Hi Ho", "Arijit Singh", 262000, "Tum Hi Ho | Arijit Singh | Aashiqui 2", "T-Series", 262000))
         assertNull(matchScore("Tum Hi Ho", "Arijit Singh", 262000, "Tum Hi Ho | Arijit Singh (Lofi)", "T-Series", 262000))
         assertNull(matchScore("Tum Hi Ho", "Arijit Singh", 262000, "Tum Hi Ho | Arijit Singh | Aashiqui 2", "T-Series", 120000))
+        // Stricter version, duration, and missing-duration checks.
+        assertNull(matchScore("Midnight", "Artist A", 200_000, "Midnight (Extended)", "Artist A", 200_000))
+        assertNull(matchScore("Midnight", "Artist A", 200_000, "Midnight (Demo)", "Artist A", 200_000))
+        assertNull(matchScore("Midnight", "Artist A", 200_000, "Midnight Tribute", "Artist A", 200_000))
+        assertNull(matchScore("Midnight", "Artist A", 200_000, "Midnight 8D", "Artist A", 200_000))
+        assertNull(matchScore("Midnight", "Artist A", 200_000, "Midnight", "Artist A", 218_000))
+        assertNull(matchScore("Tum Hi Ho", "Arijit Singh", 262_000, "Tum Hi Ho | Arijit Singh", "T-Series", 0))
+    }
+
+    @Test fun selectBestVideoRejectsAmbiguousDifferentDurationAndLowConfidenceMatches() {
+        val target = Track("sp1", "Spotify", "Midnight City", Artist("M83"), durationMs = 243_000L, availability = Availability.Stream)
+        val exact = Track("yt1", "YouTube", "Midnight City", Artist("M83"), durationMs = 243_000L, availability = Availability.Stream)
+        val wrongCut = Track("yt2", "YouTube", "Midnight City", Artist("M83"), durationMs = 250_000L, availability = Availability.Stream)
+        assertEquals("yt1", selectBestVideoId(target, listOf(exact)))
+
+        // Two equally close candidates with materially different durations (> 2s apart) must fail conservatively.
+        val closeA = Track("ytA", "YouTube", "Midnight City", Artist("M83"), durationMs = 241_000L, availability = Availability.Stream)
+        val closeB = Track("ytB", "YouTube", "Midnight City", Artist("M83"), durationMs = 245_000L, availability = Availability.Stream)
+        assertNull(selectBestVideoId(target, listOf(closeA, closeB)))
+
+        // An exact duration match cleanly wins over a 3s-off cut.
+        val offBy3s = Track("yt3s", "YouTube", "Midnight City", Artist("M83"), durationMs = 246_000L, availability = Availability.Stream)
+        assertEquals("yt1", selectBestVideoId(target, listOf(exact, offBy3s)))
+
+        // Identical recordings with matching durations within 2s stay unambiguous (closer duration wins).
+        val dupB = Track("ytC", "YouTube", "Midnight City", Artist("M83"), durationMs = 242_000L, availability = Availability.Stream)
+        assertEquals("ytC", selectBestVideoId(target, listOf(closeA, dupB)))
+        assertNull(selectBestVideoId(target, listOf(Track("ytLow", "YouTube", "Midnight", Artist("M83"), durationMs = 0L))))
+        assertNull(selectBestVideoId(target, emptyList()))
+        assertNotNull(selectBestVideoId(target, listOf(wrongCut)))
     }
 }

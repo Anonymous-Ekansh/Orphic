@@ -177,6 +177,10 @@ sealed interface DownloadState {
 fun downloadKey(track: Track): String = "${track.provider}:${track.id}"
 fun Track.isDownloadedLocal(): Boolean = provider == "Device" && id.startsWith("file://")
 
+/** Never infer offline download permission from cross-provider stream matching or metadata entries. */
+fun Track.canDownloadOffline(): Boolean =
+    availability == Availability.Stream && provider == "YouTube"
+
 /** Parses total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-524287/3456789`). */
 fun parseContentRangeTotal(header: String?): Long {
     if (header.isNullOrBlank()) return -1L

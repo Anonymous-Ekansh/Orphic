@@ -288,6 +288,8 @@ internal object SpotifyJson {
 private val VERSION_WORDS = setOf(
     "remix", "remixed", "mix", "slowed", "reverb", "lofi", "acoustic", "live", "instrumental",
     "karaoke", "cover", "edit", "mashup", "unplugged", "sped", "reprise",
+    "extended", "radio", "demo", "intro", "outro", "remake", "tribute", "parody", "8d",
+    "orchestral", "symphonic", "session", "unreleased",
 )
 
 internal fun versionTokens(value: String): Set<String> = value.lowercase()
@@ -355,7 +357,7 @@ internal fun matchScore(
     val titleScore = 0.65 * coverage + 0.35 * jaccard
 
     val diff = if (durationMs > 0 && candidateDurationMs > 0) abs(durationMs - candidateDurationMs) else null
-    if (diff != null && diff > 25_000L) return null
+    if (diff != null && diff > 10_000L) return null
 
     // Require an independently credited artist (supports &, •, ft., x, "- Topic", and official
     // label uploads that put the credited artist inside the title alongside matching duration).
@@ -365,14 +367,44 @@ internal fun matchScore(
     val common = wanted.intersect(offered)
     val candidateTitleNorm = normalizeTitle(candidateTitle)
     val titleArtistMatch = common.isEmpty() &&
-        (diff == null || diff <= 15_000L) &&
-        coverage >= 0.75 &&
+        diff != null && diff <= 10_000L &&
+        coverage >= 0.85 &&
         wanted.any { it.length >= 4 && candidateTitleNorm.contains(it) }
     if (common.isEmpty() && !titleArtistMatch) return null
     val artistScore = if (common.isNotEmpty()) common.size.toDouble() / wanted.size else 0.7
 
-    val durationScore = if (diff != null) (1.0 - diff / 25_000.0).coerceIn(0.0, 1.0) else 0.5
+    val durationScore = if (diff != null) (1.0 - diff / 10_000.0).coerceIn(0.0, 1.0) else 0.35
     return titleScore * 0.65 + artistScore * 0.2 + durationScore * 0.15
+}
+
+internal const val MIN_MATCH_CONFIDENCE = 0.72
+private const val AMBIGUOUS_SCORE_GAP = 0.04
+
+/**
+ * Selects a candidate only when it clears [MIN_MATCH_CONFIDENCE] and is not tied
+ * with another candidate that has a materially different duration.
+ */
+internal fun selectBestVideoId(track: Track, candidates: List<Track>): String? {
+    val scored = candidates.mapNotNull { candidate ->
+        val score = matchScore(
+            track.title, track.artist.name, track.durationMs,
+            candidate.title, candidate.artist.name, candidate.durationMs,
+        ) ?: return@mapNotNull null
+        candidate to score
+    }.sortedByDescending { it.second }
+    val (best, bestScore) = scored.firstOrNull() ?: return null
+    if (bestScore < MIN_MATCH_CONFIDENCE) return null
+    val runnerUp = scored.getOrNull(1)
+    if (runnerUp != null && runnerUp.first.id != best.id && bestScore - runnerUp.second < AMBIGUOUS_SCORE_GAP) {
+        val d1 = best.durationMs
+        val d2 = runnerUp.first.durationMs
+        val differentDuration = when {
+            d1 > 0L && d2 > 0L -> abs(d1 - d2) > 2_000L
+            else -> d1 != d2
+        }
+        if (differentDuration) return null
+    }
+    return best.id
 }
 
 /**
@@ -763,17 +795,8 @@ class SpotifyProvider(
         }
     }
 
-    private suspend fun pickBestVideo(track: Track, candidates: List<Track>): String? {
-        var best: Pair<String, Double>? = null
-        for (candidate in candidates) {
-            val score = matchScore(
-                track.title, track.artist.name, track.durationMs,
-                candidate.title, candidate.artist.name, candidate.durationMs,
-            ) ?: continue
-            if (best == null || score > best.second) best = candidate.id to score
-        }
-        return best?.takeIf { it.second >= 0.55 }?.first
-    }
+    private suspend fun pickBestVideo(track: Track, candidates: List<Track>): String? =
+        selectBestVideoId(track, candidates)
 
     private suspend fun findVideo(track: Track): String? {
         val primaryArtist = track.artist.name.split(ARTIST_SPLIT_REGEX).firstOrNull()?.trim().orEmpty()
