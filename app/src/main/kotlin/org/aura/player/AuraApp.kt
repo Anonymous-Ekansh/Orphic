@@ -2,6 +2,8 @@ package org.aura.player
 
 import android.app.Application
 import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -24,9 +26,11 @@ class AuraApp : Application() {
     lateinit var spotify: SpotifyProvider
     lateinit var streamHttpClient: OkHttpClient
     lateinit var artworkLoader: ArtworkLoader
+    @OptIn(UnstableApi::class)
     @Volatile private var cachedMediaCache: SimpleCache? = null
     private val cacheLock = Any()
 
+    @OptIn(UnstableApi::class)
     fun mediaCache(): SimpleCache = cachedMediaCache ?: synchronized(cacheLock) {
         cachedMediaCache ?: run {
             val dir = cacheDir.resolve("media_cache").apply { mkdirs() }
@@ -39,6 +43,7 @@ class AuraApp : Application() {
         cacheDir.resolve("media_cache").walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }.getOrDefault(0L)
 
+    @OptIn(UnstableApi::class)
     fun clearMediaCache() {
         synchronized(cacheLock) {
             runCatching { cachedMediaCache?.release() }

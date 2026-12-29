@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -17,6 +18,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -69,10 +71,12 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var bassBoostStrength: Int = 0
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    @OptIn(UnstableApi::class)
     private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private val widgetHandler = Handler(Looper.getMainLooper())
     private var widgetTick: Runnable? = null
 
+    @OptIn(UnstableApi::class)
     private fun releaseEffects() {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
@@ -112,6 +116,7 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         val app = application as AuraApp

@@ -566,7 +566,7 @@ class YouTubeProvider(
         io { StreamInfo.getInfo(service, "https://www.youtube.com/watch?v=$id") }
 
     private fun mapRelated(info: StreamInfo, id: String): List<Track> {
-        val all = info.relatedStreams
+        val all = info.relatedItems
             .mapNotNull { (it as? StreamInfoItem)?.let(::streamItem) }
             .filter { it.id != id }
             .distinctBy { it.id }

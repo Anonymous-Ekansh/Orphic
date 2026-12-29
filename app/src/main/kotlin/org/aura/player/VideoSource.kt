@@ -2,9 +2,11 @@ package org.aura.player
 
 import android.net.Uri
 import android.text.TextUtils
+import androidx.annotation.OptIn
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.manifest.DashManifestParser
@@ -15,6 +17,7 @@ import okhttp3.OkHttpClient
 import org.aura.core.ResolvedStream
 import java.util.Locale
 
+@OptIn(UnstableApi::class)
 internal fun canDecodeVideo(codec: String, width: Int, height: Int, fps: Int): Boolean {
     val format = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).setCodecs(codec)
         .setWidth(width).setHeight(height).setFrameRate(fps.toFloat()).build()
@@ -24,6 +27,7 @@ internal fun canDecodeVideo(codec: String, width: Int, height: Int, fps: Int): B
     return hardware.ifEmpty { decoders }.any { it.isFormatSupported(format) }
 }
 
+@OptIn(UnstableApi::class)
 internal fun ResolvedStream.videoSource(http: OkHttpClient, key: String): MediaSource {
     val data = OkHttpDataSource.Factory(http).setDefaultRequestProperties(headers)
     val item = MediaItem.Builder().setMediaId(key).setUri(url).build()

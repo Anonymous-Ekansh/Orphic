@@ -11,17 +11,22 @@ kotlin {
     compilerOptions { freeCompilerArgs.add("-Xskip-metadata-version-check") }
     androidTarget()
     jvm()
+    @OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common {
+            group("jvmCommon") {
+                withAndroidTarget()
+                withJvm()
+            }
+        }
+    }
     sourceSets {
-        val commonMain by getting
-        val jvmCommonMain by creating { dependsOn(commonMain) }
-        val androidMain by getting { dependsOn(jvmCommonMain) }
-        val jvmMain by getting { dependsOn(jvmCommonMain) }
         commonMain.dependencies {
             api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
             api("io.ktor:ktor-client-core:3.1.3")
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
         }
-        jvmCommonMain.dependencies {
+        named("jvmCommonMain").dependencies {
             implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2") {
                 // NPE 0.27.2 declares Kotlin 2.5 stdlib; this project compiles with Kotlin 2.1.
                 exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
