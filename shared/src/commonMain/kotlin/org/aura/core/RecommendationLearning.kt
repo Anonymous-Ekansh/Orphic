@@ -103,17 +103,14 @@ class OnDeviceRanker private constructor(
             "forgotten_favourite",
         )
 
-        private val DEFAULT_WEIGHTS = doubleArrayOf(
-            0.45, 0.35, 0.25, 0.20, 0.15, 0.30, 0.20, -0.55, -0.45, 0.15, 0.15, 0.25, 0.10,
-            0.40, 0.30, 0.15,
-        )
-
-        val untrained: OnDeviceRanker = OnDeviceRanker(DEFAULT_WEIGHTS.copyOf(), bias = -0.2, samples = 0)
+        // The planner already scores affinity, novelty and quality. A second set of
+        // hand-tuned priors here can turn the first explicit rejection into a boost.
+        val untrained: OnDeviceRanker = OnDeviceRanker(DoubleArray(FEATURE_COUNT), bias = 0.0, samples = 0)
 
         fun fromState(state: RankerState): OnDeviceRanker {
-            if (state.weights.size != FEATURE_COUNT) return untrained
+            if (state.samples <= 0 || state.weights.size != FEATURE_COUNT) return untrained
             val clean = state.weights.map { it.takeIf(Double::isFinite)?.coerceIn(-3.0, 3.0) ?: 0.0 }.toDoubleArray()
-            val cleanBias = state.bias.takeIf(Double::isFinite)?.coerceIn(-3.0, 3.0) ?: -0.2
+            val cleanBias = state.bias.takeIf(Double::isFinite)?.coerceIn(-3.0, 3.0) ?: 0.0
             return OnDeviceRanker(clean, cleanBias, state.samples.coerceAtLeast(0))
         }
 

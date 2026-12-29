@@ -30,6 +30,19 @@ internal fun StatsSheet(
     recommendationQuality: RecommendationQuality = RecommendationQuality(),
 ) {
     val p = O
+    var confirmClear by remember { mutableStateOf(false) }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            containerColor = p.sheetBg,
+            title = { Heading("Clear listening stats?", 22) },
+            text = { Text("This also resets learned recommendations. Recent tracks, favourites and playlists stay saved.") },
+            confirmButton = {
+                TextButton(onClick = { confirmClear = false; onClear() }) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+        )
+    }
     var allTime by remember { mutableStateOf(false) }
     val active = if (allTime) allStats else monthStats
     val windowLabel = if (allTime) "All time" else "Last 30 days"
@@ -198,8 +211,8 @@ internal fun StatsSheet(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    TextButton(onClear, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                        Text("Clear listening stats and learned recommendations", color = p.sub, fontSize = 13.sp)
+                    TextButton({ confirmClear = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                        Text("Clear listening stats", color = p.sub, fontSize = 13.sp)
                     }
                 }
             }

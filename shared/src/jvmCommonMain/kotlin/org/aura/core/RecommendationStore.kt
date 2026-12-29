@@ -57,6 +57,7 @@ data class CachedForYou(
 class ForYouCache(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+    @Synchronized
     fun load(): CachedForYou? {
         if (!file.exists()) return null
         return try {
@@ -68,6 +69,7 @@ class ForYouCache(private val file: File) {
         }
     }
 
+    @Synchronized
     fun save(sections: List<RecommendationSection>, nowMs: Long, adventure: String? = null) {
         val clean = sections.filter { it.cards.isNotEmpty() }.take(MAX_SECTIONS).map { section ->
             section.copy(loading = false, notice = null, cards = section.cards.take(MAX_CARDS))
@@ -89,6 +91,7 @@ class ForYouCache(private val file: File) {
         }
     }
 
+    @Synchronized
     fun clear() {
         runCatching { file.delete() }
     }

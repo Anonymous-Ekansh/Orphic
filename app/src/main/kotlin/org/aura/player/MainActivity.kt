@@ -677,6 +677,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun clearStats() {
         invalidateTaste()
         forYouJob?.cancel()
+        picksJob?.cancel()
+        picks.value = Feed()
+        pickReasons.value = emptyList()
         forYouSections.value = emptyList()
         recommendationContexts.clear()
         autoplayJob?.cancel()
@@ -1209,7 +1212,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private fun updateSession(seed: Track? = sessionSeed) {
         sessionJob?.cancel()
         val saved = listening.value
-        sessionSeed = seed?.takeUnless { saved.pauseHistory || saved.isHidden(it) }
+        sessionSeed = seed?.takeUnless {
+            saved.pauseHistory || saved.isHidden(it) || recTrackKey(it) in skippedThisSession
+        }
         val anchor = sessionSeed
         if (anchor == null) {
             sessionSection.value = null
@@ -1255,6 +1260,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private fun onSkipped(track: Track) {
         val key = recTrackKey(track)
         if (!skippedThisSession.add(key)) return
+        picks.value = picks.value.copy(tracks = picks.value.tracks.filterNot { it.sameAs(track) })
+        pickReasons.value = pickReasons.value.filterNot { it.track.sameAs(track) }
         if (skippedThisSession.size > 80) skippedThisSession.remove(skippedThisSession.first())
         invalidateTaste()
         hideFromSuggestions(track)
@@ -1584,11 +1591,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
             }
             val nowMs = System.currentTimeMillis()
-            val recentEvents = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
+            val events = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
                 runCatching {
                     historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
                 }.getOrDefault(emptyList())
             }
+            val recentEvents = SessionPicks.settled(events, pendingPlay)
             val stats = allStats.value
             val ranked = RecommendationEngine.rank(
                 candidates = combined,
@@ -1657,11 +1665,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         val stats = allStats.value
         picksJob = viewModelScope.launch {
-            val recentEvents = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
+            val events = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
                 runCatching {
                     historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
                 }.getOrDefault(emptyList())
             }
+            val recentEvents = SessionPicks.settled(events, pendingPlay)
             val seeds = RecommendationEngine.selectTasteSeeds(
                 records = recentEvents,
                 listening = snapshotListening,
@@ -1838,14 +1847,17 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             val notice = loadNotice.takeIf { ranked.isEmpty() }
             picksRefreshedAtMs = System.currentTimeMillis()
             completedSincePicksRefresh = 0
-            pickReasons.value = ranked
+            val visible = ranked.filterNot { recTrackKey(it.track) in skippedThisSession || listening.value.isHidden(it.track) }
+            pickReasons.value = visible
             picks.value = Feed(
                 query = primary,
                 heading = heading,
-                tracks = ranked.map { it.track },
+                tracks = visible.map { it.track },
                 notice = notice,
                 loading = false,
             )
+
+            if (sessionSeed != null && sessionSection.value == null) updateSession()
 
             // Warm at most 1 uncached seed artist in the background so Home never blocks on Wikidata or ListenBrainz.
             if (!listening.value.pauseHistory) {
@@ -2219,6 +2231,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                             if (pending) pendingPlay = event
                             if (event.outcome.isSkip && !pending) onSkipped(event.track)
                             else {
+                                if (!pending) skippedThisSession.remove(recTrackKey(event.track))
                                 invalidateTaste()
                                 updateSession(event.track)
                             }
@@ -2313,7 +2326,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private fun observeAutoplay() {
         viewModelScope.launch {
             engine.state.collect { state ->
-                if (!state.playing || state.buffering || state.error != null) return@collect
+                if (!profileReady.value || !state.playing || state.buffering || state.error != null) return@collect
                 if (listening.value.pauseHistory && state.current?.provider != youtube.name) return@collect
                 val req = autoplay.maybeRequest(state, listening.value) ?: return@collect
                 autoplayJob?.cancel()
@@ -2382,9 +2395,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                             else withContext(Dispatchers.IO) { recommendationStore.load() }
                         val queue = engine.state.value.queue
                         val ranked = withContext(Dispatchers.Default) {
-                            val queued = queue.mapTo(hashSetOf(), RecommendationEngine::trackKey)
+                            val queued = queue.mapTo(hashSetOf<String>(), ::recTrackKey)
                             val eligible = rawCandidates.filter {
-                                it.hasPlaybackSource() && RecommendationEngine.trackKey(it) !in queued &&
+                                it.hasPlaybackSource() && recTrackKey(it) !in queued &&
                                     !SimilarQueueBuilder.isSameSongVariant(seed, it)
                             }
                             SmartSectionPlanner.rank(
