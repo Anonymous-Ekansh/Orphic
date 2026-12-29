@@ -683,4 +683,36 @@ class PersonalizationTest {
         val old = OnDeviceRanker.fromState(RankerState(weights = List(13) { 0.1 }, bias = 0.0, samples = 40))
         assertFalse(old.isTrained)
     }
+
+    @Test fun firstEngagedListenPersonalizesWithoutCountingAProvisionalSkip() {
+        val seed = song("a", "Nova", "City Lights")
+        val next = song("b", "Nova", "Clouds")
+        val hidden = song("h", "Echo")
+        val skipped = song("s", "Nova")
+        val pending = record(seed, now - 100, 10_000, outcome = ListenOutcome.EarlySkip)
+        val rejection = record(skipped, now - hour, 2_000, outcome = ListenOutcome.InstantSkip)
+        val history = SessionPicks.settled(listOf(pending, rejection), pending)
+        assertEquals(listOf(rejection), history)
+        val saved = Listening().hideTrack(hidden)
+        val snapshot = TasteEngine.snapshot(saved, history, now, 14)
+        val related = listOf(seed, skipped, hidden, song("copy", "Nova", "City Lights (Live)"),
+            song("meta", "Nova", provider = "Spotify"))
+        fun row(state: Listening) = SessionPicks.build(seed, related, listOf(next), state, snapshot, RecommendationTasteState())
+        val live = assertNotNull(row(saved))
+        assertEquals(listOf(next), live.cards.map { it.track })
+        assertNull(row(saved.copy(pauseHistory = true)))
+        assertTrue(SmartSectionPlanner.requests(snapshot, saved, now, 14).none { skipped in it.seeds })
+        assertEquals(listOf(live), SessionPicks.distinctRows(listOf(live, live.copy(id = "other"))))
+        assertTrue(snapshot.coolingDown(skipped))
+        val replay = TasteEngine.snapshot(saved, listOf(record(skipped, now), rejection), now, 14)
+        assertFalse(replay.coolingDown(skipped))
+    }
+
+    @Test fun firstFeedbackAlreadyChangesTheRanker() {
+        val x = goodFeatures()
+        val positive = OnDeviceRanker.untrained.trainOne(x, 1.0).adjustment(x)
+        val negative = OnDeviceRanker.untrained.trainOne(x, 0.0).adjustment(x)
+        assertTrue(positive > 0 && negative < 0)
+        assertTrue(positive <= OnDeviceRanker.LEARNED_ADJUSTMENT / OnDeviceRanker.MIN_SAMPLES)
+    }
 }

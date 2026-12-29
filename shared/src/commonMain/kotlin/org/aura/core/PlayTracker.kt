@@ -231,7 +231,8 @@ class PlayTracker(
                 )
             }
         } else if (
-            outcome != current.lastPersistedOutcome ||
+            // A skip at the exact insertion tick still needs a terminal feedback event.
+            outcome.isSkip || outcome != current.lastPersistedOutcome ||
             capped > current.lastPersistedMs ||
             current.durationMs > current.lastPersistedDurationMs
         ) {

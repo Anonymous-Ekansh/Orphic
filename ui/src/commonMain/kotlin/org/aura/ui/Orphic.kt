@@ -409,6 +409,7 @@ fun Orphic(
                                                     },
                                                     onPlaySearch = onPlaySearch,
                                                     forYouSections = forYouSections,
+                                                    onPlayRecommendation = onPlayRecommendation,
                                                     onOpenForYou = {
                                                         focus.clearFocus()
                                                         openForYou()

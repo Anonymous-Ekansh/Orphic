@@ -264,4 +264,14 @@ class PlayTrackerTest {
         assertEquals(18_000L, update.track.durationMs)
         assertEquals(ListenOutcome.Substantial, update.outcome)
     }
+
+    @Test fun leavingAtTheExactEngagementTickSettlesThePendingSkip() {
+        val tracker = PlayTracker()
+        val a = song("a")
+        for (i in 0..10) tracker.onSnapshot(snap(a, i * 1_000L, (i + 1) * 1_000L))
+        val final = tracker.onSnapshot(snap(song("b"), 0L, 11_010L))
+            .filterIsInstance<PlayAction.UpdateEvent>().single()
+        assertEquals(ListenOutcome.EarlySkip, final.outcome)
+        assertEquals(11_000L, final.playedAtMs)
+    }
 }

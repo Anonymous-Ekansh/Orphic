@@ -199,7 +199,7 @@ internal fun StatsSheet(
                     }
                     Spacer(Modifier.height(14.dp))
                     TextButton(onClear, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                        Text("Clear listening stats", color = p.sub, fontSize = 13.sp)
+                        Text("Clear listening stats and learned recommendations", color = p.sub, fontSize = 13.sp)
                     }
                 }
             }

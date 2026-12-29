@@ -428,6 +428,7 @@ private fun SearchStart(
     onOpenMood: (Mood) -> Unit = {},
     forYouSections: List<RecommendationSection> = emptyList(),
     onOpenForYou: () -> Unit = {},
+    onPlayRecommendation: (RecommendationSection, Track) -> Unit = { _, _ -> },
     onPlaySearch: ((Feed, Track) -> Unit)? = null,
 ) {
     val p = O
@@ -555,6 +556,12 @@ private fun SearchStart(
                 // Home tab banner: opens the personal For You screen.
                 item(key = "forYou") {
                     ForYouBanner(forYouSections, a.saved.adventure, onOpenForYou)
+                }
+                forYouSections.firstOrNull { it.id == SessionPicks.ID }?.let { session ->
+                    item(key = "session-picks") {
+                        Box(Modifier.padding(horizontal = Gut)) { Section(session.title, "For you", onOpenForYou) }
+                        Shelf(session.cards.map { it.track }, current) { onPlayRecommendation(session, it) }
+                    }
                 }
             } else if (title != null) item {
                 val collection = feed.collection

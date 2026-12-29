@@ -261,6 +261,7 @@ data class TrackSignal(
     val favourite: Boolean = false,
     val playlistAdds: Int = 0,
     val nightPlays: Int = 0,
+    val lastSkippedMs: Long = 0L,
 ) {
     val key: String get() = RecommendationEngine.trackKey(track)
     val completionRate: Double get() = peakCompletion
@@ -320,6 +321,12 @@ data class TasteSnapshot(
 
     fun isKnownArtist(track: Track): Boolean =
         RecommendationEngine.splitArtistTokens(track.artist.name).any { (artistPlayCounts[it] ?: 0) > 0 }
+
+    fun coolingDown(track: Track): Boolean {
+        val signal = signal(track) ?: return false
+        return signal.lastSkippedMs > 0L && signal.lastSkippedMs == signal.lastPlayedMs &&
+            nowMs - signal.lastSkippedMs < TasteEngine.DAY_MS
+    }
 
     fun trackSkipPenalty(track: Track): Double = skipTrackPenalties[RecommendationEngine.trackKey(track)] ?: 0.0
 
@@ -646,10 +653,12 @@ object TasteEngine {
                     val delta = if (event.outcome == ListenOutcome.InstantSkip) 0.55 else 0.28
                     skipArtistPenalties[token] = ((skipArtistPenalties[token] ?: 0.0) + delta * max(decay, 0.35)).coerceAtMost(2.4)
                 }
-                trackSignals[key] = aggregate.copy(skips = aggregate.skips + 1)
+                trackSignals[key] = aggregate.copy(skips = aggregate.skips + 1, lastSkippedMs = event.playedAtMs)
                 continue
             }
 
+            // A later positive play releases a skip cooldown for this recording.
+            skipTrackPenalties.remove(key)
             val completion = when {
                 track.durationMs > 0L -> (playMs / track.durationMs.toDouble()).coerceIn(0.0, 1.0)
                 event.outcome == ListenOutcome.Complete -> 1.0

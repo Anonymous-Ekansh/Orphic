@@ -22,8 +22,8 @@ data class RankerState(
  *
  * The planner already scores candidates with explicit taste rules. This model learns a
  * correction from real feedback (plays, completions, skips, repeats, saves) using online
- * gradient descent. It is only consulted after [MIN_SAMPLES] labelled outcomes exist,
- * so a new listener keeps the interpretable rule-based ranking.
+ * gradient descent. Its influence ramps up over the first [MIN_SAMPLES] labelled outcomes.
+ * The content and session scores dominate while evidence is sparse.
  */
 class OnDeviceRanker private constructor(
     private val weights: DoubleArray,
@@ -63,11 +63,12 @@ class OnDeviceRanker private constructor(
 
     /**
      * Score adjustment added to the planner's base score.
-     * Zero until the model has seen enough outcomes, so cold-start ranking stays transparent.
+     * Use a small correction from the first outcome and full weight after warm-up.
      */
     fun adjustment(features: DoubleArray): Double {
-        if (!isTrained) return 0.0
-        return ((predict(features) - 0.5) * 2.0 * LEARNED_ADJUSTMENT).coerceIn(-LEARNED_ADJUSTMENT, LEARNED_ADJUSTMENT)
+        if (samples == 0) return 0.0
+        val confidence = min(1.0, samples.toDouble() / MIN_SAMPLES)
+        return ((predict(features) - 0.5) * 2.0 * LEARNED_ADJUSTMENT * confidence).coerceIn(-LEARNED_ADJUSTMENT, LEARNED_ADJUSTMENT)
     }
 
     fun toState(): RankerState = RankerState(

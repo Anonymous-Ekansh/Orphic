@@ -105,6 +105,7 @@ object SmartSectionPlanner {
         limit: Int = 12,
         maxPerArtist: Int = 2,
         quality: RecommendationQuality = RecommendationQuality(),
+        relatedKeys: Set<String> = emptySet(),
     ): List<RecommendationCard> {
         val kind = request.kind
         val adventure = listening.adventure
@@ -122,7 +123,7 @@ object SmartSectionPlanner {
         } else emptySet()
 
         val pool = candidates.asSequence()
-            .filter { it.availability != Availability.MetadataOnly }
+            .filter { it.hasPlaybackSource() && !snapshot.coolingDown(it) }
             .filter { if (request.localOnly) true else it.availability == Availability.Stream }
             .filter { !listening.isHidden(it) }
             .filter { if (kind == SmartSection.BecauseYouPlayed && seedKey != null) RecommendationEngine.trackKey(it) != seedKey else true }
@@ -170,17 +171,17 @@ object SmartSectionPlanner {
                 }
                 SmartSection.Rediscover -> {
                     val s = signal
-                    (s?.weightedScore ?: 0.0) * 1.2 + if (s?.favourite == true) 1.5 else 0.0 + minOf(daysSinceLast * 0.02, 0.9) +
+                    (s?.weightedScore ?: 0.0) * 1.2 + (if (s?.favourite == true) 1.5 else 0.0) + minOf(daysSinceLast * 0.02, 0.9) +
                         if (key in snapshot.forgottenKeys) 1.6 else 0.0
                 }
                 SmartSection.HiddenGems -> {
                     val s = signal
                     (s?.peakCompletion ?: 0.7) * 2.0 + (s?.weightedScore ?: 0.0) * 0.5 +
-                        if (s?.favourite == true) 1.0 else 0.0 + if (unseenTrack) 0.5 else 0.0
+                        (if (s?.favourite == true) 1.0 else 0.0) + if (unseenTrack) 0.5 else 0.0
                 }
                 SmartSection.LateNight -> {
                     1.2 + affinity + genre + language + quality +
-                        if ((signal?.nightPlays ?: 0) > 0) 1.5 else 0.0 +
+                        (if ((signal?.nightPlays ?: 0) > 0) 1.5 else 0.0) +
                         0.6 * snapshot.hourAffinity(hourOfDay) + 0.4 * snapshot.dayPartAffinity(hourOfDay)
                 }
                 SmartSection.ContinueTheVibe -> {
@@ -191,7 +192,7 @@ object SmartSectionPlanner {
                         snapshot.transitionBetween(seed!!, track)
                     } else snapshot.sessionTransitionScore(track)
                     1.3 + overlap * 2.3 + genre * 0.4 + language * 0.35 + quality +
-                        transition * 2.6 + if (sameArtist) 0.5 else 0.0 + 0.2 * adventure.discoveryShare
+                        transition * 2.6 + (if (sameArtist) 0.5 else 0.0) + 0.2 * adventure.discoveryShare
                 }
                 SmartSection.BecauseYouPlayed -> {
                     val overlap = if (seedTags != null) tagOverlap(seedTags, tags) else 0.0
@@ -200,7 +201,7 @@ object SmartSectionPlanner {
                         affinity * 0.6 + genre * 0.35 + language * 0.3 + quality
                 }
                 SmartSection.FreshReleases -> {
-                    1.0 + affinity + genre + language + quality + if (favouriteArtist) 1.3 else 0.0 +
+                    1.0 + affinity + genre + language + quality + (if (favouriteArtist) 1.3 else 0.0) +
                         snapshot.similarArtistAffinity(track.artist.name) * 0.4
                 }
                 SmartSection.YourDailyMix -> {
@@ -208,7 +209,7 @@ object SmartSectionPlanner {
                     affinity + genre + language + quality + tagBonus * 3.0 - if (request.tag != null && tagBonus == 0.0) 2.6 else 0.0
                 }
                 SmartSection.DiscoverWeekly -> {
-                    affinity * 0.5 + genre * 0.8 + language * 0.7 + quality + if (novel) 1.4 else 0.0 +
+                    affinity * 0.5 + genre * 0.8 + language * 0.7 + quality + (if (novel) 1.4 else 0.0) +
                         snapshot.similarArtistAffinity(track.artist.name) * 1.3
                 }
                 SmartSection.MadeForYou -> {
@@ -271,14 +272,20 @@ object SmartSectionPlanner {
                 score += unit * 0.85 * adventure.discoveryShare * explorationScale * (if (unseenTrack) 1.0 else 0.35)
             }
 
-            // On-device learned adjustment. Zero until enough feedback exists.
-            if (ranker.isTrained) {
+            // Provider similarity is evidence, while a broad fallback search is only a candidate.
+            if (key in relatedKeys) score += if (kind == SmartSection.ContinueTheVibe) 1.8 else 0.9
+            if (ranker.samples > 0) {
                 score += ranker.adjustment(RankerFeatures.extract(track, snapshot, listening, hourOfDay))
             }
 
             Scored(track, score, index, novel, tags)
         }
 
+        // Promote one introduction per recent artist, never a run of their whole catalogue.
+        val earlyArtists = if (kind == SmartSection.MadeForYou && snapshot.totalPlays in 1..5) {
+            snapshot.sessionEvents.takeLast(2).map { RecommendationEngine.primaryArtistKey(it.track.artist.name) }
+                .filter { it.isNotBlank() }.toSet()
+        } else emptySet()
         val remaining = scored.toMutableList()
         val chosen = ArrayList<RecommendationCard>(minOf(limit, remaining.size))
         val chosenTags = ArrayList<TrackTags>()
@@ -301,6 +308,7 @@ object SmartSectionPlanner {
                 val primary = RecommendationEngine.primaryArtistKey(item.track.artist.name)
                 val repeats = artistCounts[primary] ?: 0
                 var adjusted = item.score - repeats * diversityWeight
+                if (repeats == 0 && primary in earlyArtists && snapshot.signal(item.track) == null) adjusted += 1.0
                 if (!item.novel && needNovelty && !isHistorySection && !continuitySection) {
                     adjusted -= 2.2 * explorationScale
                 }
@@ -391,8 +399,10 @@ object SmartSectionPlanner {
             lang?.queries?.firstOrNull()?.let { queries += it }
         }
         if (queries.isEmpty()) queries += RecommendationEngine.GLOBAL_DISCOVERY_QUERIES
-        val seeds = (listening.favourites + snapshot.trackSignals.values.map { it.track })
-            .filter { it.availability != Availability.MetadataOnly && !listening.isHidden(it) }
+        val seeds = (snapshot.sessionEvents.asReversed().map { it.track } + listening.favourites +
+            snapshot.trackSignals.values.filter { it.plays > 0 || it.playlistAdds > 0 }
+                .sortedByDescending { it.weightedScore }.map { it.track })
+            .filter { it.hasPlaybackSource() && !listening.isHidden(it) && !snapshot.coolingDown(it) }
             .distinctBy { it.provider to it.id }
             .take(16)
         return SectionRequest(
@@ -543,7 +553,7 @@ object SmartSectionPlanner {
         if (session.isEmpty()) return null
         val seeds = session.asReversed()
             .map { it.track }
-            .filter { !listening.isHidden(it) }
+            .filter { it.hasPlaybackSource() && !listening.isHidden(it) && !snapshot.coolingDown(it) }
             .distinctBy { it.provider to it.id }
             .take(2)
         if (seeds.isEmpty()) return null
@@ -569,10 +579,10 @@ object SmartSectionPlanner {
 
     private fun becauseYouPlayed(snapshot: TasteSnapshot, listening: Listening, nowMs: Long, hourOfDay: Int): SectionRequest? {
         val pool = (listening.favourites + snapshot.trackSignals.values
-            .filter { !it.track.availability.equals(Availability.MetadataOnly) }
+            .filter { it.plays > 0 }
             .sortedByDescending { it.weightedScore }
             .map { it.track })
-            .filter { it.availability != Availability.MetadataOnly && !listening.isHidden(it) }
+            .filter { it.hasPlaybackSource() && !listening.isHidden(it) && !snapshot.coolingDown(it) }
             .distinctBy { it.provider to it.id }
             .take(6)
         if (pool.isEmpty()) return null
