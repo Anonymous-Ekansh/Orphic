@@ -12,6 +12,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import java.net.URLEncoder
 import java.util.UUID
@@ -676,6 +677,56 @@ class SpotifyProvider(
         val page = Page(tracks = tracks, collections = collections)
         discovered = now() to page
         return page
+    }
+
+    /** Read-only accessor returning the matched YouTube video ID if [track] was already resolved. */
+    fun matchedYouTubeId(track: Track): String? =
+        if (track.provider == name) matches[track.id] else null
+
+    /**
+     * Fetches both `topTracks` (up to 10 verified tracks) and `relatedArtists` (up to 8)
+     * in a single Pathfinder `queryArtistOverview` round-trip. Never infers stream URLs.
+     */
+    suspend fun artistNeighborhood(artistName: String): ArtistNeighborhood? {
+        val clean = artistName.trim()
+        val targetKey = RecommendationEngine.primaryArtistKey(clean)
+        if (targetKey.isEmpty()) return null
+        return try {
+            withTimeoutOrNull(6_000L) {
+                val found = search(clean, 0, SearchFilter.Artists)
+                val artist = found.collections
+                    .filter { it.kind == CollectionKind.Artist }
+                    .maxByOrNull { item ->
+                        val key = RecommendationEngine.primaryArtistKey(item.title)
+                        val canSubstring = minOf(key.length, targetKey.length) >= 4
+                        when {
+                            key == targetKey -> 4
+                            canSubstring && key.startsWith(targetKey) -> 2
+                            canSubstring && key.contains(targetKey) -> 1
+                            else -> 0
+                        }
+                    }
+                    ?.takeIf {
+                        val k = RecommendationEngine.primaryArtistKey(it.title)
+                        k == targetKey || (minOf(k.length, targetKey.length) >= 4 && (k.contains(targetKey) || targetKey.contains(k)))
+                    } ?: return@withTimeoutOrNull null
+                val overview = collection(artist, 0)
+                ArtistNeighborhood(
+                    artistUri = artist.url,
+                    name = artist.title,
+                    topTracks = overview.tracks.take(10),
+                    relatedArtists = overview.collections
+                        .filter { it.kind == CollectionKind.Artist }
+                        .map { it.title }
+                        .distinctBy { RecommendationEngine.primaryArtistKey(it) }
+                        .take(8),
+                )
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override suspend fun browse(query: String, offset: Int, filter: SearchFilter): Page {

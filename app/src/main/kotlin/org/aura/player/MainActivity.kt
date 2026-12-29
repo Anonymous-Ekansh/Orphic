@@ -344,6 +344,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val spotifyConnect by inject<SpotifyConnectClient>()
     private val scrobbleAuthStore by inject<ScrobbleAuthStore>()
     private val listenBrainz by inject<ListenBrainzClient>()
+    private val graphCache by inject<GraphCache>()
+    private val wikidataClient by inject<WikidataMbidClient>()
+    private val lbLabsClient by inject<ListenBrainzLabsClient>()
     private val updateChecker by inject<UpdateChecker>()
     private val listenerStore by inject<ListenerProfileStore>()
     private val firebaseListeners by inject<FirebaseListeners>()
@@ -1014,7 +1017,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val listening = MutableStateFlow(Listening())
     val profileReady = MutableStateFlow(false)
     val picks = MutableStateFlow(Feed())
+    val pickReasons = MutableStateFlow<List<RankedRecommendation>>(emptyList())
     private var picksJob: Job? = null
+    private var warmGraphJob: Job? = null
+    private var autoplayJob: Job? = null
+    private val autoplay = AutoplayCoordinator()
     private var picksRefreshedAtMs = 0L
     private var completedSincePicksRefresh = 0
     val mixes = MutableStateFlow(Feed())
@@ -1153,9 +1160,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     recentEvents = recentEvents,
                 ) + nonYtSeedQueries
                 ).distinctBy { it.lowercase() }.take(3)
-            val seedTracks = orderedSeeds.filter { it.provider == youtube.name }.take(3)
-            if (seedTracks.isEmpty() && querySeeds.isEmpty()) {
+            val seedTracks = orderedSeeds.filter { it.provider == youtube.name }.take(2)
+            val seedArtists = orderedSeeds
+                .map { it.artist.name }
+                .filter { RecommendationEngine.isHideableArtist(it) }
+                .distinctBy { RecommendationEngine.primaryArtistKey(it) }
+                .take(3)
+            if (seedTracks.isEmpty() && seedArtists.isEmpty() && querySeeds.isEmpty()) {
                 picks.value = Feed("", loading = false)
+                pickReasons.value = emptyList()
                 return@launch
             }
             val explicitStyle = snapshotListening.discoveryStyle?.takeIf { snapshotListening.discoveryQuery() != null }
@@ -1170,41 +1183,128 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 picks.value = Feed(query = primary, heading = heading, loading = true)
             }
 
-            // Fetch real music-graph related tracks first, blending query seeds when sparse or style-selected.
-            val graphLists = coroutineScope {
-                seedTracks.map { seed ->
+            // Fast path (strictly bounded: <=2 YT radio + <=1 Spotify neighborhood cold + <=2 unseen queries if sparse).
+            val primaryArtist = seedArtists.firstOrNull()
+            val (ytGraphCandidates, spotifyNeighborhood) = coroutineScope {
+                val radioJobs = seedTracks.map { seed ->
                     async(Dispatchers.IO) {
-                        runCatching { withTimeoutOrNull(10_000L) { youtube.related(seed) }.orEmpty() }
+                        val tracks = runCatching { withTimeoutOrNull(8_000L) { youtube.related(seed) }.orEmpty() }
                             .getOrDefault(emptyList())
+                        tracks.mapIndexed { idx, track ->
+                            GraphCandidate(
+                                track = track,
+                                source = RecommendationSource.YouTubeRadio,
+                                edgeWeight = (1.0 - idx * 0.06).coerceAtLeast(0.25),
+                                seedLabel = seed.title,
+                            )
+                        }
                     }
-                }.awaitAll()
-            }
-            val graphTracks = buildList {
-                for (i in 0 until (graphLists.maxOfOrNull { it.size } ?: 0)) {
-                    for (list in graphLists) list.getOrNull(i)?.let(this::add)
                 }
-            }.distinctBy { it.provider to it.id }
+                val spotJob = async(Dispatchers.IO) {
+                    if (primaryArtist == null) null else {
+                        val key = RecommendationEngine.primaryArtistKey(primaryArtist)
+                        graphCache.getNeighborhood(key)
+                            ?: spotify.artistNeighborhood(primaryArtist)?.also { fetched ->
+                                graphCache.putNeighborhood(key, fetched)
+                            }
+                    }
+                }
+                radioJobs.awaitAll().flatten() to spotJob.await()
+            }
 
-            val fallbackQueries = if (explicitStyle != null || graphTracks.size < 8) querySeeds else emptyList()
-            val queryLoaded = if (fallbackQueries.isNotEmpty()) {
-                coroutineScope {
-                    fallbackQueries.map { query ->
+            // Collect offline local co-occurrence edges + cached ListenBrainz Labs edges + Spotify related artists.
+            val allEdges = ArrayList<ArtistEdge>()
+            val snapshotForGraph = listening.value
+            allEdges += withContext(Dispatchers.Default) {
+                LocalCooccurrenceGraph.edgesForArtists(
+                    seedArtists = seedArtists,
+                    listening = snapshotForGraph,
+                    recentEvents = recentEvents,
+                    limit = 10,
+                )
+            }
+            if (spotifyNeighborhood != null && primaryArtist != null) {
+                spotifyNeighborhood.relatedArtists.forEachIndexed { idx, relatedName ->
+                    allEdges += ArtistEdge(
+                        targetName = relatedName,
+                        source = RecommendationSource.SpotifyRelated,
+                        weight = (1.0 - idx * 0.08).coerceAtLeast(0.35),
+                        seedArtist = primaryArtist,
+                    )
+                }
+            }
+            for (artist in seedArtists) {
+                val key = RecommendationEngine.primaryArtistKey(artist)
+                graphCache.getSimilarEdges(key)?.let { cached -> allEdges += cached }
+            }
+
+            val seedKeys = seedArtists.mapTo(HashSet()) { RecommendationEngine.primaryArtistKey(it) }
+            val consensus = RecommendationEngine.buildConsensusEdges(
+                edges = allEdges,
+                excludeArtistKeys = seedKeys,
+                limit = 10,
+            )
+            val consensusByArtist = consensus.associateBy { it.targetKey }
+
+            val candidatePool = ArrayList<GraphCandidate>(48)
+            for (c in ytGraphCandidates) {
+                val edge = consensusByArtist[RecommendationEngine.primaryArtistKey(c.track.artist.name)]
+                candidatePool += if (edge != null) c.copy(sourceCount = edge.sourceCount + 1) else c
+            }
+            if (spotifyNeighborhood != null && primaryArtist != null) {
+                spotifyNeighborhood.topTracks.forEachIndexed { idx, track ->
+                    candidatePool += GraphCandidate(
+                        track = track,
+                        source = RecommendationSource.SpotifyRelated,
+                        edgeWeight = (0.95 - idx * 0.06).coerceAtLeast(0.35),
+                        seedLabel = primaryArtist,
+                    )
+                }
+            }
+
+            // Fill with at most 2 high-consensus unseen artist queries (or style/seed queries) only when sparse.
+            val extraTargets = if (explicitStyle != null || candidatePool.size < 16) {
+                val consensusQueries = consensus.take(2).map { edge -> edge to "${edge.displayName} songs" }
+                val fallbackQueries = if (consensusQueries.isEmpty() || explicitStyle != null) {
+                    querySeeds.take(2).map { q -> null to q }
+                } else emptyList()
+                (consensusQueries + fallbackQueries).distinctBy { it.second.lowercase() }.take(2)
+            } else emptyList()
+
+            var loadNotice: String? = null
+            if (extraTargets.isNotEmpty()) {
+                val loaded = coroutineScope {
+                    extraTargets.map { (edge, query) ->
                         async(Dispatchers.IO) {
-                            withTimeoutOrNull(12_000L) { catalogue.load(query) } ?: Feed(query)
+                            edge to (withTimeoutOrNull(10_000L) { catalogue.load(query) } ?: Feed(query))
                         }
                     }.awaitAll()
                 }
-            } else emptyList()
-            val queryTracks = buildList {
-                val lists = queryLoaded.map { it.tracks }
-                for (i in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
-                    for (list in lists) list.getOrNull(i)?.let(this::add)
+                loadNotice = loaded.mapNotNull { it.second.notice }.distinct().joinToString(" ").ifBlank { null }
+                for ((edge, feed) in loaded) {
+                    feed.tracks.forEachIndexed { idx, track ->
+                        val decay = (1.0 - idx * 0.05).coerceAtLeast(0.3)
+                        candidatePool += if (edge != null) {
+                            GraphCandidate(
+                                track = track,
+                                source = edge.bestSource,
+                                edgeWeight = (edge.weight * decay).coerceIn(0.2, 1.0),
+                                seedLabel = edge.seedArtist,
+                                sourceCount = edge.sourceCount,
+                            )
+                        } else {
+                            GraphCandidate(
+                                track = track,
+                                source = RecommendationSource.SearchFallback,
+                                edgeWeight = 0.35 * decay,
+                            )
+                        }
+                    }
                 }
             }
 
-            val merged = (graphTracks + queryTracks).distinctBy { it.provider to it.id }
-            val ranked = RecommendationEngine.rank(
-                candidates = merged,
+            val ranked = RecommendationEngine.rankGraphCandidates(
+                candidates = candidatePool,
                 listening = listening.value,
                 topArtists = stats.topArtists,
                 topTracks = stats.topTracks,
@@ -1214,18 +1314,50 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 limit = 16,
                 maxPerArtist = 2,
             )
-            val notice = queryLoaded.mapNotNull { it.notice }.distinct().joinToString(" ")
-                .ifBlank { null }
-                .takeIf { ranked.isEmpty() }
+            val notice = loadNotice.takeIf { ranked.isEmpty() }
             picksRefreshedAtMs = System.currentTimeMillis()
             completedSincePicksRefresh = 0
+            pickReasons.value = ranked
             picks.value = Feed(
                 query = primary,
                 heading = heading,
-                tracks = ranked,
+                tracks = ranked.map { it.track },
                 notice = notice,
                 loading = false,
             )
+
+            // Non-blocking background warm-up: resolve at most 1 uncached seed artist via Wikidata P434 -> ListenBrainz Labs.
+            if (!listening.value.pauseHistory) {
+                warmGraphEdgesInBackground(seedArtists)
+            }
+        }
+    }
+
+    private fun warmGraphEdgesInBackground(seedArtists: List<String>) {
+        if (warmGraphJob?.isActive == true) return
+        val target = seedArtists.firstOrNull { name ->
+            val key = RecommendationEngine.primaryArtistKey(name)
+            if (key.isEmpty()) return@firstOrNull false
+            val cachedMbid = graphCache.getMbid(key)
+            if (cachedMbid != null && cachedMbid.mbid == null) return@firstOrNull false
+            graphCache.getSimilarEdges(key) == null
+        } ?: return
+        val key = RecommendationEngine.primaryArtistKey(target)
+        warmGraphJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cachedMbid = graphCache.getMbid(key)
+                val mbid = if (cachedMbid != null) cachedMbid.mbid else {
+                    wikidataClient.resolveArtistMbid(target).also { resolved ->
+                        graphCache.putMbid(key, resolved)
+                    }
+                } ?: return@launch
+                val edges = lbLabsClient.similarArtists(mbid, target, limit = 20)
+                // Cache empty lists too so artists with no LB Labs data don't starve later seeds.
+                graphCache.putSimilarEdges(key, edges)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -1483,7 +1615,78 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         discovery.search("")
         observeNowPlaying()
+        observeAutoplay()
         reloadAuth()
+    }
+
+    private fun observeAutoplay() {
+        viewModelScope.launch {
+            engine.state.collect { state ->
+                val req = autoplay.maybeRequest(state, listening.value) ?: return@collect
+                autoplayJob?.cancel()
+                autoplayJob = launch {
+                    try {
+                        val seed = req.seedTrack
+                        val recentEvents = withContext(Dispatchers.IO) {
+                            val skipSinceMs = System.currentTimeMillis() - RecommendationEngine.WEEK_MS
+                            runCatching {
+                                historyStore.recentHistoryForRanking(
+                                    skipSinceMs = skipSinceMs,
+                                    positiveLimit = 200L,
+                                    skipLimit = 200L,
+                                )
+                            }.getOrDefault(emptyList())
+                        }
+                        val rawCandidates = withContext(Dispatchers.IO) {
+                            when (seed.provider) {
+                                youtube.name -> {
+                                    val page = youtube.radio(seed, autoplay.continuationFor(seed))
+                                    autoplay.saveContinuation(seed, page.continuation)
+                                    page.tracks
+                                }
+                                spotify.name -> {
+                                    val matched = spotify.matchedYouTubeId(seed)
+                                    if (matched != null) {
+                                        val ytSeed = seed.copy(provider = youtube.name, id = matched)
+                                        youtube.radio(ytSeed).tracks
+                                    } else {
+                                        val key = RecommendationEngine.primaryArtistKey(seed.artist.name)
+                                        val hood = graphCache.getNeighborhood(key)
+                                            ?: spotify.artistNeighborhood(seed.artist.name)?.also {
+                                                graphCache.putNeighborhood(key, it)
+                                            }
+                                        hood?.topTracks.orEmpty()
+                                    }
+                                }
+                                else -> {
+                                    val relatedArtist = LocalCooccurrenceGraph
+                                        .relatedArtistsForTrack(seed, listening.value, recentEvents, limit = 1)
+                                        .firstOrNull()
+                                        ?: seed.artist.name.takeIf { RecommendationEngine.isHideableArtist(it) }
+                                    if (relatedArtist != null) {
+                                        withTimeoutOrNull(8_000L) { catalogue.load("$relatedArtist songs") }?.tracks.orEmpty()
+                                    } else emptyList()
+                                }
+                            }
+                        }
+                        val accepted = autoplay.acceptResults(
+                            request = req,
+                            currentPlayback = engine.state.value,
+                            candidates = rawCandidates,
+                            listening = listening.value,
+                            recentEvents = recentEvents,
+                            nowMs = System.currentTimeMillis(),
+                        )
+                        for (track in accepted) engine.append(track)
+                    } catch (cancel: CancellationException) {
+                        autoplay.onRequestFailed(req)
+                        throw cancel
+                    } catch (_: Exception) {
+                        autoplay.onRequestFailed(req)
+                    }
+                }
+            }
+        }
     }
 
     private fun observeNowPlaying() {
@@ -1704,6 +1907,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     override fun onCleared() {
         moodJob?.cancel()
         mixesJob?.cancel()
+        warmGraphJob?.cancel()
+        autoplayJob?.cancel()
         videoDeck.release()
         spotifyLoginJob?.cancel()
         pendingSpotifyCode?.cancel()

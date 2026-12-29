@@ -104,6 +104,9 @@ class AuraApp : Application() {
                 single { LyricsDiskCache(app.cacheDir.resolve("lyrics_cache.json")) }
                 single { LyricsClient(get(), System::currentTimeMillis, get<LyricsDiskCache>()) }
                 single { HomeFeedCache(app.filesDir.resolve("home_cache.json")) }
+                single { GraphCache(app.cacheDir.resolve("graph_cache.json")) }
+                single { WikidataMbidClient(get()) }
+                single { ListenBrainzLabsClient(get()) }
                 single { KeystoreCipher() }
                 single { AuthStore(app.filesDir.resolve("auth_session.bin"), get<KeystoreCipher>()) }
                 single { ScrobbleAuthStore(app.filesDir.resolve("scrobble_session.bin"), get<KeystoreCipher>()) }

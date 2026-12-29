@@ -1,5 +1,6 @@
 package org.aura.core
 
+import kotlin.math.exp
 import kotlin.math.ln
 
 enum class DayPeriod(val label: String) {
@@ -549,6 +550,228 @@ object RecommendationEngine {
         return chosen
     }
 
+    private const val MAX_SATURATED_AFFINITY = 4.5
+    private const val AFFINITY_SATURATION_SCALE = 4.0
+    private const val CONSENSUS_BONUS = 0.8
+
+    /**
+     * Merges artist similarity edges from multiple independent graphs (Local, Spotify, ListenBrainz).
+     * Artists endorsed by 2+ independent sources receive a consensus boost so single-source hub
+     * noise (e.g. generic mega-stars) ranks below true stylistic neighbors.
+     */
+    fun buildConsensusEdges(
+        edges: List<ArtistEdge>,
+        excludeArtistKeys: Set<String> = emptySet(),
+        limit: Int = 16,
+    ): List<ConsensusEdge> {
+        data class Acc(
+            var displayName: String,
+            val sources: MutableSet<RecommendationSource> = LinkedHashSet(),
+            var bestSource: RecommendationSource,
+            var bestWeight: Double = 0.0,
+            var sumWeight: Double = 0.0,
+            var seedArtist: String,
+        )
+        val buckets = LinkedHashMap<String, Acc>()
+        for (edge in edges) {
+            val key = primaryArtistKey(edge.targetName)
+            if (key.isEmpty() || key in excludeArtistKeys) continue
+            val clamped = edge.weight.coerceIn(0.0, 1.0)
+            val existing = buckets[key]
+            if (existing == null) {
+                buckets[key] = Acc(
+                    displayName = edge.targetName.trim(),
+                    sources = linkedSetOf(edge.source),
+                    bestSource = edge.source,
+                    bestWeight = clamped,
+                    sumWeight = clamped,
+                    seedArtist = edge.seedArtist,
+                )
+            } else {
+                existing.sources += edge.source
+                existing.sumWeight += clamped
+                if (clamped * edge.source.prior > existing.bestWeight * existing.bestSource.prior) {
+                    existing.bestSource = edge.source
+                    existing.bestWeight = clamped
+                    existing.seedArtist = edge.seedArtist
+                }
+            }
+        }
+        return buckets.entries
+            .map { (key, acc) ->
+                val count = acc.sources.size
+                val avgWeight = (acc.sumWeight / count.toDouble()).coerceIn(0.0, 1.0)
+                val boosted = (avgWeight + if (count >= 2) 0.25 else 0.0).coerceIn(0.0, 1.0)
+                ConsensusEdge(
+                    targetKey = key,
+                    displayName = acc.displayName,
+                    weight = boosted,
+                    sourceCount = count,
+                    bestSource = acc.bestSource,
+                    seedArtist = acc.seedArtist,
+                )
+            }
+            .sortedWith(
+                compareByDescending<ConsensusEdge> { it.sourceCount >= 2 }
+                    .thenByDescending { it.weight * it.bestSource.prior }
+                    .thenBy { it.targetKey }
+            )
+            .take(limit)
+    }
+
+    /**
+     * Phase 2 graph-aware ranker with provenance reasons.
+     *
+     * Fixes Phase 1's echo-chamber limitation by:
+     * 1. Soft-saturating artist affinity (`4.5 * (1 - exp(-raw / 4.0))`) so repeat plays
+     *    cannot crush strong unseen discoveries.
+     * 2. Scoring graph edges (`edgeWeight * source.prior`) + multi-source consensus (`+0.8`).
+     * 3. Keeping discovery balance by reserving up to ~half of picks for unseen artists when
+     *    high-quality graph discoveries are available.
+     * Strictly preserves `Availability.Stream` and all Phase 1 skip/hidden/diversity rules.
+     */
+    fun rankGraphCandidates(
+        candidates: List<GraphCandidate>,
+        listening: Listening,
+        topArtists: List<RankedArtist> = emptyList(),
+        topTracks: List<RankedTrack> = emptyList(),
+        forgotten: List<Track> = emptyList(),
+        recentEvents: List<PlayRecord> = emptyList(),
+        nowMs: Long? = null,
+        limit: Int = 16,
+        maxPerArtist: Int = 2,
+    ): List<RankedRecommendation> {
+        val (profile, _) = buildProfile(listening, topArtists, topTracks, forgotten, recentEvents, nowMs)
+        val filtered = candidates.filter { it.track.availability == Availability.Stream && !listening.isHidden(it.track) }
+        if (filtered.isEmpty()) return emptyList()
+
+        // Collapse duplicate recordings while preserving the strongest source & combined sourceCount.
+        val byTrack = LinkedHashMap<Pair<String, String>, GraphCandidate>()
+        val sourceSets = HashMap<Pair<String, String>, MutableSet<RecommendationSource>>()
+        for (c in filtered) {
+            val idKey = c.track.provider to c.track.id
+            val seen = sourceSets.getOrPut(idKey) { LinkedHashSet() }
+            seen += c.source
+            val existing = byTrack[idKey]
+            if (existing == null || c.edgeWeight * c.source.prior > existing.edgeWeight * existing.source.prior) {
+                byTrack[idKey] = c.copy(sourceCount = maxOf(c.sourceCount, seen.size))
+            } else {
+                byTrack[idKey] = existing.copy(sourceCount = maxOf(existing.sourceCount, seen.size))
+            }
+        }
+        // Collapse cross-provider duplicate title+primaryArtist entries the same way so stronger provenance is kept.
+        val byTitle = LinkedHashMap<Pair<String, String>, GraphCandidate>()
+        val titleSourceSets = HashMap<Pair<String, String>, MutableSet<RecommendationSource>>()
+        for ((idKey, c) in byTrack) {
+            val titleKey = normalizeSongKey(c.track.title) to primaryArtistKey(c.track.artist.name)
+            val seen = titleSourceSets.getOrPut(titleKey) { LinkedHashSet() }
+            seen.addAll(sourceSets[idKey].orEmpty())
+            seen += c.source
+            val existing = byTitle[titleKey]
+            val combinedSources = maxOf(c.sourceCount, existing?.sourceCount ?: 0, seen.size)
+            if (existing == null || c.edgeWeight * c.source.prior > existing.edgeWeight * existing.source.prior) {
+                byTitle[titleKey] = c.copy(sourceCount = combinedSources)
+            } else {
+                byTitle[titleKey] = existing.copy(sourceCount = combinedSources)
+            }
+        }
+        val pool = byTitle.values.toList()
+        if (pool.isEmpty()) return emptyList()
+
+        data class ScoredItem(val candidate: GraphCandidate, val score: Double, val order: Int, val isUnseenArtist: Boolean)
+
+        val scored = pool.mapIndexed { index, c ->
+            val track = c.track
+            val key = trackKey(track)
+            val rawAffinity = profile.scoreArtist(track.artist.name)
+            val saturatedAffinity = if (rawAffinity > 0.0) {
+                MAX_SATURATED_AFFINITY * (1.0 - exp(-rawAffinity / AFFINITY_SATURATION_SCALE))
+            } else 0.0
+            val graphScore = c.edgeWeight.coerceIn(0.0, 1.0) * c.source.prior
+            val consensusBonus = if (c.sourceCount >= 2) CONSENSUS_BONUS else 0.0
+            val recentPos = profile.recentTrackKeys[key]
+            val freshnessPenalty = when {
+                recentPos == null -> 0.0
+                recentPos < 5 -> -3.8
+                recentPos < 12 -> -2.2
+                else -> -1.2
+            }
+            val alreadyFavouritePenalty = if (key in profile.favouriteTrackKeys && rawAffinity > 0.0) -0.6 else 0.0
+            val forgottenTrackBoost = if (key in profile.forgottenTrackKeys) 1.2 else 0.0
+            val forgottenArtistBoost = if (splitArtistTokens(track.artist.name).any { it in profile.forgottenArtists }) 0.8 else 0.0
+            val replayBoost = if (key in profile.replayTrackKeys && (recentPos == null || recentPos >= 5)) 0.75 else 0.0
+            val skipPenalty = (profile.skipTrackPenalties[key] ?: 0.0) + profile.artistSkipPenalty(track.artist.name)
+            val searchBoost = if (
+                profile.searchHints.any { hint ->
+                    val primary = primaryArtistKey(track.artist.name)
+                    primary.isNotEmpty() && (primary == hint || (hint.length >= 4 && primary.contains(hint)))
+                }
+            ) 0.45 else 0.0
+
+            val total = saturatedAffinity + graphScore + consensusBonus + freshnessPenalty +
+                alreadyFavouritePenalty + forgottenTrackBoost + forgottenArtistBoost +
+                replayBoost + searchBoost + qualityScore(track) - skipPenalty
+            val isUnseen = rawAffinity <= 0.0
+            ScoredItem(c, total, index, isUnseen)
+        }
+
+        val remaining = scored.toMutableList()
+        val chosen = ArrayList<RankedRecommendation>(minOf(limit, remaining.size))
+        val artistCounts = HashMap<String, Int>()
+        val overflow = ArrayList<ScoredItem>()
+        val familiarSoftCap = if (profile.hasTaste && remaining.any { it.isUnseenArtist }) maxOf(2, (limit + 1) / 2) else limit
+        var familiarChosen = 0
+
+        fun reasonFor(item: ScoredItem): String {
+            val c = item.candidate
+            val key = trackKey(c.track)
+            return when {
+                key in profile.forgottenTrackKeys -> "Forgotten favourite"
+                c.sourceCount >= 2 && !c.seedLabel.isNullOrBlank() -> "Matches ${c.seedLabel} · ${c.sourceCount} graphs"
+                !c.seedLabel.isNullOrBlank() -> "${c.source.label} · ${c.seedLabel}"
+                else -> c.source.label
+            }
+        }
+
+        while (chosen.size < limit && remaining.isNotEmpty()) {
+            var bestIdx = 0
+            var bestScore = Double.NEGATIVE_INFINITY
+            var bestOrder = Int.MAX_VALUE
+            val hasUnseenLeft = remaining.any { it.isUnseenArtist && it.score > 0.0 }
+            for (i in remaining.indices) {
+                val item = remaining[i]
+                val primary = primaryArtistKey(item.candidate.track.artist.name)
+                val repeatCount = artistCounts[primary] ?: 0
+                val diversityPenalty = repeatCount * 1.8
+                val balancePenalty = if (!item.isUnseenArtist && familiarChosen >= familiarSoftCap && hasUnseenLeft) 2.2 else 0.0
+                val adjusted = item.score - diversityPenalty - balancePenalty
+                if (adjusted > bestScore || (adjusted == bestScore && item.order < bestOrder)) {
+                    bestScore = adjusted
+                    bestOrder = item.order
+                    bestIdx = i
+                }
+            }
+            val picked = remaining.removeAt(bestIdx)
+            val primary = primaryArtistKey(picked.candidate.track.artist.name)
+            val count = artistCounts[primary] ?: 0
+            if (primary.isNotEmpty() && count >= maxPerArtist && remaining.isNotEmpty()) {
+                overflow += picked
+            } else {
+                chosen += RankedRecommendation(picked.candidate.track, picked.score, picked.candidate.source, reasonFor(picked))
+                if (primary.isNotEmpty()) artistCounts[primary] = count + 1
+                if (!picked.isUnseenArtist) familiarChosen++
+            }
+        }
+        if (chosen.size < limit && overflow.isNotEmpty()) {
+            overflow.sortWith(compareByDescending<ScoredItem> { it.score }.thenBy { it.order })
+            for (item in overflow) {
+                if (chosen.size >= limit) break
+                chosen += RankedRecommendation(item.candidate.track, item.score, item.candidate.source, reasonFor(item))
+            }
+        }
+        return chosen
+    }
+
     /** Picks up to [limit] clean, distinct-artist Spotlight hero tracks. */
     fun pickSpotlight(
         tracks: List<Track>,
@@ -615,7 +838,7 @@ object RecommendationEngine {
     internal fun splitArtistTokens(raw: String): List<String> =
         splitArtistSegments(raw).map(::normalizeArtistKey).filter { it.length >= 2 && it !in JUNK_ARTISTS }
 
-    internal fun primaryArtistKey(raw: String): String =
+    fun primaryArtistKey(raw: String): String =
         splitArtistTokens(raw).firstOrNull().orEmpty()
 
     internal fun normalizeArtistKey(raw: String): String =

@@ -144,4 +144,95 @@ class RecommendationEvalTest {
             )
         )
     }
+
+    @Test fun phase2GraphDiscoveryBreaksEchoChamberAndRewardsConsensus() {
+        val now = 150L * 24L * 60L * 60L * 1000L
+        val hour = 60L * 60L * 1000L
+
+        // Heavy listener with high raw affinity for Tame Impala (would reach >10 raw weight in Phase 1).
+        val heavyEvents = (1..12).map { i ->
+            PlayRecord(
+                song("ti$i", "Tame Impala"),
+                now - i * hour,
+                190_000L,
+                outcome = ListenOutcome.Complete,
+                isReplay = i <= 2,
+            )
+        }
+        val listening = Listening(
+            favourites = (1..4).map { song("fav$it", "Tame Impala") },
+        )
+
+        // Build consensus edges: MGMT endorsed by 2 graphs, Linkin Park is single-source hub noise.
+        val consensus = RecommendationEngine.buildConsensusEdges(
+            edges = listOf(
+                ArtistEdge("MGMT", RecommendationSource.SpotifyRelated, 0.9, "Tame Impala"),
+                ArtistEdge("MGMT", RecommendationSource.ListenBrainzSimilar, 0.85, "Tame Impala"),
+                ArtistEdge("Linkin Park", RecommendationSource.ListenBrainzSimilar, 0.45, "Tame Impala"),
+            ),
+            excludeArtistKeys = setOf("tame impala"),
+        )
+        assertEquals("MGMT", consensus.first().displayName)
+        assertEquals(2, consensus.first().sourceCount)
+
+        val candidates = listOf(
+            song("new_mgmt", "MGMT"),
+            song("new_lp", "Linkin Park"),
+            song("new_neutral", "Random Pop"),
+            song("ti_extra1", "Tame Impala"),
+            song("ti_extra2", "Tame Impala"),
+            song("ti_extra3", "Tame Impala"),
+            song("new_yt", "Unknown Mortal Orchestra"),
+        )
+        val graphPool = listOf(
+            GraphCandidate(candidates[0], RecommendationSource.SpotifyRelated, edgeWeight = 0.95, seedLabel = "Tame Impala", sourceCount = 2),
+            GraphCandidate(candidates[1], RecommendationSource.ListenBrainzSimilar, edgeWeight = 0.45, seedLabel = "Tame Impala", sourceCount = 1),
+            GraphCandidate(candidates[2], RecommendationSource.SearchFallback, edgeWeight = 0.25, sourceCount = 1),
+            GraphCandidate(candidates[3], RecommendationSource.SearchFallback, edgeWeight = 0.3, sourceCount = 1),
+            GraphCandidate(candidates[4], RecommendationSource.SearchFallback, edgeWeight = 0.3, sourceCount = 1),
+            GraphCandidate(candidates[5], RecommendationSource.SearchFallback, edgeWeight = 0.3, sourceCount = 1),
+            GraphCandidate(candidates[6], RecommendationSource.YouTubeRadio, edgeWeight = 0.92, seedLabel = "Tame Impala", sourceCount = 1),
+        )
+
+        val ranked = RecommendationEngine.rankGraphCandidates(
+            candidates = graphPool,
+            listening = listening,
+            recentEvents = heavyEvents,
+            nowMs = now,
+            limit = 6,
+            maxPerArtist = 2,
+        )
+        val ids = ranked.map { it.track.id }
+        val mgmtIdx = ids.indexOf("new_mgmt")
+        val lpIdx = ids.indexOf("new_lp")
+        val neutralIdx = ids.indexOf("new_neutral")
+        val unseenInTop5 = ranked.take(5).count { RecommendationEngine.primaryArtistKey(it.track.artist.name) != "tame impala" }
+
+        assertTrue(mgmtIdx in 0..2, "Consensus unseen neighbor MGMT should reach top 3, got index $mgmtIdx ($ids)")
+        assertTrue(mgmtIdx < lpIdx, "2-source consensus MGMT should beat single-source hub noise Linkin Park")
+        assertTrue(lpIdx < neutralIdx, "Graph neighbor should beat unlinked neutral track")
+        assertTrue(unseenInTop5 >= 3, "Discovery balance must keep >=3 unseen tracks in top 5, got $unseenInTop5")
+        assertTrue(ranked.first { it.track.id == "new_mgmt" }.reason.contains("2 graphs"))
+
+        println("PHASE2_EVAL top=${ids.joinToString(",")} unseenInTop5=$unseenInTop5 mgmtReason='${ranked[mgmtIdx].reason}'")
+    }
+
+    @Test fun rankGraphCandidatesKeepsStrongerProvenanceOnDuplicateTitles() {
+        val weak = Track("yt_weak", "YouTube", "Electric Feel", Artist("MGMT"), artwork = "https://art/w", durationMs = 220_000L, availability = Availability.Stream)
+        val strong = Track("yt_strong", "YouTube", "Electric Feel (Official)", Artist("MGMT"), artwork = "https://art/s", durationMs = 220_000L, availability = Availability.Stream)
+
+        val ranked = RecommendationEngine.rankGraphCandidates(
+            candidates = listOf(
+                GraphCandidate(weak, RecommendationSource.SearchFallback, edgeWeight = 0.25, sourceCount = 1),
+                GraphCandidate(strong, RecommendationSource.SpotifyRelated, edgeWeight = 0.95, seedLabel = "Tame Impala", sourceCount = 1),
+            ),
+            listening = Listening(),
+            limit = 5,
+        )
+
+        val winner = ranked.single()
+        assertEquals("yt_strong", winner.track.id)
+        assertEquals(RecommendationSource.SpotifyRelated, winner.source)
+        assertTrue(winner.reason.contains("2 graphs"), "Expected combined sourceCount=2 in reason, got '${winner.reason}'")
+    }
 }

@@ -54,6 +54,7 @@ Orphic pairs a minimalist, retro-pixel identity (**Pixelify Sans** and **Outfit*
 ## Privacy
 
 - Search queries go only to the selected catalogue providers (YouTube / Spotify), and lyric lookups go to LRCLIB.
+- When **Pause history** is off, recommendation graph warm-up sends seed artist names to `www.wikidata.org` and artist MBIDs (no user data) to `labs.api.listenbrainz.org` to fetch similar-artist metadata.
 - First-launch listener count sync via Firebase is **optional** (toggleable before continuing): when enabled, only your entered name, optional nickname, anonymous install ID, app version, and last-open timestamp are written. Your music library and play history are never uploaded.
 
 ---

@@ -105,6 +105,7 @@ data class Listening(
     val eqBands: List<Int> = EqPreset.Flat.bands,
     val bassBoost: Int = 0,
     val mediaCacheEnabled: Boolean = true,
+    val autoplayEnabled: Boolean = true,
     val listenBrainzEnabled: Boolean = false,
     val pauseHistory: Boolean = false,
     // Missing on legacy profiles. Only a new store explicitly opts into first-run setup.

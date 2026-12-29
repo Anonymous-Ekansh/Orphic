@@ -1485,6 +1485,14 @@ private class QueuePreview(tracks: List<Track>) {
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(loudnessNormalization = v) } },
                     )
+                    SettingsSwitchRow(
+                        icon = Glyph.Spark,
+                        title = "Autoplay similar songs",
+                        subtitle = "Queue related tracks when playback nears the end.",
+                        checked = s.autoplayEnabled,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(autoplayEnabled = v) } },
+                    )
                     SettingsValueRow(
                         icon = Glyph.Timer,
                         title = "Sleep timer",
