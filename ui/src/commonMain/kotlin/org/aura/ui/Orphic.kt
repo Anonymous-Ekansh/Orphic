@@ -46,7 +46,9 @@ internal class Actions(
     val shareLyricCard: (Track, String) -> Unit,
     val downloadState: (Track) -> DownloadState = { DownloadState.Idle },
     val downloadStates: Map<String, DownloadState> = emptyMap(),
+    val playlistDownloads: Map<String, PlaylistDownloadProgress> = emptyMap(),
     val downloadTrack: (Track) -> Unit = {},
+    val downloadPlaylist: (Playlist) -> Unit = {},
     val removeDownload: (Track) -> Unit = {},
     val clearDownloadError: (String) -> Unit = {},
     val options: (Track, Pair<Playlist, Int>?) -> Unit,
@@ -141,8 +143,10 @@ fun Orphic(
     downloadsLabel: String = "",
     clearDownloads: () -> Unit = {},
     downloadStates: Map<String, DownloadState> = emptyMap(),
+    playlistDownloads: Map<String, PlaylistDownloadProgress> = emptyMap(),
     isTrackDownloaded: (Track) -> Boolean = { it.isDownloadedLocal() },
     onDownloadTrack: (Track) -> Unit = {},
+    onDownloadPlaylist: (Playlist) -> Unit = {},
     onRemoveDownload: (Track) -> Unit = {},
     onClearDownloadError: (String) -> Unit = {},
     listenBrainzUser: String? = null,
@@ -196,7 +200,7 @@ fun Orphic(
     val screens = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard, downloadStates, onDownloadTrack, onRemoveDownload) {
+    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard, downloadStates, playlistDownloads, onDownloadTrack, onDownloadPlaylist, onRemoveDownload) {
         Actions(
             listening, change, engine, sleepTimer, setSleepTimer,
             openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard,
@@ -204,7 +208,9 @@ fun Orphic(
                 downloadStates[downloadKey(track)] ?: if (isTrackDownloaded(track)) DownloadState.Completed else DownloadState.Idle
             },
             downloadStates = downloadStates,
+            playlistDownloads = playlistDownloads,
             downloadTrack = onDownloadTrack,
+            downloadPlaylist = onDownloadPlaylist,
             removeDownload = onRemoveDownload,
             clearDownloadError = onClearDownloadError,
         ) { track, from ->

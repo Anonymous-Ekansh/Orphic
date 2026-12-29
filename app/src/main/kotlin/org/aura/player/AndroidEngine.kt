@@ -149,6 +149,28 @@ class AndroidEngine(
         }
     }
 
+    override fun playShuffled(playlist: Playlist) {
+        val start = playlist.randomPlayableStart(sources) ?: return
+        startShuffled(playlist, start)
+    }
+
+    private fun startShuffled(playlist: Playlist, start: Track) {
+        if (player == null) {
+            pending.clear()
+            pending.addLast { startShuffled(playlist, start) }
+            return
+        }
+        val position = playlist.tracks.indexOf(start)
+        if (position < 0) return
+        val queue = playlist.resolveQueue(sources, start, position) ?: return
+        player?.apply {
+            setMediaItems(queue.items.map(::item), queue.startIndex, 0)
+            shuffleModeEnabled = true
+            prepare()
+            play()
+        }
+    }
+
     override fun append(track: Track) {
         if (player == null) {
             pending.addLast { append(track) }

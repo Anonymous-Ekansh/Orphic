@@ -1,6 +1,7 @@
 package org.aura.core
 
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.random.Random
 
 @kotlinx.serialization.Serializable
 data class Artist(val name: String)
@@ -92,6 +93,10 @@ fun Playlist.resolveQueue(providers: Map<String, MusicProvider>, start: Track, p
     return PlayQueue(entries, index)
 }
 
+/** Picks one playable track without changing the playlist order. */
+fun Playlist.randomPlayableStart(providers: Map<String, MusicProvider>, random: Random = Random.Default): Track? =
+    tracks.filter { it.isPlayableWith(providers) }.randomOrNull(random)
+
 enum class Repeat { Off, All, One }
 
 data class AudioSignal(
@@ -158,6 +163,15 @@ data class Playback(
 interface AudioEngine {
     val state: StateFlow<Playback>
     fun play(playlist: Playlist, start: Track, position: Int = playlist.tracks.indexOf(start))
+
+    /** Starts [playlist] from a random playable track and lets the engine shuffle the rest. */
+    fun playShuffled(playlist: Playlist) {
+        val playable = playlist.tracks.filter { it.hasPlaybackSource() }
+        if (playable.isEmpty()) return
+        val shuffled = playable.shuffled()
+        play(playlist.copy(tracks = shuffled), shuffled.first())
+    }
+
     fun append(track: Track)
     fun next()
     fun previous()
@@ -182,6 +196,15 @@ sealed interface DownloadState {
     data class Downloading(val progress: Int, val title: String = "", val artist: String = "") : DownloadState
     data object Completed : DownloadState
     data class Failed(val message: String, val title: String = "") : DownloadState
+}
+
+data class PlaylistDownloadProgress(
+    val total: Int,
+    val completed: Int = 0,
+    val failed: Int = 0,
+    val currentTitle: String? = null,
+) {
+    val finished: Int get() = completed + failed
 }
 
 fun downloadKey(track: Track): String = "${track.provider}:${track.id}"
