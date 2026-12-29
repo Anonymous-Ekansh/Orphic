@@ -240,8 +240,8 @@ internal object SpotifyTrackMetadataParser {
             album = albumName?.let { Album(it, artwork) },
             durationMs = durationMs,
             artwork = artwork,
-            availability = Availability.Stream,
-            credit = Credit("https://open.spotify.com/track/$id", "via YouTube"),
+            availability = Availability.MetadataOnly,
+            credit = Credit("https://open.spotify.com/track/$id"),
         )
     }
 }
@@ -568,10 +568,9 @@ class SpotifyConnectClient(
         val active = ensureFresh(session)
         val cToken = clientToken(active.deviceId)
 
-        val orderedUris = LinkedHashSet<String>()
+        val orderedUris = mutableListOf<String>()
         var offset = 0
         for (pageIndex in 0 until 6) {
-            if (orderedUris.size >= PlaylistImportMerger.MAX_IMPORT_TRACKS) break
             val url = "${SPCLIENT_BASE}playlist/v2/playlist/$cleanId" +
                 "?decorate=$ROOTLIST_DECORATE&from=$offset&length=$PLAYLIST_PAGE_SIZE"
             val response = try {
@@ -599,9 +598,11 @@ class SpotifyConnectClient(
             val rawBytes = response.readRawBytes()
             val rawCount = WireDecoder(rawBytes).message(5)?.messages(3)?.size ?: 0
             val (uris, total) = SpotifyTrackMetadataParser.parsePlaylistTrackUris(rawBytes)
-            uris.forEach { if (orderedUris.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) orderedUris.add(it) }
+            orderedUris.addAll(uris)
+            if (orderedUris.size > PlaylistImportMerger.MAX_IMPORT_TRACKS) PlaylistImportMerger.incomplete()
             offset += rawCount
-            if (rawCount == 0 || offset >= total) break
+            if (offset >= total) break
+            if (rawCount == 0 || pageIndex == 5) PlaylistImportMerger.incomplete()
         }
 
         if (orderedUris.isEmpty()) {
@@ -610,7 +611,7 @@ class SpotifyConnectClient(
         }
 
         val hydrated = HashMap<String, Track>(orderedUris.size)
-        orderedUris.chunked(METADATA_BATCH_SIZE).forEach { batch ->
+        orderedUris.distinct().chunked(METADATA_BATCH_SIZE).forEach { batch ->
             val requestBody = SpotifyTrackMetadataParser.buildMetadataRequest(batch)
             val response = try {
                 http.post("${SPCLIENT_BASE}extended-metadata/v0/extended-metadata") {
@@ -637,7 +638,7 @@ class SpotifyConnectClient(
             hydrated.putAll(SpotifyTrackMetadataParser.parseExtendedMetadataTracks(response.readRawBytes()))
         }
 
-        val tracks = orderedUris.mapNotNull { hydrated[it] }
+        val tracks = orderedUris.map { hydrated[it] ?: PlaylistImportMerger.incomplete() }
         diagnostics?.invoke("stage=spotify_playlist_tracks count=${tracks.size}")
         return active to tracks
     }

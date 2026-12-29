@@ -136,13 +136,12 @@ internal object YouTubeLibraryParser {
     }
 
     fun parseTracksPage(root: JsonObject): Pair<List<Track>, String?> {
-        val found = LinkedHashMap<String, Track>()
+        val found = mutableListOf<Track>()
         fun visit(element: JsonElement) {
             when (element) {
                 is JsonObject -> {
                     (element["musicResponsiveListItemRenderer"] as? JsonObject)
-                        ?.let(::trackFromListItem)
-                        ?.let { found.putIfAbsent(it.id, it) }
+                        ?.let(::trackFromListItem)?.let(found::add)
                     element.values.forEach(::visit)
                 }
                 is JsonArray -> element.forEach(::visit)
@@ -151,7 +150,7 @@ internal object YouTubeLibraryParser {
         }
         visit(root)
         val continuation = (root["contents"] ?: root["continuationContents"])?.let(::findContinuation)
-        return found.values.toList() to continuation
+        return found.toList() to continuation
     }
 }
 
@@ -189,18 +188,20 @@ class YouTubeLibraryClient(
         val cleanId = playlistId.trim().removePrefix("VL")
         require(Regex("^[A-Za-z0-9_-]{2,80}$").matches(cleanId)) { "Invalid playlist ID" }
         val browseId = "VL$cleanId"
-        val collected = LinkedHashMap<String, Track>()
+        val collected = mutableListOf<Track>()
+        val seen = mutableSetOf<String>()
         var continuation: String? = null
         for (pageIndex in 0 until MAX_TRACK_PAGES) {
-            if (collected.size >= PlaylistImportMerger.MAX_IMPORT_TRACKS) break
             val root = browse(session, browseId = if (pageIndex == 0) browseId else null, continuation = continuation)
             val (tracks, next) = YouTubeLibraryParser.parseTracksPage(root)
-            tracks.forEach { if (collected.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) collected.putIfAbsent(it.id, it) }
-            if (next == null || next == continuation || tracks.isEmpty()) break
+            collected.addAll(tracks)
+            if (collected.size > PlaylistImportMerger.MAX_IMPORT_TRACKS || tracks.isEmpty() && pageIndex > 0) PlaylistImportMerger.incomplete()
+            if (next == null) break
+            if (!seen.add(next) || pageIndex == MAX_TRACK_PAGES - 1) PlaylistImportMerger.incomplete()
             continuation = next
         }
         diagnostics?.invoke("stage=ytm_playlist_tracks count=${collected.size}")
-        return collected.values.toList()
+        return collected.toList()
     }
 
     private suspend fun browse(

@@ -112,15 +112,12 @@ internal fun musicVideos(root: JsonObject): List<MusicVideoItem> = root.objects(
 
 internal fun matchOfficialVideo(source: Track, items: List<MusicVideoItem>): VideoLink? {
     if (source.durationMs <= 0) return null
-    val artists = splitArtists(source.artist.name)
-    return items.filter { it.type == OFFICIAL }.mapNotNull { item ->
-        val t = item.track
-        if (t.durationMs <= 0 || splitArtists(t.artist.name).none { it in artists }) return@mapNotNull null
-        val score = matchScore(source.title, source.artist.name, source.durationMs,
-            t.title, t.artist.name, t.durationMs) ?: return@mapNotNull null
-        if (score < 0.78) return@mapNotNull null
-        t.id to score
-    }.maxByOrNull { it.second }?.let { VideoLink(it.first) }
+    val official = items.filter { it.type == OFFICIAL }.map { it.track }
+    val id = selectBestVideoId(source, official) ?: return null
+    val chosen = official.first { it.id == id }
+    val score = matchScore(source.title, source.artist.name, source.durationMs,
+        chosen.title, chosen.artist.name, chosen.durationMs) ?: return null
+    return if (score >= 0.78) VideoLink(id) else null
 }
 
 private val mixTag = Regex("""\b(?:mash[\s-]?up|remix)\b""", RegexOption.IGNORE_CASE)

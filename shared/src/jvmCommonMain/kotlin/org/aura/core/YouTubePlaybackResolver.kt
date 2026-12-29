@@ -198,7 +198,7 @@ class YouTubePlaybackResolver(
                 throw ProviderFailureException(playabilityFailure)
             }
             val returnedId = (response["videoDetails"] as? JsonObject)?.let { InnerTubeJson.str(it, "videoId") }
-            if (returnedId != null && returnedId != videoId) {
+            if (returnedId != videoId) {
                 log("player_mismatch", videoId, label, failure = StreamFailure.Missing)
                 throw ProviderFailureException(StreamFailure.Missing)
             }

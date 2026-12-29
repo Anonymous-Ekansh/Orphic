@@ -2,34 +2,47 @@ package org.aura.core
 
 import android.content.Context
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.MemoryCacheSettings
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 
-/** One write per foreground visit. No read or list permissions are needed on the device. */
+/** Explicit opt-in only. Reading the bundled options does not start Auth or Firestore. */
 class FirebaseListeners(context: Context) {
-    private val configured = FirebaseApp.getApps(context).any { it.name == FirebaseApp.DEFAULT_APP_NAME }
-    val available get() = configured
-    private val signIn = Mutex()
+    private val appContext = context.applicationContext
+    private val options = FirebaseOptions.fromResource(appContext)
+    val available get() = options != null
+    private val lock = Mutex()
+    private val app by lazy {
+        FirebaseApp.getApps(appContext).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
+            ?: FirebaseApp.initializeApp(appContext, requireNotNull(options))
+    }
+    private val db by lazy {
+        FirebaseFirestore.getInstance(app).apply {
+            // Do not replay historical profile writes from an older disk cache.
+            firestoreSettings = FirebaseFirestoreSettings.Builder()
+                .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build())
+                .build()
+        }
+    }
 
     suspend fun opened(profile: ListenerProfile, version: String) {
-        if (!available || !profile.sync) return
-        val user = signIn.withLock {
-            val auth = FirebaseAuth.getInstance()
-            auth.currentUser ?: requireNotNull(auth.signInAnonymously().await().user)
+        if (!available || !profile.countEnabled) return
+        lock.withLock {
+            currentCoroutineContext().ensureActive()
+            val auth = FirebaseAuth.getInstance(app)
+            val user = auth.currentUser ?: requireNotNull(auth.signInAnonymously().await().user)
+            check(user.isAnonymous)
+            currentCoroutineContext().ensureActive()
+            db.collection("listeners").document(user.uid)
+                .set(profile.countFields(version, FieldValue.serverTimestamp())).await()
         }
-        check(user.isAnonymous)
-        val payload = buildMap<String, Any> {
-            put("name", profile.name)
-            profile.nickname?.takeIf { it.isNotBlank() }?.let { put("nickname", it) }
-            put("appVersion", version)
-            put("lastActive", FieldValue.serverTimestamp())
-        }
-        // The SDK persists pending writes offline and retries them on reconnect.
-        FirebaseFirestore.getInstance().collection("listeners").document(user.uid)
-            .set(payload).await()
     }
 }

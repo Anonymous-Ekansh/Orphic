@@ -114,6 +114,7 @@ data class Listening(
     val hiddenTrackKeys: Set<String> = emptySet(),
     val hiddenArtists: Set<String> = emptySet(),
 ) {
+    fun canScrobble() = listenBrainzEnabled && !pauseHistory
     fun favourite(track: Track) = favourites.any(track::sameAs)
     fun toggle(track: Track) = copy(
         favourites = if (favourite(track)) favourites.filterNot(track::sameAs)
@@ -122,6 +123,7 @@ data class Listening(
     fun heard(track: Track) = if (pauseHistory) this
         else copy(recent = (listOf(track) + recent.filterNot(track::sameAs)).take(20))
     fun rememberedSearch(raw: String): Listening {
+        if (pauseHistory) return this
         val query = raw.trim()
         if (query.length < 2) return this
         return copy(
@@ -137,7 +139,7 @@ data class Listening(
     fun updatePlaylist(oldName: String, newName: String, description: String?): Listening {
         val trimmed = newName.trim()
         if (trimmed.isBlank()) return this
-        if (trimmed != oldName && playlists.any { it.name.equals(trimmed, ignoreCase = false) }) return this
+        if (playlists.any { it.name != oldName && it.name.equals(trimmed, ignoreCase = true) }) return this
         val cleanDesc = description?.trim()?.take(160)?.ifEmpty { null }
         return copy(
             playlists = playlists.map {
@@ -157,26 +159,36 @@ data class Listening(
     fun saveQueueAsPlaylist(name: String, tracks: List<Track>): Listening {
         val trimmed = name.trim()
         if (trimmed.isBlank() || tracks.isEmpty()) return this
-        if (playlists.any { it.name == trimmed }) return this
-        return copy(playlists = playlists + Playlist(trimmed, tracks.distinctBy { "${it.provider}:${it.id}" }))
+        if (playlists.any { it.name.equals(trimmed, ignoreCase = true) }) return this
+        return copy(playlists = playlists + Playlist(trimmed, tracks.toList()))
     }
     fun save(name: String, track: Track): Listening {
-        val existing = playlists.find { it.name == name }
+        val existing = playlists.find { it.name == name } ?: playlists.find { it.name.equals(name.trim(), true) }
         val tracks = existing?.tracks.orEmpty()
         if (name.isBlank() || tracks.any(track::sameAs)) return this
-        val updated = Playlist(name, tracks + track)
+        val updated = existing?.copy(tracks = tracks + track) ?: Playlist(name.trim(), tracks + track)
         return copy(
             playlists = if (existing == null) playlists + updated
-            else playlists.map { if (it.name == name) updated else it }
+            else playlists.map { if (it === existing) updated else it }
         )
     }
-    fun remove(track: Track, list: String? = null) = copy(
-        favourites = if (list == null) favourites.filterNot(track::sameAs) else favourites,
-        recent = if (list == null) recent.filterNot(track::sameAs) else recent,
-        playlists = playlists.map {
-            if (list == null || list == it.name) it.copy(tracks = it.tracks.filterNot(track::sameAs)) else it
+    fun removeAt(playlist: Playlist, index: Int): Listening {
+        if (index !in playlist.tracks.indices) return this
+        val updated = playlist.copy(tracks = playlist.tracks.toMutableList().apply { removeAt(index) })
+        return copy(playlists = playlists.map { if (it == playlist) updated else it })
+    }
+
+    fun remove(track: Track, list: String? = null): Listening {
+        if (list != null) {
+            val playlist = playlists.find { it.name == list } ?: return this
+            return removeAt(playlist, playlist.tracks.indexOfFirst(track::sameAs))
         }
-    )
+        return copy(
+            favourites = favourites.filterNot(track::sameAs),
+            recent = recent.filterNot(track::sameAs),
+            playlists = playlists.map { it.copy(tracks = it.tracks.filterNot(track::sameAs)) },
+        )
+    }
     fun hideTrack(track: Track) = copy(
         hiddenTrackKeys = hiddenTrackKeys + "${track.provider}:${track.id}",
     )

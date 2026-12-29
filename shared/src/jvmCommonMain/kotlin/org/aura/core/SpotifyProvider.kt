@@ -135,8 +135,8 @@ internal object SpotifyJson {
             album = albumName?.let { Album(it, artwork) },
             durationMs = duration,
             artwork = artwork,
-            availability = Availability.Stream,
-            credit = Credit("https://open.spotify.com/track/$id", "via YouTube"),
+            availability = Availability.MetadataOnly,
+            credit = Credit("https://open.spotify.com/track/$id"),
         )
     }
 
@@ -288,6 +288,8 @@ internal object SpotifyJson {
 private val VERSION_WORDS = setOf(
     "remix", "remixed", "mix", "slowed", "reverb", "lofi", "acoustic", "live", "instrumental",
     "karaoke", "cover", "edit", "mashup", "unplugged", "sped", "reprise",
+    "extended", "radio", "demo", "intro", "outro", "remake", "tribute", "parody", "8d",
+    "orchestral", "symphonic", "session", "unreleased", "remastered", "remaster", "reverb", "nightcore",
 )
 
 internal fun versionTokens(value: String): Set<String> = value.lowercase()
@@ -355,7 +357,7 @@ internal fun matchScore(
     val titleScore = 0.65 * coverage + 0.35 * jaccard
 
     val diff = if (durationMs > 0 && candidateDurationMs > 0) abs(durationMs - candidateDurationMs) else null
-    if (diff != null && diff > 25_000L) return null
+    if (diff != null && diff > 10_000L) return null
 
     // Require an independently credited artist (supports &, •, ft., x, "- Topic", and official
     // label uploads that put the credited artist inside the title alongside matching duration).
@@ -365,34 +367,62 @@ internal fun matchScore(
     val common = wanted.intersect(offered)
     val candidateTitleNorm = normalizeTitle(candidateTitle)
     val titleArtistMatch = common.isEmpty() &&
-        (diff == null || diff <= 15_000L) &&
-        coverage >= 0.75 &&
+        diff != null && diff <= 10_000L &&
+        coverage >= 0.85 &&
         wanted.any { it.length >= 4 && candidateTitleNorm.contains(it) }
     if (common.isEmpty() && !titleArtistMatch) return null
     val artistScore = if (common.isNotEmpty()) common.size.toDouble() / wanted.size else 0.7
 
-    val durationScore = if (diff != null) (1.0 - diff / 25_000.0).coerceIn(0.0, 1.0) else 0.5
+    val durationScore = if (diff != null) (1.0 - diff / 10_000.0).coerceIn(0.0, 1.0) else 0.35
     return titleScore * 0.65 + artistScore * 0.2 + durationScore * 0.15
+}
+
+internal const val MIN_MATCH_CONFIDENCE = 0.72
+private const val AMBIGUOUS_SCORE_GAP = 0.04
+
+/**
+ * Rank visual counterparts only. Never use metadata similarity to authorize audio.
+ */
+internal fun selectBestVideoId(track: Track, candidates: List<Track>): String? {
+    val scored = candidates.mapNotNull { candidate ->
+        if (candidate.provider != YouTubeProvider.NAME || candidate.availability != Availability.Stream ||
+            candidate.durationMs <= 0L || track.durationMs <= 0L ||
+            splitArtists(track.artist.name).intersect(splitArtists(candidate.artist.name)).isEmpty()
+        ) return@mapNotNull null
+        val score = matchScore(
+            track.title, track.artist.name, track.durationMs,
+            candidate.title, candidate.artist.name, candidate.durationMs,
+        ) ?: return@mapNotNull null
+        candidate to score
+    }.sortedByDescending { it.second }.distinctBy { it.first.id }
+    val (best, bestScore) = scored.firstOrNull() ?: return null
+    if (bestScore < MIN_MATCH_CONFIDENCE) return null
+    val runnerUp = scored.getOrNull(1)
+    if (runnerUp != null && runnerUp.first.id != best.id && bestScore - runnerUp.second < AMBIGUOUS_SCORE_GAP) {
+        val d1 = best.durationMs
+        val d2 = runnerUp.first.durationMs
+        val differentDuration = when {
+            d1 > 0L && d2 > 0L -> abs(d1 - d2) > 2_000L
+            else -> d1 != d2
+        }
+        if (differentDuration || bestScore == runnerUp.second) return null
+    }
+    return best.id
 }
 
 /**
  * Spotify discovery through the anonymous web-player token and Pathfinder queries.
- * This provider never plays Spotify audio: a selected track is matched to the exact
- * same recording on YouTube and playback uses the YouTube provider.
+ * Catalogue metadata is never a playback or download grant.
  */
 class SpotifyProvider(
     private val http: HttpClient,
-    private val youtube: YouTubeProvider,
     private val now: () -> Long,
 ) : MusicProvider {
     override val name = "Spotify"
-    override val capabilities = setOf(Capability.Discover, Capability.Search, Capability.Collections, Capability.Playback)
+    override val capabilities = setOf(Capability.Discover, Capability.Search, Capability.Collections)
 
     private val authLock = Mutex()
-    private val matchLock = Mutex()
     private val searchCache = ConcurrentHashMap<String, Pair<Long, Page>>()
-    private val matches = ConcurrentHashMap<String, String>()
-    private val failures = ConcurrentHashMap<String, StreamFailure>()
     private val deviceId: String by lazy { UUID.randomUUID().toString() }
     private var accessToken: String? = null
     private var accessExpiresAt = 0L
@@ -678,10 +708,6 @@ class SpotifyProvider(
         return page
     }
 
-    /** Read-only accessor returning the matched YouTube video ID if [track] was already resolved. */
-    fun matchedYouTubeId(track: Track): String? =
-        if (track.provider == name) matches[track.id] else null
-
     /**
      * Fetches both `topTracks` (up to 10 verified tracks) and `relatedArtists` (up to 8)
      * in a single Pathfinder `queryArtistOverview` round-trip. Never infers stream URLs.
@@ -763,102 +789,8 @@ class SpotifyProvider(
         }
     }
 
-    private suspend fun pickBestVideo(track: Track, candidates: List<Track>): String? {
-        var best: Pair<String, Double>? = null
-        for (candidate in candidates) {
-            val score = matchScore(
-                track.title, track.artist.name, track.durationMs,
-                candidate.title, candidate.artist.name, candidate.durationMs,
-            ) ?: continue
-            if (best == null || score > best.second) best = candidate.id to score
-        }
-        return best?.takeIf { it.second >= 0.55 }?.first
-    }
-
-    private suspend fun findVideo(track: Track): String? {
-        val primaryArtist = track.artist.name.split(ARTIST_SPLIT_REGEX).firstOrNull()?.trim().orEmpty()
-        val cleanTitle = stripTitleSuffix(track.title)
-        val primaryQuery = listOf(cleanTitle, primaryArtist).filter(String::isNotBlank).joinToString(" ")
-        val candidates = try {
-            youtube.browse(primaryQuery, 0, SearchFilter.Songs).tracks
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (error: Exception) {
-            failures[track.id] = classifyFailure(error)
-            return null
-        }
-        pickBestVideo(track, candidates)?.let { return it }
-
-        // Retry once with a stripped query (e.g. without punctuation/parenthetical tags) only when pass 1 missed.
-        val normalizedQuery = listOf(normalizeTitle(track.title), primaryArtist).filter(String::isNotBlank).joinToString(" ")
-        if (normalizedQuery.isNotBlank() && !normalizedQuery.equals(primaryQuery, ignoreCase = true)) {
-            val retryCandidates = try {
-                youtube.browse(normalizedQuery, 0, SearchFilter.Songs).tracks
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                emptyList()
-            }
-            pickBestVideo(track, retryCandidates)?.let { return it }
-        }
-        failures[track.id] = StreamFailure.NoMatch
-        return null
-    }
-
-    suspend fun resolveStream(track: Track): ResolvedStream? {
-        if (track.provider != name) return null
-        val video = matches[track.id] ?: matchLock.withLock {
-            matches[track.id] ?: findVideo(track)?.also { matches[track.id] = it }
-        }
-        if (video == null) {
-            if (failures[track.id] == null) failures[track.id] = StreamFailure.NoMatch
-            return null
-        }
-        val stream = youtube.resolveStream(video)
-        if (stream == null) {
-            failures[track.id] = youtube.failure(video) ?: StreamFailure.Missing
-            return null
-        }
-        failures.remove(track.id)
-        return stream
-    }
-
-    suspend fun resolveMusicVideo(track: Track, supported: (String, Int, Int, Int) -> Boolean): MusicVideo? {
-        if (track.provider != name) return null
-        // Audio resolution owns matching. Only follow the recording already chosen for playback.
-        val id = matches[track.id] ?: return null
-        return youtube.resolveMusicVideo(track.copy(provider = YouTubeProvider.NAME, id = id), supported)
-    }
-
-    override suspend fun resolve(track: Track): String? = resolveStream(track)?.url
-
-    override fun invalidate(track: Track) {
-        if (track.provider != name) return
-        matches[track.id]?.let { video ->
-            youtube.invalidate(
-                Track(
-                    id = video,
-                    provider = YouTubeProvider.NAME,
-                    title = track.title,
-                    artist = track.artist,
-                    album = track.album,
-                    durationMs = track.durationMs,
-                    artwork = track.artwork,
-                    availability = Availability.Stream,
-                )
-            )
-        }
-        failures.remove(track.id)
-    }
-
-    /** Delegates a Media3 HTTP failure to the matched YouTube recording so fallback clients are used on retry. */
-    fun onStreamHttpError(track: Track, httpStatus: Int, urlExpired: Boolean) {
-        if (track.provider != name) return
-        matches[track.id]?.let { video -> youtube.onStreamHttpError(video, httpStatus, urlExpired) }
-        failures.remove(track.id)
-    }
-
-    fun failure(trackId: String): StreamFailure? = failures[trackId]
+    // No provider-issued mapping or playback grant is available for catalogue IDs.
+    override suspend fun resolve(track: Track): String? = null
 
     override fun notice(error: Throwable): String = when (error) {
         is ProviderFailureException -> "$name: ${error.failure.message}"

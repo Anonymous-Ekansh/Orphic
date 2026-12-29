@@ -71,10 +71,10 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 ## Features
 
 - **Discovery and recommendations:** Home feed, mood stations, mashups and remixes, artist pages, and Autoplay radio when a queue nears the end. Recommendations adapt on-device from favourites, playlists, listen completion, replays, skips, and related-artist graphs.
-- **Audio playback:** Background playback with Media3, bounded stream caching, 5-band equalizer with bass boost and presets, independent speed and pitch controls, skip silence, loudness normalization, sleep timer, and a signal path readout.
+- **Audio playback:** Background playback with Media3, 5-band equalizer with bass boost and presets, independent speed and pitch controls, skip silence, loudness normalization, sleep timer, and a signal path readout.
 - **Video mode:** Switch between audio and an official music video inline or fullscreen while audio keeps playing. Falls back to cover art if no video stream is available.
 - **Lyrics and sharing:** Time-synced lyrics from [LRCLIB](https://lrclib.net/docs) with offline caching, tap-to-seek, and exportable PNG lyric cards.
-- **Library and offline files:** Import local audio files via Android's Storage Access Framework without moving them, save playable streams for offline listening, manage favourites and playlists, import playlists from public links or optional YouTube Music and Spotify sign-in, and export/restore JSON backups.
+- **Library and offline files:** Import local audio files via Android's Storage Access Framework without moving them, play previously saved files, manage favourites and playlists, import playlists from public links or optional YouTube Music and Spotify sign-in, and export/restore JSON backups.
 - **Customization and stats:** System, Dark, AMOLED, and Light themes that respect OS motion and Battery Saver settings, two home screen widgets, listening stats and recaps, and optional ListenBrainz scrobbling.
 
 ## Limitations
@@ -82,15 +82,19 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 - Android only for now (no iOS or desktop builds yet).
 - Orphic is distributed via GitHub Releases, not Google Play.
 - Streaming availability and video mode depend on external public catalogues and may vary by recording or region.
-- Only download or play audio you have permission to access.
+- Spotify listings and imported playlists are metadata only. Orphic does not substitute YouTube search results for Spotify recordings. Select a playable recording from its source.
+- Only play audio you have permission to access. Current streaming providers supply no separate offline or disk-cache grant to Orphic, so new downloads and persistent audio caching are unavailable. Existing local files remain accessible.
+- Provider imports are limited to 500 tracks. An incomplete fetch at the limit is rejected. This limit does not apply to local playlists. Backups are limited to 10 MiB. Legacy files must contain recognizable library data.
 - Android Auto and crossfade between tracks are not implemented yet.
 
 ## Privacy
 
 - No ads, no required account, and no paid backend.
-- Search queries go only to the catalogue providers you search (YouTube / Spotify). Lyric lookups go to LRCLIB.
-- When **Pause history** is off, recommendation warm-up sends seed artist names to `www.wikidata.org` and artist MBIDs (no user data) to `labs.api.listenbrainz.org` to look up similar artists.
-- Optional first-launch listener count sync via Firebase is toggleable before continuing. When enabled, it writes only your entered name, optional nickname, an anonymous install ID, app version, and last-open time. Your library and listening history are never uploaded.
+- Names, nicknames, play events and ranking stay on your device. **Include me in listener counts** is optional and off by default, including on upgrades. Configured builds offer it during setup and under **Settings → Library & privacy**.
+- When enabled, Orphic signs in anonymously with Firebase and updates one Firestore record per anonymous ID on foreground visits. It sends the app version and a server timestamp. The required name field is always the literal “Listener”. No nickname, music data or search history is sent to Firebase. Turning it off stops new reports. It does not erase previous records or cancel a write already submitted. Pause history controls listening activity separately.
+- Search, discovery and Autoplay send queries, artist names or recording IDs to YouTube and Spotify. Online suggestions can use names from your local library. Similar-artist lookups send artist names to Wikidata and MusicBrainz IDs to ListenBrainz Labs. Artwork, LRCLIB lyrics and GitHub update checks also use the network.
+- **Pause history** stops new play and search records, ListenBrainz submissions, personal Home queries and artist graph warm-up. Existing history stays saved. Explicit searches, streaming, online radio, general mixes, artwork and lyric lookups can still make requests.
+- Optional ListenBrainz scrobbling sends track details while enabled. Restoring a backup cannot enable it. Manual JSON exports include local file references, playback preferences, recent tracks and saved queries in plain text.
 - Optional YouTube Music, Spotify, and ListenBrainz credentials are encrypted with Android Keystore and excluded from backups and diagnostic logs.
 
 ## Build from source
@@ -115,7 +119,9 @@ Optional checks:
 ./gradlew :app:assembleDebugAndroidTest  # Playback instrumentation test
 ```
 
-Both `app/google-services.json` and `keystore.properties` are optional and excluded from git. Public checkouts build debug APKs without them. To sign release builds locally, create `keystore.properties` at the repo root with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`, then run `./gradlew :app:assembleRelease`.
+Public builds work without Firebase configuration. For the optional listener counter, provide the untracked `app/google-services.json` for `org.aura.player`, enable anonymous Authentication and use a Firestore database with the permissions in `firestore.rules`. The app does not need permission to read the collection. From a trusted administrator environment, [count documents](https://firebase.google.com/docs/firestore/query-data/aggregation-queries) in `listeners`, filtering on `lastActive` for an activity window. This estimates participating installations. Reinstalls can create new IDs and earlier records remain in the collection.
+
+The optional `keystore.properties` file is excluded from git. To sign release builds locally, create `keystore.properties` at the repo root with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`, then run `./gradlew :app:assembleRelease`.
 
 ## Project layout
 

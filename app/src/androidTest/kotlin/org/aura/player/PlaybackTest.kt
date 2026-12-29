@@ -183,7 +183,8 @@ class PlaybackTest {
                 "/youtubei/v1/player" -> {
                     val body = request.body.toByteArray().decodeToString()
                     val visual = Regex("visual0000[12]").find(body)?.value
-                    if (visual == null) respond("""{"playabilityStatus":{"status":"OK"},
+                    val audio = Regex("fixture000[123]").find(body)?.value
+                    if (visual == null) respond("""{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"$audio"},
                         "streamingData":{"adaptiveFormats":[{"mimeType":"audio/wav","url":"${server.url("/tone.wav")}"}]}}""")
                     else respond("""{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"$visual"},
                         "streamingData":{"adaptiveFormats":[{"mimeType":"video/mp4; codecs=avc1.4d400a",

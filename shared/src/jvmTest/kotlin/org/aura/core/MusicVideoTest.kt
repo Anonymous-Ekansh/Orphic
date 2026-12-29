@@ -5,7 +5,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlin.test.*
 
 class MusicVideoTest {
-    private val song = Track("fixture0001", "YouTube", "Lights", Artist("Neon"), durationMs = 180_000)
+    private val song = Track("fixture0001", "YouTube", "Lights", Artist("Neon"), durationMs = 180_000, availability = Availability.Stream)
     private val official = "MUSIC_VIDEO_TYPE_OMV"
 
     @Test fun mapsOnlyTheSelectedSongsOfficialEdits() {
@@ -30,6 +30,7 @@ class MusicVideoTest {
         assertEquals(candidate.track.id, matchOfficialVideo(song, listOf(candidate))?.id)
         assertNull(matchOfficialVideo(song, listOf(
             candidate.copy(type = "MUSIC_VIDEO_TYPE_ATV"),
+            candidate.copy(track = candidate.track.copy(availability = Availability.MetadataOnly)),
             candidate.copy(track = candidate.track.copy(artist = Artist("Other"))),
             candidate.copy(track = candidate.track.copy(durationMs = 0)),
             candidate.copy(track = candidate.track.copy(title = "Lights (Remix)")),

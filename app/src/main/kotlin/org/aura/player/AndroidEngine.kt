@@ -148,16 +148,6 @@ class AndroidEngine(
 
     private fun streamUri(track: Track): Uri = when (track.provider) {
         YouTubeProvider.NAME -> Uri.parse("aura://youtube/${track.id}")
-        SpotifyProvider.NAME -> Uri.Builder().scheme("aura")
-            .authority("spotify")
-            .appendPath(track.id)
-            .appendQueryParameter("title", track.title)
-            .appendQueryParameter("artist", track.artist.name)
-            .appendQueryParameter("duration", track.durationMs.toString())
-            .apply {
-                track.album?.title?.let { appendQueryParameter("album", it) }
-                track.artwork?.let { appendQueryParameter("artwork", it) }
-            }.build()
         else -> Uri.parse(track.id)
     }
 
@@ -201,12 +191,12 @@ class AndroidEngine(
         )
     }
 
-    override fun play(playlist: Playlist, start: Track) {
+    override fun play(playlist: Playlist, start: Track, position: Int) {
         if (player == null) {
-            pending = { play(playlist, start) }
+            pending = { play(playlist, start, position) }
             return
         }
-        val queue = playlist.resolveQueue(sources, start) ?: return
+        val queue = playlist.resolveQueue(sources, start, position) ?: return
         player?.apply {
             setMediaItems(queue.items.map(::item), queue.startIndex, 0)
             prepare()

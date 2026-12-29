@@ -35,7 +35,6 @@ class OfflineDownloads(
     context: Context,
     baseClient: OkHttpClient,
     private val youtube: YouTubeProvider,
-    private val spotify: SpotifyProvider,
     private val local: LocalAudio,
     private val artworkLoader: ArtworkLoader,
     private val diagnostics: (String) -> Unit = {},
@@ -82,6 +81,9 @@ class OfflineDownloads(
         if (track.availability != Availability.Stream) {
             return Result.failure(IllegalStateException("Only online streams can be downloaded."))
         }
+        if (!track.canDownloadOffline(youtube)) {
+            return Result.failure(IllegalStateException("Offline download isn’t available for this source."))
+        }
         val key = downloadKey(track)
         if (!inFlight.add(key)) {
             return Result.failure(IllegalStateException("Download already in progress."))
@@ -93,7 +95,6 @@ class OfflineDownloads(
                 val stream = when (track.provider) {
                     YouTubeProvider.NAME -> youtube.resolveStream(track.id, force = false)
                         ?: youtube.resolveStream(track.id, force = true)
-                    SpotifyProvider.NAME -> spotify.resolveStream(track)
                     else -> null
                 } ?: error("Couldn’t resolve an audio stream for this track.")
 
@@ -264,9 +265,12 @@ class OfflineDownloads(
             val path = runCatching { Uri.parse(track.id).path }.getOrNull()
             if (!path.isNullOrBlank()) {
                 val file = File(path)
-                val stem = file.nameWithoutExtension
-                runCatching { file.delete() }
-                runCatching { File(dir, "$stem.art").delete() }
+                if (isOwnedFile(dir, file)) {
+                    val stem = file.nameWithoutExtension
+                    runCatching { file.delete() }
+                    val art = File(dir, "$stem.art")
+                    if (isOwnedFile(dir, art)) runCatching { art.delete() }
+                }
             }
             local.library.forget(track.id)
         } else {

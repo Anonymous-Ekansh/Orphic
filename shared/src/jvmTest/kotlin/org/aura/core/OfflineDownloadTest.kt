@@ -31,4 +31,38 @@ class OfflineDownloadTest {
         assertEquals(-1L, parseContentRangeTotal(null))
         assertEquals(-1L, parseContentRangeTotal("bytes 0-100/"))
     }
+
+    @Test fun ownedFileCheckAllowsDownloadsAndBlocksTraversal() {
+        val root = java.nio.file.Files.createTempDirectory("orphic-dl-test").toFile()
+        try {
+            val downloads = java.io.File(root, "downloads").apply { mkdirs() }
+            val inside = java.io.File(downloads, "abc.m4a").apply { writeText("ok") }
+            val sibling = java.io.File(root, "aura.db").apply { writeText("db") }
+            val traversal = java.io.File(downloads, "../aura.db")
+            val prefixSpoof = java.io.File(root, "downloads_evil/abc.m4a")
+
+            assertTrue(isOwnedFile(downloads, inside))
+            assertFalse(isOwnedFile(downloads, sibling))
+            assertFalse(isOwnedFile(downloads, traversal))
+            assertFalse(isOwnedFile(downloads, prefixSpoof))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun downloadAuthorizationNeverInfersRightsForSpotifyOrMetadataOnly() {
+        val ytStream = Track("abc", "YouTube", "Song", Artist("A"), availability = Availability.Stream)
+        val spotifyStream = Track("sp1", "Spotify", "Song", Artist("A"), availability = Availability.Stream)
+        val metadataOnly = Track("m1", "YouTube", "Song", Artist("A"), availability = Availability.MetadataOnly)
+        val local = Track("content://media/1", "Device", "Song", Artist("A"), availability = Availability.Local)
+
+        io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { error("Unexpected request") }).use { http ->
+            val provider = YouTubeProvider(http, { 0 })
+            assertFalse(ytStream.canDownloadOffline(provider))
+            assertFalse(Capability.DiskCache in provider.capabilities)
+            assertFalse(spotifyStream.canDownloadOffline(SpotifyProvider(http) { 0 }))
+            assertFalse(metadataOnly.canDownloadOffline(provider))
+            assertFalse(local.canDownloadOffline(provider))
+        }
+    }
 }

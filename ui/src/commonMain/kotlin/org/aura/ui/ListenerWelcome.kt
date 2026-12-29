@@ -23,28 +23,31 @@ import androidx.compose.ui.unit.sp
 import org.aura.core.ListenerProfile
 
 /**
- * First-launch listener registration screen.
- * Saves the name (and optional nickname/handle) locally and optionally syncs
- * active-user presence to Firebase Firestore with honest disclosure.
+ * First-launch listener profile screen.
+ * Saves the name (and optional nickname/handle) locally on this device with guest access.
  */
 @Composable
 internal fun ListenerWelcome(
-    cloudAvailable: Boolean,
+    countAvailable: Boolean,
     saving: Boolean,
     error: String?,
     onSave: (String, String?, Boolean) -> Unit,
 ) {
     val p = O
+    var countEnabled by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var nickname by rememberSaveable { mutableStateOf("") }
-    var sync by rememberSaveable(cloudAvailable) { mutableStateOf(cloudAvailable) }
 
     val cleanName = name.trim()
     val cleanNick = nickname.trim().take(ListenerProfile.MAX_LENGTH).ifEmpty { null }
     val valid = ListenerProfile.validName(cleanName) && !saving
 
     fun submit() {
-        if (valid) onSave(cleanName, cleanNick, sync && cloudAvailable)
+        if (valid) onSave(cleanName, cleanNick, countEnabled)
+    }
+
+    fun continueAsGuest() {
+        if (!saving) onSave("Listener", null, countEnabled)
     }
 
     Box(
@@ -121,22 +124,22 @@ internal fun ListenerWelcome(
                 ),
             )
 
-            if (cloudAvailable) {
+            if (countAvailable) {
                 SettingsSwitchRow(
-                    icon = Glyph.Spark,
-                    title = "Count me as an active listener",
-                    subtitle = "Shares your name, anonymous install ID, app version, and last open time with the developer via Firebase. Your music library stays on this device.",
-                    checked = sync,
+                    icon = Glyph.History,
+                    title = "Include me in listener counts",
+                    subtitle = "Send an anonymous ID, app version and last visit to Firebase.",
+                    checked = countEnabled,
                     pos = SegmentPos.Single,
-                    onChange = { sync = it },
-                )
-            } else {
-                Text(
-                    "Your profile is saved locally on this device.",
-                    color = p.sub,
-                    fontSize = 12.sp,
+                    onChange = { if (!saving) countEnabled = it },
                 )
             }
+            Text(
+                "Your name and nickname stay on this device.",
+                color = p.sub,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            )
 
             error?.let {
                 Box(
@@ -168,6 +171,19 @@ internal fun ListenerWelcome(
                     if (saving) "Saving…" else "Continue to Orphic",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            TextButton(
+                onClick = ::continueAsGuest,
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+            ) {
+                Text(
+                    "Continue as guest",
+                    color = p.sub,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
                 )
             }
         }

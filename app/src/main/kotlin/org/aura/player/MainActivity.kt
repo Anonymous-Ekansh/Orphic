@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
             val selectedMood by model.selectedMood.collectAsStateWithLifecycle()
             val moodFeed by model.moodFeed.collectAsStateWithLifecycle()
             val listening by model.listening.collectAsStateWithLifecycle()
+            val pending by model.pendingBackup.collectAsStateWithLifecycle()
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
             val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val darkTheme = when (listening.themeMode) {
@@ -154,10 +155,11 @@ class MainActivity : ComponentActivity() {
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
                 listener = model.listener.collectAsStateWithLifecycle().value,
-                cloudAvailable = model.cloudAvailable,
                 savingListener = model.savingListener.collectAsStateWithLifecycle().value,
                 listenerError = model.listenerError.collectAsStateWithLifecycle().value,
                 saveListener = model::saveListener,
+                countAvailable = model.countAvailable,
+                onCountChange = model::setListenerCount,
                 picks = picks, retryPicks = model::refreshPicks,
                 mixes = mixes,
                 openSystemEq = {
@@ -173,6 +175,23 @@ class MainActivity : ComponentActivity() {
                 },
                 exportBackup = { backupExporter.launch("orphic-backup.json") },
                 importBackup = { backupImporter.launch(arrayOf("application/json", "text/*")) },
+                pendingBackupTitle = pending?.let { preview ->
+                    if (preview.legacy) "Restore legacy backup?" else "Restore Orphic backup v${preview.version}?"
+                },
+                pendingBackupSummary = pending?.let { preview ->
+                    val current = listening
+                    val emptyWarning = preview.isEmpty &&
+                        (current.playlists.isNotEmpty() || current.favourites.isNotEmpty() || current.recent.isNotEmpty())
+                    buildString {
+                        append("${preview.library.playlists.size} playlists, ${preview.library.favourites.size} favourites, ${preview.library.recent.size} recent tracks.")
+                        append("\n\nThis replaces playlists, favourites, recent tracks, saved searches and settings. Accounts and scrobbling consent stay on this device.")
+                        if (emptyWarning) {
+                            append("\n\nWarning: this backup is empty and will clear your current library.")
+                        }
+                    }
+                },
+                onConfirmBackup = { pending?.let { model.confirmRestoreBackup(it, listening) } },
+                onDismissBackup = model::dismissRestoreBackup,
                 exportDiagnostics = { logExporter.launch("orphic-diagnostics.txt") },
                 clearLyricsCache = model::clearLyricsCache,
                 shareText = { text ->
@@ -350,7 +369,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val updateChecker by inject<UpdateChecker>()
     private val listenerStore by inject<ListenerProfileStore>()
     private val firebaseListeners by inject<FirebaseListeners>()
-    val cloudAvailable get() = firebaseListeners.available
+    val countAvailable get() = firebaseListeners.available
+    private var countJob: Job? = null
     val listener = MutableStateFlow<ListenerProfile?>(null)
     val savingListener = MutableStateFlow(false)
     val listenerError = MutableStateFlow<String?>(null)
@@ -362,7 +382,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         scope = viewModelScope,
         httpClient = (app as AuraApp).streamHttpClient,
         youtube = youtube,
-        spotify = spotify,
         diagnostics = { msg -> (app as AuraApp).recordDiagnostic(msg) },
         clock = engine::audioClock,
     )
@@ -484,7 +503,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (foreground) return
         foreground = true
         if (profileReady.value) {
-            syncListener()
+            countVisit()
             checkUpdates(automatic = true)
             if (RecommendationEngine.needsTasteRefresh(picksRefreshedAtMs, System.currentTimeMillis(), completedSincePicksRefresh)) {
                 refreshPicks()
@@ -496,37 +515,49 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         foreground = false
     }
 
-    fun saveListener(name: String, nickname: String?, sync: Boolean) {
+    fun saveListener(name: String, nickname: String?, countEnabled: Boolean) {
         if (listener.value != null || savingListener.value || !ListenerProfile.validName(name)) return
         val cleanNick = nickname?.trim()?.take(ListenerProfile.MAX_LENGTH)?.ifEmpty { null }
-        val profile = ListenerProfile(name.trim(), sync && cloudAvailable, cleanNick)
+        persistListener(ListenerProfile(name.trim(), nickname = cleanNick, countEnabled = countEnabled && countAvailable))
+    }
+
+    fun setListenerCount(enabled: Boolean) {
+        val profile = listener.value ?: return
+        if (!countAvailable || savingListener.value || profile.countEnabled == enabled) return
+        if (!enabled) countJob?.cancel()
+        persistListener(profile.copy(sync = false, countEnabled = enabled))
+    }
+
+    private fun persistListener(profile: ListenerProfile) {
         savingListener.value = true
         listenerError.value = null
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { listenerStore.save(profile) }
                 listener.value = profile
-                syncListener()
+                countVisit()
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                listenerError.value = "Couldn’t save your name on this device. Please try again."
+                val error = "Couldn’t save your listener preferences. Please try again."
+                if (listener.value == null) listenerError.value = error else message.value = error
             } finally {
                 savingListener.value = false
             }
         }
     }
 
-    private fun syncListener() {
-        val profile = listener.value?.takeIf { it.sync } ?: return
-        viewModelScope.launch(Dispatchers.IO) {
+    private fun countVisit() {
+        val profile = listener.value ?: return
+        if (!foreground || !profile.countEnabled || !countAvailable || countJob?.isActive == true) return
+        countJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 withTimeoutOrNull(30_000) { firebaseListeners.opened(profile, version) }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                // First sign-in requires a connection. Retry on the next foreground visit.
-                android.util.Log.w("Orphic", "Listener sync deferred")
+                // Anonymous sign-in may be offline. Try again on the next foreground visit.
+                android.util.Log.w("Orphic", "Listener count deferred")
             }
         }
     }
@@ -703,7 +734,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun resolveImportConflict(mode: PlaylistMergeMode) {
         val pending = importState.value.pendingConflict ?: return
         importState.value = importState.value.copy(pendingConflict = null)
-        commitImportedPlaylist(pending.title, pending.incoming, mode, pending.source, pending.sourceId)
+        commitImportedPlaylist(pending.title, pending.incoming, mode, pending.source, pending.sourceId, pending.expected)
     }
 
     private fun handleImportedTracks(title: String, tracks: List<Track>, source: String? = null, sourceId: String? = null) {
@@ -712,12 +743,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             return
         }
         val cleanName = PlaylistImportMerger.cleanTitle(title)
-        val exists = listening.value.playlists.any { it.name.equals(cleanName, ignoreCase = true) }
-        if (exists) {
+        val existing = listening.value.playlists.find { it.name.equals(cleanName, ignoreCase = true) }
+        if (existing != null) {
             importState.value = importState.value.copy(
                 busy = false,
                 error = null,
-                pendingConflict = PendingImportConflict(cleanName, tracks.size, tracks, source, sourceId),
+                pendingConflict = PendingImportConflict(cleanName, tracks.size, tracks, source, sourceId, existing),
             )
         } else {
             importState.value = importState.value.copy(busy = false, error = null)
@@ -731,17 +762,26 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         mode: PlaylistMergeMode,
         source: String? = null,
         sourceId: String? = null,
+        expected: Playlist? = null,
     ) {
         var resultName = PlaylistImportMerger.cleanTitle(title)
         var resultCount = tracks.size
-        change { current ->
-            val (next, saved) = PlaylistImportMerger.apply(current, title, tracks, mode, source, sourceId)
-            resultName = saved.name
-            resultCount = saved.tracks.size
-            next
-        }
-        message.value = "Imported “$resultName” ($resultCount tracks)."
-        importState.value = importState.value.copy(status = "Imported “$resultName” ($resultCount tracks).", error = null)
+        change(
+            edit = { current ->
+                val target = current.playlists.find { it.name == title }
+                    ?: current.playlists.find { it.name.equals(title, true) }
+                if (mode != PlaylistMergeMode.Copy && target != expected) throw StaleLibrary()
+                val (next, saved) = PlaylistImportMerger.apply(current, title, tracks, mode, source, sourceId)
+                resultName = saved.name
+                resultCount = saved.tracks.size
+                next
+            },
+            onSaved = {
+                val status = "Imported “$resultName” ($resultCount tracks)."
+                message.value = status
+                importState.value = importState.value.copy(status = status, error = null)
+            },
+        )
     }
 
     /** Pulls newly added tracks for any imported playlist using its saved source reference. */
@@ -766,29 +806,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     }
                     "SpotifyLink" -> withContext(Dispatchers.IO) {
                         val collection = MusicCollection(srcId, spotify.name, CollectionKind.Playlist, playlist.name, url = srcId)
-                        val loaded = LinkedHashMap<String, Track>()
-                        var offset: Int? = 0
-                        var pages = 0
-                        while (offset != null && pages < 20 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
-                            val page = spotify.collection(collection, offset)
-                            page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
-                            offset = page.next
-                            pages++
-                        }
-                        loaded.values.toList()
+                        val loaded = PlaylistImportMerger.loadPages(spotify, collection)
+                        loaded
                     }
                     "YouTubeLink" -> withContext(Dispatchers.IO) {
                         val collection = MusicCollection(srcId, youtube.name, CollectionKind.Playlist, playlist.name, url = srcId)
-                        val loaded = LinkedHashMap<String, Track>()
-                        var offset: Int? = 0
-                        var pages = 0
-                        while (offset != null && pages < 10 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
-                            val page = youtube.collection(collection, offset)
-                            page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
-                            offset = page.next
-                            pages++
-                        }
-                        loaded.values.toList()
+                        val loaded = PlaylistImportMerger.loadPages(youtube, collection)
+                        loaded
                     }
                     else -> emptyList()
                 }
@@ -796,7 +820,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     message.value = "No tracks returned while syncing “${playlist.name}”."
                     return@launch
                 }
-                commitImportedPlaylist(playlist.name, tracks, PlaylistMergeMode.Merge, src, srcId)
+                commitImportedPlaylist(playlist.name, tracks, PlaylistMergeMode.Merge, src, srcId, playlist)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -910,21 +934,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 title = "Spotify import",
                                 url = parsed.canonicalUrl,
                             )
-                            val loaded = LinkedHashMap<String, Track>()
-                            var offset: Int? = 0
-                            var pages = 0
-                            while (offset != null && pages < 20 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
-                                val page = spotify.collection(collection, offset)
-                                page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
-                                offset = page.next
-                                pages++
-                            }
+                            val loaded = PlaylistImportMerger.loadPages(spotify, collection)
                             val title = if (parsed.kind == CollectionKind.Album) {
-                                loaded.values.firstOrNull()?.album?.title ?: "Spotify album"
+                                loaded.firstOrNull()?.album?.title ?: "Spotify album"
                             } else {
                                 spotify.playlistTitle(parsed.canonicalUrl) ?: "Spotify playlist"
                             }
-                            title to loaded.values.toList()
+                            title to loaded
                         }
                         RemotePlaylistSource.YouTubeMusic -> {
                             val collection = MusicCollection(
@@ -934,16 +950,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 title = "YouTube playlist",
                                 url = parsed.canonicalUrl,
                             )
-                            val loaded = LinkedHashMap<String, Track>()
-                            var offset: Int? = 0
-                            var pages = 0
-                            while (offset != null && pages < 10 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
-                                val page = youtube.collection(collection, offset)
-                                page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
-                                offset = page.next
-                                pages++
-                            }
-                            "YouTube playlist" to loaded.values.toList()
+                            val loaded = PlaylistImportMerger.loadPages(youtube, collection)
+                            "YouTube playlist" to loaded
                         }
                     }
                 }
@@ -1005,6 +1013,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun search(query: String) = results.search(query)
     val library = MutableStateFlow(Page(emptyList()))
     val message = MutableStateFlow<String?>(null)
+    val pendingBackup = MutableStateFlow<BackupPreview?>(null)
     val lyrics = MutableStateFlow<Lyrics?>(null)
     val lyricsLoading = MutableStateFlow(false)
     val related = MutableStateFlow<List<Track>>(emptyList())
@@ -1067,7 +1076,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
             }
             val nowMs = System.currentTimeMillis()
-            val recentEvents = withContext(Dispatchers.IO) {
+            val recentEvents = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
                 runCatching {
                     historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
                 }.getOrDefault(emptyList())
@@ -1106,7 +1115,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         mixesJob?.cancel()
         val stats = allStats.value
         val queries = RecommendationEngine.remixQueries(
-            listening = listening.value,
+            listening = if (listening.value.pauseHistory) Listening(pauseHistory = true) else listening.value,
             topArtists = stats.topArtists,
             topTracks = stats.topTracks,
         )
@@ -1133,9 +1142,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val nowMs = System.currentTimeMillis()
         val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val snapshotListening = listening.value
+        if (snapshotListening.pauseHistory) {
+            picks.value = Feed("", loading = false)
+            pickReasons.value = emptyList()
+            return
+        }
         val stats = allStats.value
         picksJob = viewModelScope.launch {
-            val recentEvents = withContext(Dispatchers.IO) {
+            val recentEvents = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
                 runCatching {
                     historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
                 }.getOrDefault(emptyList())
@@ -1350,6 +1364,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         graphCache.putMbid(key, resolved)
                     }
                 } ?: return@launch
+                if (listening.value.pauseHistory) return@launch
                 val edges = lbLabsClient.similarArtists(mbid, target, limit = 20)
                 // Cache empty lists too so artists with no LB Labs data don't starve later seeds.
                 graphCache.putSimilarEdges(key, edges)
@@ -1394,7 +1409,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
-    fun change(edit: (Listening) -> Listening) {
+    private class StaleLibrary : Exception()
+
+    fun change(edit: (Listening) -> Listening) = change(edit = edit, onSaved = null)
+
+    private fun change(edit: (Listening) -> Listening, onSaved: ((Listening) -> Unit)?) {
         viewModelScope.launch {
             writes.withLock {
                 try {
@@ -1402,31 +1421,56 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     val previous = listening.value
                     val updated = edit(previous)
                     if (updated != previous) {
-                        withContext(Dispatchers.IO) { store.write(updated) }
-                        listening.value = updated
-                        if (updated.discoveryQuery() != previous.discoveryQuery() || updated.pauseHistory != previous.pauseHistory) {
-                            refreshPicks()
+                        withContext(NonCancellable) {
+                            if (!withContext(Dispatchers.IO) { store.compareAndWrite(previous, updated) }) {
+                                listening.value = withContext(Dispatchers.IO) { store.read() }
+                                throw StaleLibrary()
+                            }
+                            listening.value = updated
                         }
-                        if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
-                        if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
-                        if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
-                        if (updated.skipSilence != previous.skipSilence) engine.setSkipSilence(updated.skipSilence)
-                        if (updated.loudnessNormalization != previous.loudnessNormalization) {
-                            engine.setLoudnessNormalization(updated.loudnessNormalization)
+                        onSaved?.invoke(updated)
+                        try {
+                            applySettings(previous, updated)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            message.value = "Library saved. Reopen Orphic to apply playback settings."
                         }
-                        if (updated.eqEnabled != previous.eqEnabled || updated.eqBands != previous.eqBands || updated.bassBoost != previous.bassBoost) {
-                            engine.setEqualizer(updated.eqEnabled, updated.eqBands, updated.bassBoost)
-                        }
-                        if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
-                            engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
-                        }
+                    } else {
+                        onSaved?.invoke(previous)
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
+                } catch (_: StaleLibrary) {
+                    message.value = "Library changed. Review the latest version and try again."
                 } catch (_: Exception) {
                     message.value = "Couldn’t save your library changes."
                 }
             }
+        }
+    }
+
+    private fun applySettings(previous: Listening, updated: Listening) {
+        if (updated.pauseHistory != previous.pauseHistory) {
+            warmGraphJob?.cancel()
+            autoplayJob?.cancel()
+            refreshMixes()
+        }
+        if (updated.discoveryQuery() != previous.discoveryQuery() || updated.pauseHistory != previous.pauseHistory) {
+            refreshPicks()
+        }
+        if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
+        if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
+        if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
+        if (updated.skipSilence != previous.skipSilence) engine.setSkipSilence(updated.skipSilence)
+        if (updated.loudnessNormalization != previous.loudnessNormalization) {
+            engine.setLoudnessNormalization(updated.loudnessNormalization)
+        }
+        if (updated.eqEnabled != previous.eqEnabled || updated.eqBands != previous.eqBands || updated.bassBoost != previous.bassBoost) {
+            engine.setEqualizer(updated.eqEnabled, updated.eqBands, updated.bassBoost)
+        }
+        if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
+            engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
         }
     }
 
@@ -1441,8 +1485,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching {
                 val app = getApplication<Application>()
-                val encoded = store.encode(listening.value)
-                app.contentResolver.openOutputStream(uri)?.use { out ->
+                ready.await()
+                val encoded = store.encodeBackup(listening.value)
+                app.contentResolver.openOutputStream(uri, "wt")?.use { out ->
                     out.write(encoded.toByteArray(Charsets.UTF_8))
                 } ?: error("Unable to open backup destination")
             }
@@ -1452,20 +1497,49 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun importBackup(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val parsed = runCatching {
+            val result = runCatching {
                 val app = getApplication<Application>()
-                val text = app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: error("Unable to read backup file")
-                store.decode(text)
+                val bytes = app.contentResolver.openInputStream(uri)?.use { input ->
+                    val maxPlusOne = ListeningStore.MAX_BACKUP_BYTES + 1
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    while (out.size() < maxPlusOne) {
+                        val read = input.read(buf, 0, minOf(buf.size, maxPlusOne - out.size()))
+                        if (read < 0) break
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                } ?: error("Unable to read backup file.")
+                if (bytes.size > ListeningStore.MAX_BACKUP_BYTES) {
+                    error("That backup file is too large (limit 10 MB).")
+                }
+                store.decodeBackup(bytes.decodeToString(throwOnInvalidSequence = true)).getOrThrow()
             }
-            val restored = parsed.getOrNull()
-            if (restored == null) {
-                message.value = "Couldn’t read that backup file. Existing data is unchanged."
+            val preview = result.getOrNull()
+            if (preview == null) {
+                val reason = result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "Couldn’t read that backup file."
+                message.value = "$reason Existing data is unchanged."
                 return@launch
             }
-            change { restored }
-            message.value = "Backup restored (${restored.playlists.size} playlists, ${restored.favourites.size} favourites)."
+            pendingBackup.value = preview
         }
+    }
+
+    fun confirmRestoreBackup(preview: BackupPreview, expected: Listening) {
+        if (!pendingBackup.compareAndSet(preview, null)) return
+        // An imported preference must never enable submissions with this device’s credentials.
+        val restored = preview.library.copy(listenBrainzEnabled = expected.listenBrainzEnabled)
+        change(
+            edit = { if (it == expected) restored else throw StaleLibrary() },
+            onSaved = {
+                message.value = "Backup restored (${restored.playlists.size} playlists, ${restored.favourites.size} favourites)."
+            },
+        )
+    }
+
+    fun dismissRestoreBackup() {
+        pendingBackup.value = null
     }
 
     fun exportDiagnostics(uri: Uri) {
@@ -1519,7 +1593,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 runCatching { listenerStore.load() }.getOrNull()
             }
             profileReady.value = true
-            if (foreground) syncListener()
+            countVisit()
             refreshStats()
             refreshCacheSize()
             refreshDownloadsLabel()
@@ -1559,6 +1633,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     )
                 )
                 for (action in actions) {
+                    if (listening.value.pauseHistory) break
                     when (action) {
                         is PlayAction.MarkHeard -> change { it.heard(action.track) }
                         is PlayAction.InsertEvent -> {
@@ -1585,14 +1660,16 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         is PlayAction.NotifyNowPlaying -> {
                             val token = activeScrobbleToken
                             if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
-                                viewModelScope.launch(Dispatchers.IO) { listenBrainz.submitNowPlaying(token, action.track) }
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    if (listening.value.canScrobble()) listenBrainz.submitNowPlaying(token, action.track)
+                                }
                             }
                         }
                         is PlayAction.NotifyScrobble -> {
                             val token = activeScrobbleToken
                             if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
                                 viewModelScope.launch(Dispatchers.IO) {
-                                    listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
+                                    if (listening.value.canScrobble()) listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
                                 }
                             }
                         }
@@ -1626,7 +1703,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 autoplayJob = launch {
                     try {
                         val seed = req.seedTrack
-                        val recentEvents = withContext(Dispatchers.IO) {
+                        val recentEvents = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
                             val skipSinceMs = System.currentTimeMillis() - RecommendationEngine.WEEK_MS
                             runCatching {
                                 historyStore.recentHistoryForRanking(
@@ -1643,26 +1720,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                     autoplay.saveContinuation(seed, page.continuation)
                                     page.tracks
                                 }
-                                spotify.name -> {
-                                    val matched = spotify.matchedYouTubeId(seed)
-                                    if (matched != null) {
-                                        val ytSeed = seed.copy(provider = youtube.name, id = matched)
-                                        youtube.radio(ytSeed).tracks
-                                    } else {
-                                        val key = RecommendationEngine.primaryArtistKey(seed.artist.name)
-                                        val hood = graphCache.getNeighborhood(key)
-                                            ?: spotify.artistNeighborhood(seed.artist.name)?.also {
-                                                graphCache.putNeighborhood(key, it)
-                                            }
-                                        hood?.topTracks.orEmpty()
-                                    }
-                                }
+                                spotify.name -> emptyList()
                                 else -> {
                                     val relatedArtist = LocalCooccurrenceGraph
                                         .relatedArtistsForTrack(seed, listening.value, recentEvents, limit = 1)
                                         .firstOrNull()
                                         ?: seed.artist.name.takeIf { RecommendationEngine.isHideableArtist(it) }
-                                    if (relatedArtist != null) {
+                                    if (!listening.value.pauseHistory && relatedArtist != null) {
                                         withTimeoutOrNull(8_000L) { catalogue.load("$relatedArtist songs") }?.tracks.orEmpty()
                                     } else emptyList()
                                 }

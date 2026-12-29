@@ -47,7 +47,7 @@ internal class Actions(
     val downloadTrack: (Track) -> Unit = {},
     val removeDownload: (Track) -> Unit = {},
     val clearDownloadError: (String) -> Unit = {},
-    val options: (Track, String?) -> Unit,
+    val options: (Track, Pair<Playlist, Int>?) -> Unit,
 )
 
 internal val LocalActions = staticCompositionLocalOf<Actions> { error("No player") }
@@ -94,6 +94,10 @@ fun Orphic(
     openSystemEq: () -> Unit = {},
     exportBackup: () -> Unit = {},
     importBackup: () -> Unit = {},
+    pendingBackupTitle: String? = null,
+    pendingBackupSummary: String? = null,
+    onConfirmBackup: () -> Unit = {},
+    onDismissBackup: () -> Unit = {},
     exportDiagnostics: () -> Unit = {},
     clearLyricsCache: () -> Unit = {},
     shareText: (String) -> Unit = {},
@@ -142,10 +146,11 @@ fun Orphic(
     onDisconnectListenBrainz: () -> Unit = {},
     installedVersion: String,
     listener: ListenerProfile?,
-    cloudAvailable: Boolean,
     savingListener: Boolean,
     listenerError: String?,
     saveListener: (String, String?, Boolean) -> Unit,
+    countAvailable: Boolean,
+    onCountChange: (Boolean) -> Unit,
     update: UpdateStatus.Available?,
     dismissUpdate: () -> Unit,
     downloadUpdate: (UpdateStatus.Available) -> Unit,
@@ -171,7 +176,7 @@ fun Orphic(
     var replay by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var options by remember { mutableStateOf<Track?>(null) }
-    var origin by remember { mutableStateOf<String?>(null) }
+    var origin by remember { mutableStateOf<Pair<Playlist, Int>?>(null) }
     val screens = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -233,8 +238,25 @@ fun Orphic(
             LocalMarquee provides listening.marqueeEnabled,
         ) {
             if (listener == null) {
-                ListenerWelcome(cloudAvailable, savingListener, listenerError, saveListener)
+                ListenerWelcome(countAvailable, savingListener, listenerError, saveListener)
                 return@CompositionLocalProvider
+            }
+            if (pendingBackupTitle != null && pendingBackupSummary != null) {
+                AlertDialog(
+                    onDismissRequest = onDismissBackup,
+                    containerColor = p.sheetBg,
+                    title = { Text(pendingBackupTitle, color = p.ink, fontWeight = FontWeight.SemiBold) },
+                    text = { Text(pendingBackupSummary, color = p.sub, fontSize = 14.sp, lineHeight = 20.sp) },
+                    confirmButton = {
+                        Button(
+                            onClick = onConfirmBackup,
+                            colors = ButtonDefaults.buttonColors(containerColor = p.lime, contentColor = p.onLime),
+                        ) { Text("Replace library", fontWeight = FontWeight.SemiBold) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = onDismissBackup) { Text("Cancel", color = p.sub) }
+                    },
+                )
             }
             if (!listening.setupComplete || editingStep != null) {
                 Welcome(
@@ -299,6 +321,8 @@ fun Orphic(
                                 ) { (showSettings, activeMood, page) ->
                                     if (showSettings) Settings(
                                         listener = listener,
+                                        countAvailable = countAvailable,
+                                        onCountChange = onCountChange,
                                         darkTheme = darkTheme,
                                         motion = effectiveMotion,
                                         current = state.current,

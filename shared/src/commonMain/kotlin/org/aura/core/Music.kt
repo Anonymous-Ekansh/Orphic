@@ -38,7 +38,7 @@ data class MusicCollection(
     val trackCount: Long = -1,
 )
 
-enum class Capability { Discover, Search, Collections, Playback }
+enum class Capability { Discover, Search, Collections, Playback, DiskCache, Download }
 
 interface MusicProvider {
     val capabilities: Set<Capability>
@@ -85,10 +85,11 @@ fun Track.isPlayableWith(providers: Map<String, MusicProvider>): Boolean =
         Capability.Playback in (providers[provider]?.capabilities ?: emptySet())
 
 /** Queue building never resolves streams. Resolution happens on demand for the exact track. */
-fun Playlist.resolveQueue(providers: Map<String, MusicProvider>, start: Track): PlayQueue? {
+fun Playlist.resolveQueue(providers: Map<String, MusicProvider>, start: Track, position: Int = tracks.indexOf(start)): PlayQueue? {
+    if (tracks.getOrNull(position) != start || !start.isPlayableWith(providers)) return null
     val entries = tracks.filter { it.isPlayableWith(providers) }
-    val index = entries.indexOf(start)
-    return if (index < 0) null else PlayQueue(entries, index)
+    val index = (0 until position).count { tracks[it].isPlayableWith(providers) }
+    return PlayQueue(entries, index)
 }
 
 enum class Repeat { Off, All, One }
@@ -149,7 +150,7 @@ data class Playback(
 
 interface AudioEngine {
     val state: StateFlow<Playback>
-    fun play(playlist: Playlist, start: Track)
+    fun play(playlist: Playlist, start: Track, position: Int = playlist.tracks.indexOf(start))
     fun append(track: Track)
     fun jump(index: Int)
     fun remove(index: Int)
@@ -176,6 +177,13 @@ sealed interface DownloadState {
 
 fun downloadKey(track: Track): String = "${track.provider}:${track.id}"
 fun Track.isDownloadedLocal(): Boolean = provider == "Device" && id.startsWith("file://")
+
+/** Persisted availability is a hint, never authority. Neither remote provider grants offline storage. */
+fun Track.canDownloadOffline(source: MusicProvider): Boolean =
+    availability == Availability.Stream && provider == source.name && Capability.Download in source.capabilities
+
+// Legacy Spotify library entries still carry Stream. Keep their IDs and order without offering playback.
+fun Track.hasPlaybackSource() = provider != "Spotify" && availability != Availability.MetadataOnly
 
 /** Parses total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-524287/3456789`). */
 fun parseContentRangeTotal(header: String?): Long {

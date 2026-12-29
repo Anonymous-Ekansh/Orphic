@@ -91,10 +91,10 @@ class ListeningTest {
         assertEquals(listOf("Ed Sheeran"), state.removeSearch("Hindi Hits").searchHistory)
 
         state = state.saveQueueAsPlaylist("Roadtrip", listOf(t1, t2, t1, t3))
-        assertEquals(listOf(t1, t2, t3), state.playlists.single().tracks)
+        assertEquals(listOf(t1, t2, t1, t3), state.playlists.single().tracks)
         state = state.renamePlaylist("Roadtrip", "Late Drive")
         assertEquals("Late Drive", state.playlists.single().name)
-        assertEquals(listOf(t1, t2, t3), state.playlists.single().tracks)
+        assertEquals(listOf(t1, t2, t1, t3), state.playlists.single().tracks)
 
         assertEquals(listOf(t2, t3, t1), listOf(t1, t2, t3).sortedByMode(LibrarySort.Title))
         assertEquals(listOf(t2, t1, t3), listOf(t1, t2, t3).sortedByMode(LibrarySort.Artist))
@@ -107,5 +107,120 @@ class ListeningTest {
         assertEquals(1.0f, normalizedVolume(0.0f))
         assertTrue(normalizedVolume(6.0f) in 0.49f..0.51f)
         assertEquals(0.2f, normalizedVolume(24.0f))
+    }
+
+    @Test fun savingTrackPreservesPlaylistMetadataAndChecksNamesCaseInsensitively() {
+        val t1 = Track("1", "YouTube", "One", Artist("A"), durationMs = 180_000L)
+        val t2 = Track("2", "YouTube", "Two", Artist("B"), durationMs = 180_000L)
+        val initial = Listening(
+            playlists = listOf(
+                Playlist("Focus", listOf(t1), description = "Deep work", source = "SpotifyLink", sourceId = "spotify:playlist:abc"),
+                Playlist("Chill", listOf(t1)),
+            )
+        )
+        val saved = initial.save("Focus", t2)
+        val focus = saved.playlists.first { it.name == "Focus" }
+        assertEquals(listOf(t1, t2), focus.tracks)
+        assertEquals("Deep work", focus.description)
+        assertEquals("SpotifyLink", focus.source)
+        assertEquals("spotify:playlist:abc", focus.sourceId)
+
+        // Case-insensitive name collision checks for rename and saveQueueAsPlaylist.
+        assertEquals(initial, initial.renamePlaylist("Focus", "chill"))
+        assertEquals(initial, initial.saveQueueAsPlaylist("focus", listOf(t2)))
+    }
+
+    @Test fun backupValidationDistinguishesValidEmptyLegacyAndInvalidInputs() {
+        val folder = Files.createTempDirectory("orphic-backup").toFile()
+        try {
+            val store = ListeningStore(folder.resolve("user.json"))
+            val song = Track("v1", "YouTube", "Track One", Artist("Artist"), durationMs = 200_000L, availability = Availability.Stream)
+            val populated = Listening(
+                favourites = listOf(song),
+                playlists = listOf(Playlist("Saved", listOf(song), description = "Notes")),
+            )
+
+            // Valid v1 envelope round-trips cleanly.
+            val encoded = store.encodeBackup(populated, exportedAtMs = 1_700_000_000L)
+            val valid = store.decodeBackup(encoded).getOrThrow()
+            assertFalse(valid.legacy)
+            assertEquals(1, valid.version)
+            assertEquals(populated, valid.library)
+            assertFalse(valid.isEmpty)
+
+            // Deliberately exported empty v1 backup succeeds and reports isEmpty = true.
+            val emptyExport = store.encodeBackup(Listening())
+            val emptyPreview = store.decodeBackup(emptyExport).getOrThrow()
+            assertTrue(emptyPreview.isEmpty)
+            assertFalse(emptyPreview.legacy)
+
+            // Legitimate legacy raw Listening JSON with recognized keys succeeds.
+            val legacy = store.decodeBackup("""{"favourites":[],"playlists":[{"name":"Old","tracks":[]}],"themeMode":"Light"}""").getOrThrow()
+            assertTrue(legacy.legacy)
+            assertEquals(ThemeMode.Light, legacy.library.themeMode)
+
+            // Invalid, unrelated, truncated, unsupported version, and unsafe files must all fail.
+            val rejected = listOf(
+                "",
+                "   ",
+                "{}",
+                """{"unrelated":true}""",
+                """{"foo":"bar","count":1}""",
+                "[]",
+                """{"format":"other-app","version":1,"library":{}}""",
+                """{"format":"orphic-backup","version":99,"library":{}}""",
+                """{"format":"orphic-backup","version":1}""",
+                """{"format":"orphic-backup","version":1,"library":{"playlists":[{"name":"","tracks":[]}]}}""",
+                """{"format":"orphic-backup","version":1,"library":{"playbackSpeed":9.0}}""",
+                """{"format":"orphic-backup","version":1,"library":{"eqBands":[0,0]}}""",
+                """{"format":"orphic-backup","version":1,"library":{"favourites":[{"id":"file:///data/user/0/org.aura.player/files/../databases/aura.db","provider":"Device","title":"Bad","artist":{"name":"X"}}]}}""",
+                """{"format":"orphic-backup","version":1,"library":""", // truncated
+            )
+            for (bad in rejected) {
+                assertTrue(store.decodeBackup(bad).isFailure, "Expected rejection for: $bad")
+            }
+
+            // Oversized input rejected.
+            val huge = "x".repeat(ListeningStore.MAX_BACKUP_BYTES + 10)
+            assertTrue(store.decodeBackup(huge).isFailure)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun pauseHistoryAlsoStopsRememberedSearchAndListenerDefaultsLocalOnly() {
+        val paused = Listening(searchHistory = listOf("existing"), pauseHistory = true)
+        assertEquals(listOf("existing"), paused.rememberedSearch("New Query").searchHistory)
+
+        assertFalse(paused.copy(listenBrainzEnabled = true).canScrobble())
+        val active = paused.copy(pauseHistory = false)
+        assertTrue(active.copy(listenBrainzEnabled = true).canScrobble())
+        assertFalse(active.canScrobble())
+        assertEquals(listOf("New Query", "existing"), active.rememberedSearch("New Query").searchHistory)
+
+        // Default listener profile stays local with sync disabled, while legacy sync=true still decodes.
+        val local = ListenerProfile(name = "Listener")
+        assertFalse(local.sync)
+        val decoded = kotlinx.serialization.json.Json.decodeFromString(
+            ListenerProfile.serializer(),
+            """{"name":"Alex","sync":true,"nickname":"@alex"}""",
+        )
+        assertEquals("Alex", decoded.name)
+        assertTrue(decoded.sync)
+        assertFalse(decoded.countEnabled)
+        assertFailsWith<IllegalStateException> { decoded.countFields("1", 123L) }
+        assertEquals("@alex", decoded.nickname)
+    }
+
+    @Test fun listenerCountRequiresConsentAndNeverSerializesNamesToFirestore() {
+        val profile = ListenerProfile("Private name", nickname = "@private")
+        assertFalse(profile.countEnabled)
+        val optedIn = profile.copy(countEnabled = true)
+        val encoded = kotlinx.serialization.json.Json.encodeToString(ListenerProfile.serializer(), optedIn)
+        val restored = kotlinx.serialization.json.Json.decodeFromString(ListenerProfile.serializer(), encoded)
+        assertEquals(optedIn, restored)
+        assertEquals(mapOf<String, Any>("name" to "Listener", "appVersion" to "0.7.0", "lastActive" to 123L),
+            restored.countFields("0.7.0", 123L))
+        assertFailsWith<IllegalStateException> { restored.copy(countEnabled = false).countFields("0.7.0", 456L) }
     }
 }

@@ -97,7 +97,7 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
                 Modifier
                     .width(140.dp)
                     .pressScale(target = 0.96f) {
-                        if (t.availability == Availability.MetadataOnly) actions.options(t, null) else play(t)
+                        if (!t.hasPlaybackSource()) actions.options(t, null) else play(t)
                     },
             ) {
                 Box {
@@ -110,7 +110,7 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
                     }
                 }
                 TrackTitle(t, active, Modifier.padding(top = 8.dp))
-                if (t.availability == Availability.MetadataOnly) {
+                if (!t.hasPlaybackSource()) {
                     Text(
                         "Metadata only",
                         color = p.sub.copy(alpha = 0.8f),
@@ -487,11 +487,11 @@ private fun SearchStart(
         if (!landing) emptyList() else {
             val skip = recent.take(4) + features
             val freshPool = (a.saved.favourites + feed.tracks)
-                .filter { it.availability != Availability.MetadataOnly && !a.saved.isHidden(it) }
+                .filter { it.hasPlaybackSource() && !a.saved.isHidden(it) }
                 .filterNot { candidate -> skip.any { it.sameAs(candidate) } }
                 .distinctBy { it.provider to it.id }
             (if (freshPool.size >= 6) freshPool else (a.saved.favourites + recent + feed.tracks)
-                .filter { it.availability != Availability.MetadataOnly && !a.saved.isHidden(it) }
+                .filter { it.hasPlaybackSource() && !a.saved.isHidden(it) }
                 .distinctBy { it.provider to it.id }
             ).take(6)
         }
@@ -552,7 +552,7 @@ private fun SearchStart(
                     listOfNotNull(collection?.subtitle?.takeIf { it.isNotBlank() && it != title },
                         count.takeIf { feed.tracks.isNotEmpty() }).joinToString(" · "),
                     collection?.kind == CollectionKind.Artist)
-                feed.tracks.firstOrNull { it.availability != Availability.MetadataOnly }?.let { first ->
+                feed.tracks.firstOrNull { it.hasPlaybackSource() }?.let { first ->
                     Box(Modifier.fillMaxWidth().padding(bottom = 14.dp), contentAlignment = Alignment.Center) {
                         PlayButton { play(first) }
                     }

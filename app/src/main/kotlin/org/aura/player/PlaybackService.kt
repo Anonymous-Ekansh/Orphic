@@ -35,15 +35,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
-import org.aura.core.Album
-import org.aura.core.Artist
 import org.aura.core.AudioSignal
-import org.aura.core.Availability
-import org.aura.core.BROWSER_USER_AGENT
+import org.aura.core.Capability
 import org.aura.core.ResolvedStream
-import org.aura.core.SpotifyProvider
 import org.aura.core.StreamFailure
-import org.aura.core.Track
 import org.aura.core.YouTubeProvider
 import org.aura.core.normalizedVolume
 import java.util.concurrent.atomic.AtomicReference
@@ -121,19 +116,19 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val app = application as AuraApp
         val youtube = app.youtube
-        val spotify = app.spotify
         // Use the same OkHttp TLS/HTTP2 stack as the resolver probe so Media3 requests match.
         val http = OkHttpDataSource.Factory(app.streamHttpClient)
-        val cachedHttp = CacheDataSource.Factory()
-            .setCache(app.mediaCache())
-            .setUpstreamDataSourceFactory(http)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        // The session only accepts this provider's own IDs. Disk storage requires a
+        // separate provider capability in addition to the listener's preference.
         val remoteSwitcher = DataSource.Factory {
-            if (mediaCacheEnabled) cachedHttp.createDataSource() else http.createDataSource()
+            if (mediaCacheEnabled && Capability.DiskCache in youtube.capabilities) {
+                CacheDataSource.Factory().setCache(app.mediaCache())
+                    .setUpstreamDataSourceFactory(http)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    .createDataSource()
+            } else http.createDataSource()
         }
         val direct = DefaultDataSource.Factory(this, remoteSwitcher)
-        // Resolve each remote track when Media3 opens it. YouTube links and Spotify
-        // metadata both resolve on demand to a fresh audio stream URL.
         val resolving = ResolvingDataSource.Factory(direct) { spec ->
             val uri = spec.uri
             when {
@@ -149,31 +144,6 @@ class PlaybackService : MediaSessionService() {
                         .setHttpRequestHeaders(stream.headers)
                         .build()
                 }
-                uri.scheme == "aura" && uri.host in setOf("spotify", "spotify-video") -> {
-                    val id = uri.lastPathSegment.orEmpty()
-                    val track = Track(
-                        id = id,
-                        provider = SpotifyProvider.NAME,
-                        title = uri.getQueryParameter("title").orEmpty(),
-                        artist = Artist(uri.getQueryParameter("artist").orEmpty().ifBlank { "Online" }),
-                        album = uri.getQueryParameter("album")?.let { Album(it) },
-                        durationMs = uri.getQueryParameter("duration")?.toLongOrNull() ?: 0L,
-                        artwork = uri.getQueryParameter("artwork"),
-                        availability = Availability.Stream,
-                    )
-                    val stream = runBlocking(Dispatchers.IO) { spotify.resolveStream(track) }
-                    if (stream == null) {
-                        throw StreamException(spotify.failure(id) ?: StreamFailure.NoMatch)
-                    }
-                    putStreamMeta("${SpotifyProvider.NAME}:$id", stream)
-                    spec.buildUpon()
-                        .setUri(Uri.parse(stream.url))
-                        .setHttpRequestHeaders(stream.headers)
-                        .build()
-                }
-                uri.scheme == "https" -> spec.buildUpon()
-                    .setHttpRequestHeaders(mapOf("User-Agent" to BROWSER_USER_AGENT))
-                    .build()
                 else -> spec
             }
         }
@@ -269,17 +239,6 @@ class PlaybackService : MediaSessionService() {
                 if (info == null) return
                 when (provider) {
                     YouTubeProvider.NAME -> youtube.onStreamHttpError(trackId, info.status, info.urlExpired)
-                    SpotifyProvider.NAME -> spotify.onStreamHttpError(
-                        Track(
-                            id = trackId,
-                            provider = SpotifyProvider.NAME,
-                            title = item.mediaMetadata.title?.toString().orEmpty(),
-                            artist = Artist(item.mediaMetadata.artist?.toString().orEmpty()),
-                            availability = Availability.Stream,
-                        ),
-                        info.status,
-                        info.urlExpired,
-                    )
                 }
             }
         })
@@ -351,13 +310,13 @@ class PlaybackService : MediaSessionService() {
                     else mediaItems.mapNotNull { item ->
                         val uri = item.requestMetadata.mediaUri ?: return@mapNotNull null
                         val allowed = when (uri.scheme) {
-                            "content", "https" -> true
+                            "content" -> true
                             "file" -> runCatching {
                                 val downloadsRoot = java.io.File(filesDir, "downloads").canonicalPath
                                 val targetPath = java.io.File(uri.path.orEmpty()).canonicalPath
                                 targetPath.startsWith("$downloadsRoot/")
                             }.getOrDefault(false)
-                            "aura" -> uri.host in setOf("youtube", "spotify", "youtube-video", "spotify-video") && !uri.lastPathSegment.isNullOrEmpty()
+                            "aura" -> uri.host in setOf("youtube", "youtube-video") && !uri.lastPathSegment.isNullOrEmpty()
                             else -> false
                         }
                         if (!allowed) return@mapNotNull null

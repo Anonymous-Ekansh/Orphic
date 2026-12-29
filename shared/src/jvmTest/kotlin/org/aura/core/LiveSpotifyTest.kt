@@ -11,8 +11,7 @@ class LiveSpotifyTest {
     @Test fun searchCollectionsAndDiscovery() = runBlocking {
         val http = HttpClient(OkHttp) { install(HttpTimeout) }
         try {
-            val youtube = YouTubeProvider(http, System::currentTimeMillis)
-            val spotify = SpotifyProvider(http, youtube, System::currentTimeMillis)
+            val spotify = SpotifyProvider(http, System::currentTimeMillis)
 
             val discover = spotify.browse("", 0, SearchFilter.Songs)
             assertTrue(discover.collections.isNotEmpty(), "Discovery should include curated playlists")

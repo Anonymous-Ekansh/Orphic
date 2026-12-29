@@ -73,7 +73,7 @@ internal fun displayLicense(raw: String?): String? {
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
-                    listOfNotNull("Source page", displayLicense(credit.license)).joinToString(" · ") + " ↗",
+                    listOfNotNull("${track.provider} source", displayLicense(credit.license)).joinToString(" · ") + " ↗",
                     color = p.sub,
                     fontSize = 12.sp,
                 )
@@ -96,7 +96,7 @@ internal fun displayLicense(raw: String?): String? {
     track: Track,
     active: Boolean,
     play: () -> Unit,
-    playlist: String? = null,
+    playlist: Pair<Playlist, Int>? = null,
     pos: SegmentPos = SegmentPos.Single,
     remove: (() -> Unit)? = null,
     status: String? = null,
@@ -107,7 +107,7 @@ internal fun displayLicense(raw: String?): String? {
     val motion = LocalMotion.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val playable = track.availability != Availability.MetadataOnly
+    val playable = track.hasPlaybackSource()
     val canSwipeQueue = playable && remove == null
     val swipeOffset = remember { Animatable(0f) }
     val rowClick: () -> Unit = if (playable) play else ({ actions.options(track, playlist) })
@@ -185,7 +185,7 @@ internal fun displayLicense(raw: String?): String? {
             TrackTitle(track, active, Modifier.fillMaxWidth(), status = status)
             if (!playable) {
                 Spacer(Modifier.height(3.dp))
-                Badge("Metadata only")
+                Badge("${track.provider} · Metadata only")
             } else displayLicense(track.credit?.license)?.let { lic ->
                 Text(
                     lic,
@@ -229,7 +229,7 @@ internal fun displayLicense(raw: String?): String? {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun TrackOptions(
     track: Track,
-    origin: String?,
+    origin: Pair<Playlist, Int>?,
     state: Playback,
     forget: (Track) -> Unit,
     close: () -> Unit,
@@ -238,7 +238,7 @@ internal fun displayLicense(raw: String?): String? {
     val a = LocalActions.current
     var choosing by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
-    val playable = track.availability != Availability.MetadataOnly
+    val playable = track.hasPlaybackSource()
     fun save(title: String) {
         a.change { it.save(title, track) }
         close()
@@ -287,7 +287,7 @@ internal fun displayLicense(raw: String?): String? {
                         ),
                     )
                     Spacer(Modifier.width(8.dp))
-                    val valid = name.isNotBlank() && a.saved.playlists.none { it.name == name.trim() }
+                    val valid = name.isNotBlank() && a.saved.playlists.none { it.name.equals(name.trim(), true) }
                     Box(
                         Modifier
                             .pressScale(enabled = valid, target = 0.96f) { save(name.trim()) }
@@ -331,10 +331,7 @@ internal fun displayLicense(raw: String?): String? {
                                 a.removeDownload(track)
                                 close()
                             })
-                            is DownloadState.Failed, DownloadState.Idle -> add(Triple(Glyph.Download, "Download for offline") {
-                                a.downloadTrack(track)
-                                close()
-                            })
+                            is DownloadState.Failed, DownloadState.Idle -> Unit
                         }
                     }
                     if (track.availability == Availability.Stream && origin == null) {
@@ -351,15 +348,16 @@ internal fun displayLicense(raw: String?): String? {
                         }
                     }
                     if (origin != null) {
-                        val pl = a.saved.playlists.find { it.name == origin }
-                        val idx = pl?.tracks?.indexOfFirst(track::sameAs) ?: -1
-                        if (pl != null && idx > 0) {
-                            add(Triple(Glyph.Up, "Move up in playlist") { a.change { it.moveTrackInPlaylist(origin, idx, idx - 1) }; close() })
+                        val (pl, idx) = origin
+                        if (pl in a.saved.playlists && pl.tracks.getOrNull(idx) == track) {
+                            fun move(to: Int) {
+                                a.change { if (pl in it.playlists) it.moveTrackInPlaylist(pl.name, idx, to) else it }
+                                close()
+                            }
+                            if (idx > 0) add(Triple(Glyph.Up, "Move up in playlist") { move(idx - 1) })
+                            if (idx < pl.tracks.lastIndex) add(Triple(Glyph.Down, "Move down in playlist") { move(idx + 1) })
+                            add(Triple(Glyph.Remove, "Remove from playlist") { a.change { it.removeAt(pl, idx) }; close() })
                         }
-                        if (pl != null && idx in 0 until pl.tracks.lastIndex) {
-                            add(Triple(Glyph.Down, "Move down in playlist") { a.change { it.moveTrackInPlaylist(origin, idx, idx + 1) }; close() })
-                        }
-                        add(Triple(Glyph.Remove, "Remove from playlist") { a.change { it.remove(track, origin) }; close() })
                     }
                     if (track.provider == "Device") {
                         val queued = state.queue.any(track::sameAs)
@@ -560,7 +558,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
     BackHandler(!root, ::backToLibrary)
     if (renaming && list != null) {
         val trimmed = renameText.trim()
-        val valid = trimmed.isNotEmpty() && (trimmed == list.name || a.saved.playlists.none { it.name == trimmed })
+        val valid = trimmed.isNotEmpty() && (a.saved.playlists.none { it != list && it.name.equals(trimmed, true) })
         AlertDialog(
             { renaming = false },
             containerColor = p.sheetBg,
@@ -602,7 +600,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
             shape = RoundedCornerShape(22.dp),
             confirmButton = {
                 TextButton({
-                    a.change { it.updatePlaylist(list.name, trimmed, renameDesc) }
+                    a.change { if (list in it.playlists) it.updatePlaylist(list.name, trimmed, renameDesc) else it }
                     opened = trimmed
                     renaming = false
                 }, enabled = valid) {
@@ -623,7 +621,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
             shape = RoundedCornerShape(22.dp),
             confirmButton = {
                 TextButton({
-                    a.change { it.copy(playlists = it.playlists.filterNot { pl -> pl.name == list.name }) }
+                    a.change { it.copy(playlists = it.playlists.filterNot { pl -> pl == list }) }
                     confirm = false
                     opened = null
                 }) { Text("Delete", color = p.limeInk, fontWeight = FontWeight.SemiBold) }
@@ -633,7 +631,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
     }
     if (creating) {
         val trimmed = newName.trim()
-        val valid = trimmed.isNotEmpty() && a.saved.playlists.none { it.name == trimmed }
+        val valid = trimmed.isNotEmpty() && a.saved.playlists.none { it.name.equals(trimmed, true) }
         AlertDialog(
             { creating = false; newName = "" },
             containerColor = p.sheetBg,
@@ -659,7 +657,10 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
             shape = RoundedCornerShape(22.dp),
             confirmButton = {
                 TextButton({
-                    a.change { it.copy(playlists = it.playlists + Playlist(trimmed, emptyList())) }
+                    a.change { current ->
+                        if (current.playlists.any { it.name.equals(trimmed, true) }) current
+                        else current.copy(playlists = current.playlists + Playlist(trimmed, emptyList()))
+                    }
                     category = "Playlists"
                     creating = false
                     newName = ""
@@ -677,6 +678,11 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
         else -> emptyList()
     }
     val tracks = remember(rawTracks, a.saved.librarySort) { rawTracks.sortedByMode(a.saved.librarySort) }
+    // Stable sorting preserves occurrence order for equal rows. Edit the original slot.
+    val positions = remember(rawTracks, tracks) {
+        val indices = rawTracks.indices.groupBy { rawTracks[it] }.mapValues { ArrayDeque(it.value) }
+        tracks.map { indices.getValue(it).removeFirst() }
+    }
     val rootScroll = categories.associateWith { key(it) { rememberLazyListState() } }
     val motion = LocalMotion.current
     var lastTap by remember { mutableIntStateOf(reselect) }
@@ -760,7 +766,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                         }
                     } else if ((detail != null || !grouped && section != "Playlists") && tracks.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            tracks.firstOrNull { it.availability != Availability.MetadataOnly }?.let { first ->
+                            tracks.firstOrNull { it.hasPlaybackSource() }?.let { first ->
                                 PlayButton { a.engine.play(Playlist(detail ?: section, tracks), first) }
                             }
                             Spacer(Modifier.weight(1f))
@@ -887,7 +893,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                                 Text(pl.name, color = p.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Label(plural(pl.tracks.size, "track"), p.sub, Modifier.padding(top = 2.dp), tabular = true)
                             }
-                            val first = pl.tracks.firstOrNull { it.availability != Availability.MetadataOnly }
+                            val first = pl.tracks.firstOrNull { it.hasPlaybackSource() }
                             if (first != null) Tool(Glyph.Play, "Play " + pl.name, p.ink, 21.dp) {
                                 a.engine.play(pl, first)
                             } else Symbol(Glyph.Right, tint = p.sub, size = 18.dp)
@@ -903,12 +909,12 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                             else -> Empty(Glyph.History, "No listening history", "Tracks you play will appear here.")
                         }
                     }
-                    itemsIndexed(tracks, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
+                    itemsIndexed(tracks, key = { i, t -> t.provider + ":" + t.id + ":" + positions[i] }) { idx, t ->
                         TrackRow(
                             t,
                             t.sameAs(current),
-                            { a.engine.play(Playlist(list?.name ?: group ?: section, tracks), t) },
-                            list?.name,
+                            { a.engine.play(Playlist(list?.name ?: group ?: section, tracks), t, idx) },
+                            list?.let { it to positions[idx] },
                             pos = segmentPos(idx, tracks.size),
                             status = if (t.isDownloadedLocal()) "Downloaded" else null,
                         )
@@ -1025,7 +1031,7 @@ private class QueuePreview(tracks: List<Track>) {
     }
     if (saving) {
         val trimmed = saveName.trim()
-        val valid = trimmed.isNotEmpty() && a.saved.playlists.none { it.name == trimmed }
+        val valid = trimmed.isNotEmpty() && a.saved.playlists.none { it.name.equals(trimmed, true) }
         AlertDialog(
             { saving = false; saveName = "" },
             containerColor = p.sheetBg,
@@ -1217,6 +1223,8 @@ private class QueuePreview(tracks: List<Track>) {
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable internal fun Settings(
     listener: ListenerProfile,
+    countAvailable: Boolean,
+    onCountChange: (Boolean) -> Unit,
     darkTheme: Boolean,
     motion: Boolean,
     current: Track?,
@@ -1533,6 +1541,16 @@ private class QueuePreview(tracks: List<Track>) {
                         pos = SegmentPos.First,
                         onClick = openStats,
                     )
+                    if (countAvailable) {
+                        SettingsSwitchRow(
+                            icon = Glyph.History,
+                            title = "Include me in listener counts",
+                            subtitle = "Send an anonymous ID, app version and last visit to Firebase.",
+                            checked = listener.countEnabled,
+                            pos = SegmentPos.Middle,
+                            onChange = onCountChange,
+                        )
+                    }
                     SettingsValueRow(
                         icon = Glyph.Spark,
                         title = "ListenBrainz",
@@ -1540,14 +1558,6 @@ private class QueuePreview(tracks: List<Track>) {
                         value = if (listenBrainzUser != null) (if (s.listenBrainzEnabled) "On" else "Paused") else "Off",
                         pos = SegmentPos.Middle,
                         onClick = openListenBrainz,
-                    )
-                    SettingsSwitchRow(
-                        icon = Glyph.Volume,
-                        title = "Audio cache",
-                        subtitle = "Reuse recently streamed audio (max 256 MB).",
-                        checked = s.mediaCacheEnabled,
-                        pos = SegmentPos.Middle,
-                        onChange = { v -> a.change { it.copy(mediaCacheEnabled = v) } },
                     )
                     SettingsValueRow(
                         icon = Glyph.Trash,
@@ -1566,7 +1576,7 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsSwitchRow(
                         icon = Glyph.History,
                         title = "Pause history",
-                        subtitle = "Stop saving newly played tracks locally.",
+                        subtitle = "Pause plays, searches, scrobbling and artist graph lookups.",
                         checked = s.pauseHistory,
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(pauseHistory = v) } },
@@ -1694,8 +1704,7 @@ private class QueuePreview(tracks: List<Track>) {
             Label("Version $installedVersion  ·  Free & open source  ·  Pixelify Sans & Outfit")
             Spacer(Modifier.height(8.dp))
             Text(
-                if (listener.sync) "Orphic shares your name, installation ID, app version and last open time with the developer via Firebase. Your library stays on this device."
-                else "Your listener profile and library stay on this device.",
+                "Your profile stays on this device. Online recommendations use artist names and track IDs.",
                 color = p.sub.copy(alpha = 0.88f),
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
