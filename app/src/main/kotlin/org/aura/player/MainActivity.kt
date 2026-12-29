@@ -704,7 +704,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun resolveImportConflict(mode: PlaylistMergeMode) {
         val pending = importState.value.pendingConflict ?: return
         importState.value = importState.value.copy(pendingConflict = null)
-        commitImportedPlaylist(pending.title, pending.incoming, mode, pending.source, pending.sourceId)
+        commitImportedPlaylist(pending.title, pending.incoming, mode, pending.source, pending.sourceId, pending.expected)
     }
 
     private fun handleImportedTracks(title: String, tracks: List<Track>, source: String? = null, sourceId: String? = null) {
@@ -713,12 +713,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             return
         }
         val cleanName = PlaylistImportMerger.cleanTitle(title)
-        val exists = listening.value.playlists.any { it.name.equals(cleanName, ignoreCase = true) }
-        if (exists) {
+        val existing = listening.value.playlists.find { it.name.equals(cleanName, ignoreCase = true) }
+        if (existing != null) {
             importState.value = importState.value.copy(
                 busy = false,
                 error = null,
-                pendingConflict = PendingImportConflict(cleanName, tracks.size, tracks, source, sourceId),
+                pendingConflict = PendingImportConflict(cleanName, tracks.size, tracks, source, sourceId, existing),
             )
         } else {
             importState.value = importState.value.copy(busy = false, error = null)
@@ -732,11 +732,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         mode: PlaylistMergeMode,
         source: String? = null,
         sourceId: String? = null,
+        expected: Playlist? = null,
     ) {
         var resultName = PlaylistImportMerger.cleanTitle(title)
         var resultCount = tracks.size
         change(
             edit = { current ->
+                val target = current.playlists.find { it.name == title }
+                    ?: current.playlists.find { it.name.equals(title, true) }
+                if (mode != PlaylistMergeMode.Copy && target != expected) throw StaleLibrary()
                 val (next, saved) = PlaylistImportMerger.apply(current, title, tracks, mode, source, sourceId)
                 resultName = saved.name
                 resultCount = saved.tracks.size
@@ -772,29 +776,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     }
                     "SpotifyLink" -> withContext(Dispatchers.IO) {
                         val collection = MusicCollection(srcId, spotify.name, CollectionKind.Playlist, playlist.name, url = srcId)
-                        val loaded = LinkedHashMap<String, Track>()
-                        var offset: Int? = 0
-                        var pages = 0
-                        while (offset != null && pages < 20 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
-                            val page = spotify.collection(collection, offset)
-                            page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
-                            offset = page.next
-                            pages++
-                        }
-                        loaded.values.toList()
+                        val loaded = PlaylistImportMerger.loadPages(spotify, collection)
+                        loaded
                     }
                     "YouTubeLink" -> withContext(Dispatchers.IO) {
                         val collection = MusicCollection(srcId, youtube.name, CollectionKind.Playlist, playlist.name, url = srcId)
-                        val loaded = LinkedHashMap<String, Track>()
-                        var offset: Int? = 0
-                        var pages = 0
-                        while (offset != null && pages < 10 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
-                            val page = youtube.collection(collection, offset)
-                            page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
-                            offset = page.next
-                            pages++
-                        }
-                        loaded.values.toList()
+                        val loaded = PlaylistImportMerger.loadPages(youtube, collection)
+                        loaded
                     }
                     else -> emptyList()
                 }
@@ -802,7 +790,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     message.value = "No tracks returned while syncing “${playlist.name}”."
                     return@launch
                 }
-                commitImportedPlaylist(playlist.name, tracks, PlaylistMergeMode.Merge, src, srcId)
+                commitImportedPlaylist(playlist.name, tracks, PlaylistMergeMode.Merge, src, srcId, playlist)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -916,21 +904,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 title = "Spotify import",
                                 url = parsed.canonicalUrl,
                             )
-                            val loaded = LinkedHashMap<String, Track>()
-                            var offset: Int? = 0
-                            var pages = 0
-                            while (offset != null && pages < 20 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
-                                val page = spotify.collection(collection, offset)
-                                page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
-                                offset = page.next
-                                pages++
-                            }
+                            val loaded = PlaylistImportMerger.loadPages(spotify, collection)
                             val title = if (parsed.kind == CollectionKind.Album) {
-                                loaded.values.firstOrNull()?.album?.title ?: "Spotify album"
+                                loaded.firstOrNull()?.album?.title ?: "Spotify album"
                             } else {
                                 spotify.playlistTitle(parsed.canonicalUrl) ?: "Spotify playlist"
                             }
-                            title to loaded.values.toList()
+                            title to loaded
                         }
                         RemotePlaylistSource.YouTubeMusic -> {
                             val collection = MusicCollection(
@@ -940,16 +920,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 title = "YouTube playlist",
                                 url = parsed.canonicalUrl,
                             )
-                            val loaded = LinkedHashMap<String, Track>()
-                            var offset: Int? = 0
-                            var pages = 0
-                            while (offset != null && pages < 10 && loaded.size < PlaylistImportMerger.MAX_IMPORT_TRACKS) {
-                                val page = youtube.collection(collection, offset)
-                                page.tracks.forEach { loaded.putIfAbsent(it.id, it) }
-                                offset = page.next
-                                pages++
-                            }
-                            "YouTube playlist" to loaded.values.toList()
+                            val loaded = PlaylistImportMerger.loadPages(youtube, collection)
+                            "YouTube playlist" to loaded
                         }
                     }
                 }
@@ -1401,6 +1373,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
+    private class StaleLibrary : Exception()
+
     fun change(edit: (Listening) -> Listening) = change(edit = edit, onSaved = null)
 
     private fun change(edit: (Listening) -> Listening, onSaved: ((Listening) -> Unit)?) {
@@ -1435,6 +1409,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
+                } catch (_: StaleLibrary) {
+                    message.value = "Library changed. Review the latest version and try again."
                 } catch (_: Exception) {
                     message.value = "Couldn’t save your library changes."
                 }

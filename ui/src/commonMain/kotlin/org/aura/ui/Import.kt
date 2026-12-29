@@ -34,6 +34,7 @@ data class PendingImportConflict(
     val incoming: List<Track>,
     val source: String? = null,
     val sourceId: String? = null,
+    val expected: Playlist,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

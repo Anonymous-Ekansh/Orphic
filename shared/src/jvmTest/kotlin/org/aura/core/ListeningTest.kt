@@ -91,10 +91,10 @@ class ListeningTest {
         assertEquals(listOf("Ed Sheeran"), state.removeSearch("Hindi Hits").searchHistory)
 
         state = state.saveQueueAsPlaylist("Roadtrip", listOf(t1, t2, t1, t3))
-        assertEquals(listOf(t1, t2, t3), state.playlists.single().tracks)
+        assertEquals(listOf(t1, t2, t1, t3), state.playlists.single().tracks)
         state = state.renamePlaylist("Roadtrip", "Late Drive")
         assertEquals("Late Drive", state.playlists.single().name)
-        assertEquals(listOf(t1, t2, t3), state.playlists.single().tracks)
+        assertEquals(listOf(t1, t2, t1, t3), state.playlists.single().tracks)
 
         assertEquals(listOf(t2, t3, t1), listOf(t1, t2, t3).sortedByMode(LibrarySort.Title))
         assertEquals(listOf(t2, t1, t3), listOf(t1, t2, t3).sortedByMode(LibrarySort.Artist))

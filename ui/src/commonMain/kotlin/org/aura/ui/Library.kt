@@ -96,7 +96,7 @@ internal fun displayLicense(raw: String?): String? {
     track: Track,
     active: Boolean,
     play: () -> Unit,
-    playlist: String? = null,
+    playlist: Pair<Playlist, Int>? = null,
     pos: SegmentPos = SegmentPos.Single,
     remove: (() -> Unit)? = null,
     status: String? = null,
@@ -229,7 +229,7 @@ internal fun displayLicense(raw: String?): String? {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun TrackOptions(
     track: Track,
-    origin: String?,
+    origin: Pair<Playlist, Int>?,
     state: Playback,
     forget: (Track) -> Unit,
     close: () -> Unit,
@@ -287,7 +287,7 @@ internal fun displayLicense(raw: String?): String? {
                         ),
                     )
                     Spacer(Modifier.width(8.dp))
-                    val valid = name.isNotBlank() && a.saved.playlists.none { it.name == name.trim() }
+                    val valid = name.isNotBlank() && a.saved.playlists.none { it.name.equals(name.trim(), true) }
                     Box(
                         Modifier
                             .pressScale(enabled = valid, target = 0.96f) { save(name.trim()) }
@@ -351,15 +351,16 @@ internal fun displayLicense(raw: String?): String? {
                         }
                     }
                     if (origin != null) {
-                        val pl = a.saved.playlists.find { it.name == origin }
-                        val idx = pl?.tracks?.indexOfFirst(track::sameAs) ?: -1
-                        if (pl != null && idx > 0) {
-                            add(Triple(Glyph.Up, "Move up in playlist") { a.change { it.moveTrackInPlaylist(origin, idx, idx - 1) }; close() })
+                        val (pl, idx) = origin
+                        if (pl in a.saved.playlists && pl.tracks.getOrNull(idx) == track) {
+                            fun move(to: Int) {
+                                a.change { if (pl in it.playlists) it.moveTrackInPlaylist(pl.name, idx, to) else it }
+                                close()
+                            }
+                            if (idx > 0) add(Triple(Glyph.Up, "Move up in playlist") { move(idx - 1) })
+                            if (idx < pl.tracks.lastIndex) add(Triple(Glyph.Down, "Move down in playlist") { move(idx + 1) })
+                            add(Triple(Glyph.Remove, "Remove from playlist") { a.change { it.removeAt(pl, idx) }; close() })
                         }
-                        if (pl != null && idx in 0 until pl.tracks.lastIndex) {
-                            add(Triple(Glyph.Down, "Move down in playlist") { a.change { it.moveTrackInPlaylist(origin, idx, idx + 1) }; close() })
-                        }
-                        add(Triple(Glyph.Remove, "Remove from playlist") { a.change { it.remove(track, origin) }; close() })
                     }
                     if (track.provider == "Device") {
                         val queued = state.queue.any(track::sameAs)
@@ -560,7 +561,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
     BackHandler(!root, ::backToLibrary)
     if (renaming && list != null) {
         val trimmed = renameText.trim()
-        val valid = trimmed.isNotEmpty() && (trimmed == list.name || a.saved.playlists.none { it.name == trimmed })
+        val valid = trimmed.isNotEmpty() && (a.saved.playlists.none { it != list && it.name.equals(trimmed, true) })
         AlertDialog(
             { renaming = false },
             containerColor = p.sheetBg,
@@ -602,7 +603,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
             shape = RoundedCornerShape(22.dp),
             confirmButton = {
                 TextButton({
-                    a.change { it.updatePlaylist(list.name, trimmed, renameDesc) }
+                    a.change { if (list in it.playlists) it.updatePlaylist(list.name, trimmed, renameDesc) else it }
                     opened = trimmed
                     renaming = false
                 }, enabled = valid) {
@@ -623,7 +624,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
             shape = RoundedCornerShape(22.dp),
             confirmButton = {
                 TextButton({
-                    a.change { it.copy(playlists = it.playlists.filterNot { pl -> pl.name == list.name }) }
+                    a.change { it.copy(playlists = it.playlists.filterNot { pl -> pl == list }) }
                     confirm = false
                     opened = null
                 }) { Text("Delete", color = p.limeInk, fontWeight = FontWeight.SemiBold) }
@@ -633,7 +634,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
     }
     if (creating) {
         val trimmed = newName.trim()
-        val valid = trimmed.isNotEmpty() && a.saved.playlists.none { it.name == trimmed }
+        val valid = trimmed.isNotEmpty() && a.saved.playlists.none { it.name.equals(trimmed, true) }
         AlertDialog(
             { creating = false; newName = "" },
             containerColor = p.sheetBg,
@@ -659,7 +660,10 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
             shape = RoundedCornerShape(22.dp),
             confirmButton = {
                 TextButton({
-                    a.change { it.copy(playlists = it.playlists + Playlist(trimmed, emptyList())) }
+                    a.change { current ->
+                        if (current.playlists.any { it.name.equals(trimmed, true) }) current
+                        else current.copy(playlists = current.playlists + Playlist(trimmed, emptyList()))
+                    }
                     category = "Playlists"
                     creating = false
                     newName = ""
@@ -677,6 +681,11 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
         else -> emptyList()
     }
     val tracks = remember(rawTracks, a.saved.librarySort) { rawTracks.sortedByMode(a.saved.librarySort) }
+    // Stable sorting preserves occurrence order for equal rows. Edit the original slot.
+    val positions = remember(rawTracks, tracks) {
+        val indices = rawTracks.indices.groupBy { rawTracks[it] }.mapValues { ArrayDeque(it.value) }
+        tracks.map { indices.getValue(it).removeFirst() }
+    }
     val rootScroll = categories.associateWith { key(it) { rememberLazyListState() } }
     val motion = LocalMotion.current
     var lastTap by remember { mutableIntStateOf(reselect) }
@@ -903,12 +912,12 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                             else -> Empty(Glyph.History, "No listening history", "Tracks you play will appear here.")
                         }
                     }
-                    itemsIndexed(tracks, key = { _, t -> t.provider + ":" + t.id }) { idx, t ->
+                    itemsIndexed(tracks, key = { i, t -> t.provider + ":" + t.id + ":" + positions[i] }) { idx, t ->
                         TrackRow(
                             t,
                             t.sameAs(current),
-                            { a.engine.play(Playlist(list?.name ?: group ?: section, tracks), t) },
-                            list?.name,
+                            { a.engine.play(Playlist(list?.name ?: group ?: section, tracks), t, idx) },
+                            list?.let { it to positions[idx] },
                             pos = segmentPos(idx, tracks.size),
                             status = if (t.isDownloadedLocal()) "Downloaded" else null,
                         )
@@ -1025,7 +1034,7 @@ private class QueuePreview(tracks: List<Track>) {
     }
     if (saving) {
         val trimmed = saveName.trim()
-        val valid = trimmed.isNotEmpty() && a.saved.playlists.none { it.name == trimmed }
+        val valid = trimmed.isNotEmpty() && a.saved.playlists.none { it.name.equals(trimmed, true) }
         AlertDialog(
             { saving = false; saveName = "" },
             containerColor = p.sheetBg,

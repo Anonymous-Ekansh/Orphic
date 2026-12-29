@@ -47,7 +47,7 @@ internal class Actions(
     val downloadTrack: (Track) -> Unit = {},
     val removeDownload: (Track) -> Unit = {},
     val clearDownloadError: (String) -> Unit = {},
-    val options: (Track, String?) -> Unit,
+    val options: (Track, Pair<Playlist, Int>?) -> Unit,
 )
 
 internal val LocalActions = staticCompositionLocalOf<Actions> { error("No player") }
@@ -175,7 +175,7 @@ fun Orphic(
     var replay by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var options by remember { mutableStateOf<Track?>(null) }
-    var origin by remember { mutableStateOf<String?>(null) }
+    var origin by remember { mutableStateOf<Pair<Playlist, Int>?>(null) }
     val screens = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0

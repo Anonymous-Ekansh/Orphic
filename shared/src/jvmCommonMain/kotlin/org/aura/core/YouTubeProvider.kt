@@ -340,7 +340,7 @@ class YouTubeProvider(
         val page = io { session.extractor.getPage(token) }
         val title = runCatching { session.extractor.name }.getOrNull()?.trim()?.ifBlank { item.title } ?: item.title
         val tracks = page.items.mapNotNull { playlistTrack(it, title) }
-        if (page.nextPage != null) session.pages.add(page.nextPage)
+        if (page.nextPage != null && session.pages.size == offset + 1) session.pages.add(page.nextPage)
         return Page(tracks = tracks, next = if (page.nextPage != null) offset + 1 else null)
     }
 

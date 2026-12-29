@@ -116,6 +116,25 @@ object PlaylistLinkParser {
 object PlaylistImportMerger {
     const val MAX_IMPORT_TRACKS = 500
 
+    fun incomplete(): Nothing = throw ProviderFailureException(
+        StreamFailure.Unsupported,
+        "Incomplete playlist or provider limit reached (up to $MAX_IMPORT_TRACKS tracks). Nothing was saved.",
+    )
+
+    suspend fun loadPages(provider: MusicProvider, collection: MusicCollection): List<Track> {
+        val rows = mutableListOf<Track>()
+        val seen = mutableSetOf<Int>()
+        var offset = 0
+        while (seen.add(offset) && seen.size <= MAX_IMPORT_TRACKS) {
+            val page = provider.collection(collection, offset)
+            if (page.notice != null || (page.tracks.isEmpty() && offset != 0)) incomplete()
+            rows.addAll(page.tracks)
+            if (rows.size > MAX_IMPORT_TRACKS) incomplete()
+            offset = page.next ?: return rows
+        }
+        incomplete()
+    }
+
     fun cleanTitle(raw: String, fallback: String = "Imported playlist"): String =
         raw.trim().replace(Regex("\\s+"), " ").take(60).ifEmpty { fallback }
 
@@ -124,13 +143,12 @@ object PlaylistImportMerger {
         val stem = cleanTitle(base)
         if (stem.lowercase() !in names) return stem
         var index = 2
-        while (index < 100) {
+        while (true) {
             val suffix = " ($index)"
             val candidate = stem.take(60 - suffix.length) + suffix
             if (candidate.lowercase() !in names) return candidate
             index++
         }
-        return stem.take(54) + " (new)"
     }
 
     fun apply(
@@ -141,32 +159,35 @@ object PlaylistImportMerger {
         source: String? = null,
         sourceId: String? = null,
     ): Pair<Listening, Playlist> {
-        val deduped = incoming
-            .distinctBy { "${it.provider}:${it.id}" }
-            .take(MAX_IMPORT_TRACKS)
         val cleanName = cleanTitle(title)
-        val existing = current.playlists.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }
+        val existing = current.playlists.find { it.name == title }
+            ?: current.playlists.find { it.name.equals(cleanName, ignoreCase = true) }
 
         if (existing == null || mode == PlaylistMergeMode.Copy) {
             val finalName = if (existing == null) cleanName else uniqueCopyName(cleanName, current.playlists)
-            val created = Playlist(finalName, deduped, source = source, sourceId = sourceId)
+            val created = Playlist(finalName, incoming.toList(), source = source, sourceId = sourceId)
             return current.copy(playlists = current.playlists + created) to created
         }
 
         val updated = when (mode) {
             PlaylistMergeMode.Replace -> existing.copy(
-                tracks = deduped,
-                source = source ?: existing.source,
-                sourceId = sourceId ?: existing.sourceId,
+                tracks = incoming.toList(),
+                source = source,
+                sourceId = sourceId,
             )
             PlaylistMergeMode.Merge -> {
-                val seen = existing.tracks.map { "${it.provider}:${it.id}" }.toHashSet()
-                val added = deduped.filter { seen.add("${it.provider}:${it.id}") }
-                // Never truncate existing local tracks; MAX_IMPORT_TRACKS bounds incoming provider fetches only.
+                // Match occurrences, so a second sync is idempotent without erasing repeats.
+                val remaining = existing.tracks.groupingBy { it.provider to it.id }.eachCount().toMutableMap()
+                val added = incoming.filter { track ->
+                    val key = track.provider to track.id
+                    val count = remaining[key] ?: 0
+                    if (count > 0) remaining[key] = count - 1
+                    count == 0
+                }
                 existing.copy(
                     tracks = existing.tracks + added,
-                    source = source ?: existing.source,
-                    sourceId = sourceId ?: existing.sourceId,
+                    source = existing.source ?: source,
+                    sourceId = if (existing.source == null) sourceId else existing.sourceId,
                 )
             }
             PlaylistMergeMode.Copy -> error("Handled above")

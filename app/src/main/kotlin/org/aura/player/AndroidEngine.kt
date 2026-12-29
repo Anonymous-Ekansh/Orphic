@@ -201,12 +201,12 @@ class AndroidEngine(
         )
     }
 
-    override fun play(playlist: Playlist, start: Track) {
+    override fun play(playlist: Playlist, start: Track, position: Int) {
         if (player == null) {
-            pending = { play(playlist, start) }
+            pending = { play(playlist, start, position) }
             return
         }
-        val queue = playlist.resolveQueue(sources, start) ?: return
+        val queue = playlist.resolveQueue(sources, start, position) ?: return
         player?.apply {
             setMediaItems(queue.items.map(::item), queue.startIndex, 0)
             prepare()

@@ -51,7 +51,7 @@ class PlaylistImportTest {
     }
 
     @Test
-    fun mergerSupportsMergeReplaceAndCopyWithoutDuplicating() {
+    fun mergerSupportsMergeReplaceAndCopyPreservingIncomingOccurrences() {
         val t1 = Track("id1", "YouTube", "One", Artist("A"), durationMs = 1000L)
         val t2 = Track("id2", "YouTube", "Two", Artist("B"), durationMs = 2000L)
         val t3 = Track("id3", "Spotify", "Three", Artist("C"), durationMs = 3000L, credit = Credit("https://open.spotify.com/track/id3", "via YouTube"))
@@ -59,7 +59,7 @@ class PlaylistImportTest {
 
         val (mergedState, mergedList) = PlaylistImportMerger.apply(initial, "Roadtrip", listOf(t2, t3, t3), PlaylistMergeMode.Merge)
         assertEquals("Roadtrip", mergedList.name)
-        assertEquals(listOf(t1, t2, t3), mergedList.tracks)
+        assertEquals(listOf(t1, t2, t3, t3), mergedList.tracks)
         assertEquals(1, mergedState.playlists.size)
 
         val (_, replacedList) = PlaylistImportMerger.apply(initial, "Roadtrip", listOf(t3), PlaylistMergeMode.Replace)
