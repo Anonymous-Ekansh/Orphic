@@ -144,14 +144,19 @@ data class Playback(
     val videoRendered: Boolean = false,
     val videoError: String? = null,
     val videoAspectRatio: Float = 4f / 3f,
+    val order: List<Int> = emptyList(),
 ) {
     val current get() = queue.getOrNull(index)
+    val hasNext get() = (order.lastOrNull() ?: queue.lastIndex) != index || repeat == Repeat.All
+    val hasPrevious get() = (order.firstOrNull() ?: 0) != index || repeat == Repeat.All
 }
 
 interface AudioEngine {
     val state: StateFlow<Playback>
     fun play(playlist: Playlist, start: Track, position: Int = playlist.tracks.indexOf(start))
     fun append(track: Track)
+    fun next()
+    fun previous()
     fun jump(index: Int)
     fun remove(index: Int)
     fun move(from: Int, to: Int) {}

@@ -1135,15 +1135,15 @@ private class QueuePreview(tracks: List<Track>) {
                                 tabular = true)
                         }
                     }
-                    Tool(Glyph.Previous, "Previous or restart", enabled = state.seekable || state.index > 0) {
-                        if (state.index > 0 && (state.elapsed <= 3000 || !state.seekable)) engine.jump(state.index - 1)
+                    Tool(Glyph.Previous, "Previous or restart", enabled = state.seekable || state.hasPrevious) {
+                        if (state.hasPrevious && (state.elapsed <= 3000 || !state.seekable)) engine.previous()
                         else engine.seek(0)
                     }
                     Box(Modifier.size(48.dp).clip(EdgePill).background(p.ink)
                         .pressScale(onClick = engine::toggle), contentAlignment = Alignment.Center) {
                         PlaybackGlyph(state.playing, p.bg, 23.dp)
                     }
-                    Tool(Glyph.Next, "Next", enabled = state.index < state.queue.lastIndex) { engine.jump(state.index + 1) }
+                    Tool(Glyph.Next, "Next", enabled = state.hasNext) { engine.next() }
                 }
             }
             state.error?.let { Notice(it, "Retry", engine::toggle) }

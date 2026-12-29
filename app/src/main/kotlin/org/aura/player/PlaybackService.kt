@@ -4,8 +4,6 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
-import android.net.ConnectivityManager
-import android.net.Network
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -41,13 +39,15 @@ import org.aura.core.ResolvedStream
 import org.aura.core.StreamFailure
 import org.aura.core.YouTubeProvider
 import org.aura.core.normalizedVolume
-import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
+import org.aura.core.SleepTimer
 
 class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
-    private var connectivity: ConnectivityManager? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private val lastNetworkId = AtomicReference<String?>(null)
+    private lateinit var continuity: PlaybackContinuity
+    private lateinit var resume: QueueResume
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val streamMeta = LinkedHashMap<String, ResolvedStream>(24, 0.75f, true)
     private fun putStreamMeta(key: String, stream: ResolvedStream) {
         synchronized(streamMeta) {
@@ -129,11 +129,16 @@ class PlaybackService : MediaSessionService() {
             } else http.createDataSource()
         }
         val direct = DefaultDataSource.Factory(this, remoteSwitcher)
-        val resolving = ResolvingDataSource.Factory(direct) { spec ->
+        val resolving = ResolvingDataSource.Factory(direct) resolve@{ spec ->
             val uri = spec.uri
             when {
                 uri.scheme == "aura" && uri.host in setOf("youtube", "youtube-video") -> {
                     val id = uri.lastPathSegment.orEmpty()
+                    val key = "${YouTubeProvider.NAME}:$id"
+                    OfflineDownloads.existingAudio(filesDir.resolve("downloads"), key)?.let { file ->
+                        synchronized(streamMeta) { streamMeta.remove(key) }
+                        return@resolve spec.withUri(Uri.fromFile(file))
+                    }
                     val stream = runBlocking(Dispatchers.IO) { youtube.resolveStream(id) }
                     if (stream == null) {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
@@ -148,7 +153,9 @@ class PlaybackService : MediaSessionService() {
             }
         }
         val media = DefaultMediaSourceFactory(resolving).setLoadErrorHandlingPolicy(StreamPolicy())
+        val buffer = MusicBuffer()
         val player = ExoPlayer.Builder(this)
+            .setLoadControl(buffer)
             .setMediaSourceFactory(media)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
@@ -219,13 +226,19 @@ class PlaybackService : MediaSessionService() {
                 publishWidget(player)
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) = publishWidget(player)
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = publishWidget(player)
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                    app.sleepTimer.value == SleepTimer.EndOfTrack) app.sleepTimer.value = SleepTimer.Off
+                publishWidget(player)
+            }
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 applyEffects(audioSessionId)
                 publishSignal(player)
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) publishSignal(player)
+                if (playbackState == Player.STATE_ENDED && app.sleepTimer.value == SleepTimer.EndOfTrack)
+                    app.sleepTimer.value = SleepTimer.Off
                 publishWidget(player)
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -242,18 +255,19 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         })
-        connectivity = getSystemService(ConnectivityManager::class.java)
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                val id = network.toString()
-                val previous = lastNetworkId.getAndSet(id)
-                if (previous != null && previous != id) {
-                    youtube.onNetworkChanged()
+        continuity = PlaybackContinuity(app, player, buffer)
+        resume = QueueResume(app, player)
+        serviceScope.launch {
+            app.sleepTimer.collectLatest { timer ->
+                player.pauseAtEndOfMediaItems = timer == SleepTimer.EndOfTrack
+                val minutes = timer.minutes ?: return@collectLatest
+                if (minutes > 0) {
+                    delay(minutes * 60_000L)
+                    player.pause()
+                    app.sleepTimer.value = SleepTimer.Off
                 }
             }
         }
-        networkCallback = callback
-        runCatching { connectivity?.registerDefaultNetworkCallback(callback) }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
@@ -307,21 +321,8 @@ class PlaybackService : MediaSessionService() {
                     mediaItems: List<MediaItem>,
                 ) = Futures.immediateFuture(
                     if (controller.packageName != packageName) emptyList()
-                    else mediaItems.mapNotNull { item ->
-                        val uri = item.requestMetadata.mediaUri ?: return@mapNotNull null
-                        val allowed = when (uri.scheme) {
-                            "content" -> true
-                            "file" -> runCatching {
-                                val downloadsRoot = java.io.File(filesDir, "downloads").canonicalPath
-                                val targetPath = java.io.File(uri.path.orEmpty()).canonicalPath
-                                targetPath.startsWith("$downloadsRoot/")
-                            }.getOrDefault(false)
-                            "aura" -> uri.host in setOf("youtube", "youtube-video") && !uri.lastPathSegment.isNullOrEmpty()
-                            else -> false
-                        }
-                        if (!allowed) return@mapNotNull null
-                        item.buildUpon().setUri(uri).build()
-                    }
+                    else mediaItems.map { it.playable(filesDir.resolve("downloads")) }
+                        .let { checked -> if (checked.any { it == null }) emptyList() else checked.filterNotNull() }
                 )
             }).build()
     }
@@ -375,10 +376,10 @@ class PlaybackService : MediaSessionService() {
         activePlayerRef = null
         synchronized(streamMeta) { streamMeta.clear() }
         releaseEffects()
-        networkCallback?.let { callback ->
-            runCatching { connectivity?.unregisterNetworkCallback(callback) }
-        }
-        networkCallback = null
+        continuity.close()
+        resume.close()
+        serviceScope.cancel()
+        (application as AuraApp).sleepTimer.value = SleepTimer.Off
         session.player.release()
         session.release()
         super.onDestroy()

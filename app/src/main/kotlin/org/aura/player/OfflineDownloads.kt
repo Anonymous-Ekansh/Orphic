@@ -333,12 +333,18 @@ class OfflineDownloads(
         }
     }
 
-    private fun fileStem(key: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(key.encodeToByteArray())
-        return digest.joinToString("") { "%02x".format(it) }.take(24)
-    }
-
     companion object {
+        fun existingAudio(root: File, key: String): File? {
+            val stem = fileStem(key)
+            return AUDIO_EXTENSIONS.asSequence().map { File(root, "$stem.$it") }
+                .firstOrNull { it.isFile && it.length() > 0 && isOwnedFile(root, it) }
+        }
+
+        private fun fileStem(key: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(key.encodeToByteArray())
+            return digest.joinToString("") { "%02x".format(it) }.take(24)
+        }
+
         const val CHUNK_BYTES = 512L * 1024L
         const val MAX_CHUNK_RETRIES = 3
         val AUDIO_EXTENSIONS = listOf("m4a", "webm", "ogg", "flac", "mp3", "wav")

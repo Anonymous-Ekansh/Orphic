@@ -22,6 +22,8 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class AuraApp : Application() {
+    val pauseHistory = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
+    val sleepTimer = kotlinx.coroutines.flow.MutableStateFlow(SleepTimer.Off)
     lateinit var youtube: YouTubeProvider
     lateinit var streamHttpClient: OkHttpClient
     lateinit var artworkLoader: ArtworkLoader

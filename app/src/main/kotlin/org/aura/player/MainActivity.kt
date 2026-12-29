@@ -1375,38 +1375,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
-    val sleepTimer = MutableStateFlow(SleepTimer.Off)
-    private var sleepJob: Job? = null
+    private val applicationState = app as AuraApp
+    val sleepTimer = applicationState.sleepTimer
     private val ready = viewModelScope.async(Dispatchers.IO) { store.read() }
 
     fun setSleepTimer(timer: SleepTimer) {
-        sleepJob?.cancel()
         sleepTimer.value = timer
-        when {
-            timer == SleepTimer.Off -> Unit
-            timer == SleepTimer.EndOfTrack -> {
-                val startKey = engine.state.value.current?.let { it.provider + ":" + it.id } ?: return
-                sleepJob = viewModelScope.launch {
-                    engine.state.map { it.current?.let { t -> t.provider + ":" + t.id } }
-                        .distinctUntilChanged()
-                        .collect { key ->
-                            if (key != startKey) {
-                                engine.pause()
-                                sleepTimer.value = SleepTimer.Off
-                                cancel()
-                            }
-                        }
-                }
-            }
-            else -> {
-                val mins = timer.minutes ?: return
-                sleepJob = viewModelScope.launch {
-                    delay(mins * 60_000L)
-                    engine.pause()
-                    sleepTimer.value = SleepTimer.Off
-                }
-            }
-        }
     }
 
     private class StaleLibrary : Exception()
@@ -1452,6 +1426,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     private fun applySettings(previous: Listening, updated: Listening) {
         if (updated.pauseHistory != previous.pauseHistory) {
+            applicationState.pauseHistory.value = updated.pauseHistory
             warmGraphJob?.cancel()
             autoplayJob?.cancel()
             refreshMixes()
@@ -1567,6 +1542,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 try {
                     val loaded = ready.await()
                     listening.value = loaded
+                    applicationState.pauseHistory.value = loaded.pauseHistory
                     val now = System.currentTimeMillis()
                     runCatching {
                         withContext(Dispatchers.IO) {
@@ -1975,7 +1951,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         videoDeck.release()
         spotifyLoginJob?.cancel()
         pendingSpotifyCode?.cancel()
-        sleepJob?.cancel()
         lyricJob?.cancel()
         relatedJob?.cancel()
         engine.close()
