@@ -367,4 +367,45 @@ class PlaylistImportTest {
         assertEquals("YouTube", tracks.first().provider)
         assertEquals(225_000L, tracks.first().durationMs)
     }
+
+    @Test
+    fun mergePreservesLargeExistingPlaylistsMetadataAndIntentionalDuplicates() {
+        fun track(id: String) = Track(id, "YouTube", "Title $id", Artist("Artist"), durationMs = 180_000L)
+
+        for (size in listOf(499, 500, 501, 1000, 5000)) {
+            val existingTracks = (1..size).map { track("e$it") }
+            val incomingTracks = listOf(track("e1"), track("new1"), track("new2"))
+            val initial = Listening(
+                playlists = listOf(
+                    Playlist(
+                        name = "Archive",
+                        tracks = existingTracks,
+                        description = "My curated notes",
+                        source = "YouTubeMusic",
+                        sourceId = "PL_ORIG",
+                    )
+                )
+            )
+            val (mergedState, merged) = PlaylistImportMerger.apply(initial, "Archive", incomingTracks, PlaylistMergeMode.Merge)
+            assertEquals(size + 2, merged.tracks.size, "Expected all $size existing tracks plus 2 new tracks")
+            assertEquals("e1", merged.tracks.first().id)
+            assertEquals("e$size", merged.tracks[size - 1].id)
+            assertEquals("new1", merged.tracks[size].id)
+            assertEquals("new2", merged.tracks[size + 1].id)
+            assertEquals("My curated notes", merged.description)
+            assertEquals("YouTubeMusic", merged.source)
+            assertEquals("PL_ORIG", merged.sourceId)
+
+            // Repeated merge is idempotent.
+            val (_, reMerged) = PlaylistImportMerger.apply(mergedState, "Archive", incomingTracks, PlaylistMergeMode.Merge)
+            assertEquals(merged.tracks.size, reMerged.tracks.size)
+            assertEquals(merged.tracks, reMerged.tracks)
+        }
+
+        // Intentional duplicate tracks already inside the existing playlist stay intact.
+        val dup = track("dup")
+        val withDup = Listening(playlists = listOf(Playlist("Mix", listOf(dup, track("a"), dup))))
+        val (_, mergedDup) = PlaylistImportMerger.apply(withDup, "Mix", listOf(dup, track("b")), PlaylistMergeMode.Merge)
+        assertEquals(listOf("dup", "a", "dup", "b"), mergedDup.tracks.map { it.id })
+    }
 }

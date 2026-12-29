@@ -734,14 +734,19 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     ) {
         var resultName = PlaylistImportMerger.cleanTitle(title)
         var resultCount = tracks.size
-        change { current ->
-            val (next, saved) = PlaylistImportMerger.apply(current, title, tracks, mode, source, sourceId)
-            resultName = saved.name
-            resultCount = saved.tracks.size
-            next
-        }
-        message.value = "Imported “$resultName” ($resultCount tracks)."
-        importState.value = importState.value.copy(status = "Imported “$resultName” ($resultCount tracks).", error = null)
+        change(
+            edit = { current ->
+                val (next, saved) = PlaylistImportMerger.apply(current, title, tracks, mode, source, sourceId)
+                resultName = saved.name
+                resultCount = saved.tracks.size
+                next
+            },
+            onSaved = {
+                val status = "Imported “$resultName” ($resultCount tracks)."
+                message.value = status
+                importState.value = importState.value.copy(status = status, error = null)
+            },
+        )
     }
 
     /** Pulls newly added tracks for any imported playlist using its saved source reference. */
@@ -1394,7 +1399,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
-    fun change(edit: (Listening) -> Listening) {
+    fun change(edit: (Listening) -> Listening) = change(edit = edit, onSaved = null)
+
+    private fun change(edit: (Listening) -> Listening, onSaved: ((Listening) -> Unit)?) {
         viewModelScope.launch {
             writes.withLock {
                 try {
@@ -1404,6 +1411,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     if (updated != previous) {
                         withContext(Dispatchers.IO) { store.write(updated) }
                         listening.value = updated
+                        onSaved?.invoke(updated)
                         if (updated.discoveryQuery() != previous.discoveryQuery() || updated.pauseHistory != previous.pauseHistory) {
                             refreshPicks()
                         }
@@ -1420,6 +1428,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
                             engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
                         }
+                    } else {
+                        onSaved?.invoke(previous)
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel

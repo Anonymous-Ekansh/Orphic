@@ -137,7 +137,7 @@ data class Listening(
     fun updatePlaylist(oldName: String, newName: String, description: String?): Listening {
         val trimmed = newName.trim()
         if (trimmed.isBlank()) return this
-        if (trimmed != oldName && playlists.any { it.name.equals(trimmed, ignoreCase = false) }) return this
+        if (!trimmed.equals(oldName, ignoreCase = true) && playlists.any { it.name.equals(trimmed, ignoreCase = true) }) return this
         val cleanDesc = description?.trim()?.take(160)?.ifEmpty { null }
         return copy(
             playlists = playlists.map {
@@ -157,14 +157,14 @@ data class Listening(
     fun saveQueueAsPlaylist(name: String, tracks: List<Track>): Listening {
         val trimmed = name.trim()
         if (trimmed.isBlank() || tracks.isEmpty()) return this
-        if (playlists.any { it.name == trimmed }) return this
+        if (playlists.any { it.name.equals(trimmed, ignoreCase = true) }) return this
         return copy(playlists = playlists + Playlist(trimmed, tracks.distinctBy { "${it.provider}:${it.id}" }))
     }
     fun save(name: String, track: Track): Listening {
         val existing = playlists.find { it.name == name }
         val tracks = existing?.tracks.orEmpty()
         if (name.isBlank() || tracks.any(track::sameAs)) return this
-        val updated = Playlist(name, tracks + track)
+        val updated = existing?.copy(tracks = tracks + track) ?: Playlist(name, tracks + track)
         return copy(
             playlists = if (existing == null) playlists + updated
             else playlists.map { if (it.name == name) updated else it }

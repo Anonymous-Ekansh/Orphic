@@ -162,8 +162,9 @@ object PlaylistImportMerger {
             PlaylistMergeMode.Merge -> {
                 val seen = existing.tracks.map { "${it.provider}:${it.id}" }.toHashSet()
                 val added = deduped.filter { seen.add("${it.provider}:${it.id}") }
+                // Never truncate existing local tracks; MAX_IMPORT_TRACKS bounds incoming provider fetches only.
                 existing.copy(
-                    tracks = (existing.tracks + added).take(MAX_IMPORT_TRACKS),
+                    tracks = existing.tracks + added,
                     source = source ?: existing.source,
                     sourceId = sourceId ?: existing.sourceId,
                 )

@@ -108,4 +108,25 @@ class ListeningTest {
         assertTrue(normalizedVolume(6.0f) in 0.49f..0.51f)
         assertEquals(0.2f, normalizedVolume(24.0f))
     }
+
+    @Test fun savingTrackPreservesPlaylistMetadataAndChecksNamesCaseInsensitively() {
+        val t1 = Track("1", "YouTube", "One", Artist("A"), durationMs = 180_000L)
+        val t2 = Track("2", "YouTube", "Two", Artist("B"), durationMs = 180_000L)
+        val initial = Listening(
+            playlists = listOf(
+                Playlist("Focus", listOf(t1), description = "Deep work", source = "SpotifyLink", sourceId = "spotify:playlist:abc"),
+                Playlist("Chill", listOf(t1)),
+            )
+        )
+        val saved = initial.save("Focus", t2)
+        val focus = saved.playlists.first { it.name == "Focus" }
+        assertEquals(listOf(t1, t2), focus.tracks)
+        assertEquals("Deep work", focus.description)
+        assertEquals("SpotifyLink", focus.source)
+        assertEquals("spotify:playlist:abc", focus.sourceId)
+
+        // Case-insensitive name collision checks for rename and saveQueueAsPlaylist.
+        assertEquals(initial, initial.renamePlaylist("Focus", "chill"))
+        assertEquals(initial, initial.saveQueueAsPlaylist("focus", listOf(t2)))
+    }
 }
