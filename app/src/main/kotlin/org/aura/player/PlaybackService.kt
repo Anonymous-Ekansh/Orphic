@@ -2,10 +2,6 @@ package org.aura.player
 
 import android.app.PendingIntent
 import android.content.Intent
-import android.media.audiofx.BassBoost
-import android.media.audiofx.Equalizer
-import android.net.ConnectivityManager
-import android.net.Network
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -27,7 +23,10 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import androidx.media3.common.PlaybackParameters
+import org.aura.core.ListeningStore
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
@@ -41,13 +40,15 @@ import org.aura.core.ResolvedStream
 import org.aura.core.StreamFailure
 import org.aura.core.YouTubeProvider
 import org.aura.core.normalizedVolume
-import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
+import org.aura.core.SleepTimer
 
-class PlaybackService : MediaSessionService() {
-    private lateinit var session: MediaSession
-    private var connectivity: ConnectivityManager? = null
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private val lastNetworkId = AtomicReference<String?>(null)
+class PlaybackService : MediaLibraryService() {
+    private lateinit var session: MediaLibrarySession
+    private lateinit var continuity: PlaybackContinuity
+    private lateinit var resume: QueueResume
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val streamMeta = LinkedHashMap<String, ResolvedStream>(24, 0.75f, true)
     private fun putStreamMeta(key: String, stream: ResolvedStream) {
         synchronized(streamMeta) {
@@ -61,55 +62,10 @@ class PlaybackService : MediaSessionService() {
     private fun getStreamMeta(key: String): ResolvedStream? = synchronized(streamMeta) { streamMeta[key] }
     @Volatile private var normalizeLoudness: Boolean = false
     @Volatile private var mediaCacheEnabled: Boolean = true
-    @Volatile private var eqEnabled: Boolean = false
-    @Volatile private var eqBands: IntArray = intArrayOf(0, 0, 0, 0, 0)
-    @Volatile private var bassBoostStrength: Int = 0
-    private var equalizer: Equalizer? = null
-    private var bassBoost: BassBoost? = null
-    @OptIn(UnstableApi::class)
-    private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private lateinit var fade: Crossfade
+    private lateinit var bluetooth: BluetoothResume
     private val widgetHandler = Handler(Looper.getMainLooper())
     private var widgetTick: Runnable? = null
-
-    @OptIn(UnstableApi::class)
-    private fun releaseEffects() {
-        runCatching { equalizer?.release() }
-        runCatching { bassBoost?.release() }
-        equalizer = null
-        bassBoost = null
-        attachedSessionId = C.AUDIO_SESSION_ID_UNSET
-    }
-
-    private fun applyEffects(sessionId: Int) {
-        if (sessionId <= 0) return
-        if (attachedSessionId != sessionId) {
-            releaseEffects()
-            attachedSessionId = sessionId
-            equalizer = runCatching { Equalizer(0, sessionId) }.getOrNull()
-            bassBoost = runCatching { BassBoost(0, sessionId) }.getOrNull()
-        }
-        equalizer?.let { eq ->
-            runCatching {
-                eq.enabled = eqEnabled
-                val range = eq.bandLevelRange
-                val minLevel = range[0].toInt()
-                val maxLevel = range[1].toInt()
-                val count = eq.numberOfBands.toInt()
-                for (i in 0 until count) {
-                    val srcIdx = if (count <= 1) 0 else (i * (eqBands.size - 1)) / (count - 1)
-                    val desired = eqBands.getOrElse(srcIdx) { 0 }.coerceIn(minLevel, maxLevel)
-                    eq.setBandLevel(i.toShort(), desired.toShort())
-                }
-            }
-        }
-        bassBoost?.let { bb ->
-            runCatching {
-                val strength = bassBoostStrength.coerceIn(0, 1000)
-                bb.enabled = eqEnabled && strength > 0
-                if (bb.strengthSupported) bb.setStrength(strength.toShort())
-            }
-        }
-    }
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -129,11 +85,16 @@ class PlaybackService : MediaSessionService() {
             } else http.createDataSource()
         }
         val direct = DefaultDataSource.Factory(this, remoteSwitcher)
-        val resolving = ResolvingDataSource.Factory(direct) { spec ->
+        val resolving = ResolvingDataSource.Factory(direct) resolve@{ spec ->
             val uri = spec.uri
             when {
                 uri.scheme == "aura" && uri.host in setOf("youtube", "youtube-video") -> {
                     val id = uri.lastPathSegment.orEmpty()
+                    val key = "${YouTubeProvider.NAME}:$id"
+                    OfflineDownloads.existingAudio(filesDir.resolve("downloads"), key)?.let { file ->
+                        synchronized(streamMeta) { streamMeta.remove(key) }
+                        return@resolve spec.withUri(Uri.fromFile(file))
+                    }
                     val stream = runBlocking(Dispatchers.IO) { youtube.resolveStream(id) }
                     if (stream == null) {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
@@ -147,23 +108,30 @@ class PlaybackService : MediaSessionService() {
                 else -> spec
             }
         }
-        val media = DefaultMediaSourceFactory(resolving).setLoadErrorHandlingPolicy(StreamPolicy())
-        val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(media)
-            .setAudioAttributes(AudioAttributes.DEFAULT, true)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
-        fun applyLoudness(exo: ExoPlayer) {
-            val mediaId = exo.currentMediaItem?.mediaId
-            val db = mediaId?.let(::getStreamMeta)?.loudnessDb
-            exo.volume = if (normalizeLoudness) normalizedVolume(db) else 1.0f
+        fun buildDeck(focus: Boolean): Deck {
+            val buffer = MusicBuffer()
+            val media = DefaultMediaSourceFactory(resolving).setLoadErrorHandlingPolicy(StreamPolicy())
+            val exo = ExoPlayer.Builder(this, SoundRenderers(this, app.sound).setEnableDecoderFallback(true))
+                .setLoadControl(buffer)
+                .setMediaSourceFactory(media)
+                .setAudioAttributes(AudioAttributes.DEFAULT, focus)
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build()
+            return Deck(exo, buffer)
+        }
+        val initial = buildDeck(true)
+        var player = initial.player
+        fun gain(exo: ExoPlayer): Float {
+            if (::bluetooth.isInitialized && bluetooth.muted) return 0f
+            val db = exo.currentMediaItem?.mediaId?.let(::getStreamMeta)?.loudnessDb
+            return if (normalizeLoudness) normalizedVolume(db) else 1f
         }
         fun publishSignal(exo: ExoPlayer) {
-            applyLoudness(exo)
+            fade.applyVolume(exo)
             val mediaId = exo.currentMediaItem?.mediaId
             val meta = mediaId?.let(::getStreamMeta)
-            val fmt = exo.audioFormat
+            val fmt = exo.audioFormat?.takeIf { exo.playbackState == Player.STATE_READY }
             val bitrateKbps = when {
                 fmt != null && fmt.bitrate > 0 -> fmt.bitrate / 1000
                 fmt != null && fmt.averageBitrate > 0 -> fmt.averageBitrate / 1000
@@ -172,7 +140,7 @@ class PlaybackService : MediaSessionService() {
             }
             mutableSignal.value = AudioSignal(
                 codec = fmt?.codecs,
-                mimeType = fmt?.sampleMimeType ?: meta?.mimeType?.substringBefore(';'),
+                mimeType = fmt?.sampleMimeType,
                 bitrateKbps = bitrateKbps,
                 sampleRateHz = fmt?.sampleRate?.takeIf { it != Format.NO_VALUE && it > 0 },
                 channels = fmt?.channelCount?.takeIf { it != Format.NO_VALUE && it > 0 },
@@ -209,7 +177,7 @@ class PlaybackService : MediaSessionService() {
         activePlayerRef = java.lang.ref.WeakReference(player)
         // Handle HTTP stream failures inside the service so caches and client cooldowns stay
         // accurate even when the UI activity is stopped or backgrounded.
-        player.addListener(object : Player.Listener {
+        val listener = object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
                 publishSignal(player)
                 publishWidget(player)
@@ -219,13 +187,18 @@ class PlaybackService : MediaSessionService() {
                 publishWidget(player)
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) = publishWidget(player)
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = publishWidget(player)
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                    app.sleepTimer.value == SleepTimer.EndOfTrack) app.sleepTimer.value = SleepTimer.Off
+                publishWidget(player)
+            }
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                applyEffects(audioSessionId)
                 publishSignal(player)
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) publishSignal(player)
+                if (playbackState == Player.STATE_ENDED && app.sleepTimer.value == SleepTimer.EndOfTrack)
+                    app.sleepTimer.value = SleepTimer.Off
                 publishWidget(player)
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -241,99 +214,104 @@ class PlaybackService : MediaSessionService() {
                     YouTubeProvider.NAME -> youtube.onStreamHttpError(trackId, info.status, info.urlExpired)
                 }
             }
-        })
-        connectivity = getSystemService(ConnectivityManager::class.java)
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                val id = network.toString()
-                val previous = lastNetworkId.getAndSet(id)
-                if (previous != null && previous != id) {
-                    youtube.onNetworkChanged()
+        }
+        fun bind(deck: Deck) {
+            player.addListener(listener)
+            continuity = PlaybackContinuity(app, player, deck.buffer)
+            resume = QueueResume(app, player)
+            bluetooth = BluetoothResume(app, player) { fade.applyVolume(player) }
+        }
+        fade = Crossfade(app, serviceScope, { player }, { buildDeck(false) }, { deck ->
+            player.removeListener(listener)
+            continuity.close()
+            resume.close()
+            bluetooth.close()
+            player = deck.player
+            activePlayerRef = java.lang.ref.WeakReference(player)
+            bind(deck)
+            session.setPlayer(player)
+            publishSignal(player)
+            publishWidget(player)
+        }, ::gain)
+        bind(initial)
+        fade.start()
+        serviceScope.launch {
+            app.sleepTimer.collectLatest { timer ->
+                player.pauseAtEndOfMediaItems = timer == SleepTimer.EndOfTrack
+                val minutes = timer.minutes ?: return@collectLatest
+                if (minutes > 0) {
+                    delay(minutes * 60_000L)
+                    player.pause()
+                    app.sleepTimer.value = SleepTimer.Off
                 }
             }
         }
-        networkCallback = callback
-        runCatching { connectivity?.registerDefaultNetworkCallback(callback) }
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        session = MediaSession.Builder(this, player)
+        val library = object : CarLibrary(app, serviceScope) {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ): MediaSession.ConnectionResult {
+                if (!own(controller)) return super.onConnect(session, controller)
+                val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                    .add(SessionCommand(CMD_SKIP_SILENCE, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_LOUDNESS_NORM, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_CACHE_ENABLED, Bundle.EMPTY))
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(commands)
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle,
+            ) = if (own(controller) && customCommand.customAction == CMD_SKIP_SILENCE) {
+                (session.player as? ExoPlayer)?.skipSilenceEnabled = args.getBoolean(ARG_ENABLED, false)
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            } else if (own(controller) && customCommand.customAction == CMD_LOUDNESS_NORM) {
+                normalizeLoudness = args.getBoolean(ARG_ENABLED, false)
+                fade.applyVolume(player)
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            } else if (own(controller) && customCommand.customAction == CMD_CACHE_ENABLED) {
+                mediaCacheEnabled = args.getBoolean(ARG_ENABLED, true)
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            } else {
+                super.onCustomCommand(session, controller, customCommand, args)
+            }
+        }
+        session = MediaLibrarySession.Builder(this, player, library)
             .setSessionActivity(open)
             .setBitmapLoader(app.artworkLoader.asMedia3Loader())
-            .setCallback(object : MediaSession.Callback {
-                override fun onConnect(
-                    session: MediaSession,
-                    controller: MediaSession.ControllerInfo,
-                ): MediaSession.ConnectionResult {
-                    val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                        .add(SessionCommand(CMD_SKIP_SILENCE, Bundle.EMPTY))
-                        .add(SessionCommand(CMD_LOUDNESS_NORM, Bundle.EMPTY))
-                        .add(SessionCommand(CMD_EQ_UPDATE, Bundle.EMPTY))
-                        .add(SessionCommand(CMD_CACHE_ENABLED, Bundle.EMPTY))
-                        .build()
-                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                        .setAvailableSessionCommands(commands)
-                        .build()
-                }
-
-                override fun onCustomCommand(
-                    session: MediaSession,
-                    controller: MediaSession.ControllerInfo,
-                    customCommand: SessionCommand,
-                    args: Bundle,
-                ) = if (controller.packageName == packageName && customCommand.customAction == CMD_SKIP_SILENCE) {
-                    (session.player as? ExoPlayer)?.skipSilenceEnabled = args.getBoolean(ARG_ENABLED, false)
-                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                } else if (controller.packageName == packageName && customCommand.customAction == CMD_LOUDNESS_NORM) {
-                    normalizeLoudness = args.getBoolean(ARG_ENABLED, false)
-                    (session.player as? ExoPlayer)?.let(::applyLoudness)
-                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                } else if (controller.packageName == packageName && customCommand.customAction == CMD_EQ_UPDATE) {
-                    eqEnabled = args.getBoolean(ARG_ENABLED, false)
-                    args.getIntArray(ARG_BANDS)?.let { if (it.size >= 5) eqBands = it.copyOf(5) }
-                    bassBoostStrength = args.getInt(ARG_BASS, 0)
-                    (session.player as? ExoPlayer)?.audioSessionId?.let(::applyEffects)
-                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                } else if (controller.packageName == packageName && customCommand.customAction == CMD_CACHE_ENABLED) {
-                    mediaCacheEnabled = args.getBoolean(ARG_ENABLED, true)
-                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                } else {
-                    super.onCustomCommand(session, controller, customCommand, args)
-                }
-
-                override fun onAddMediaItems(
-                    mediaSession: MediaSession,
-                    controller: MediaSession.ControllerInfo,
-                    mediaItems: List<MediaItem>,
-                ) = Futures.immediateFuture(
-                    if (controller.packageName != packageName) emptyList()
-                    else mediaItems.mapNotNull { item ->
-                        val uri = item.requestMetadata.mediaUri ?: return@mapNotNull null
-                        val allowed = when (uri.scheme) {
-                            "content" -> true
-                            "file" -> runCatching {
-                                val downloadsRoot = java.io.File(filesDir, "downloads").canonicalPath
-                                val targetPath = java.io.File(uri.path.orEmpty()).canonicalPath
-                                targetPath.startsWith("$downloadsRoot/")
-                            }.getOrDefault(false)
-                            "aura" -> uri.host in setOf("youtube", "youtube-video") && !uri.lastPathSegment.isNullOrEmpty()
-                            else -> false
-                        }
-                        if (!allowed) return@mapNotNull null
-                        item.buildUpon().setUri(uri).build()
-                    }
-                )
-            }).build()
+            .build()
+        library.watch(session)
+        // A car can start the service without ever opening MainActivity.
+        if (app.pauseHistory.value == null) serviceScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { ListeningStore(app.filesDir.resolve("listening.json")).read() }.getOrNull()
+            } ?: return@launch
+            if (app.pauseHistory.value != null) return@launch
+            app.pauseHistory.value = saved.pauseHistory
+            app.sound.legacy(saved)
+            youtube.audioQuality = saved.audioQuality
+            mediaCacheEnabled = saved.mediaCacheEnabled
+            normalizeLoudness = saved.loudnessNormalization
+            player.skipSilenceEnabled = saved.skipSilence
+            player.playbackParameters = PlaybackParameters(saved.playbackSpeed.coerceIn(.5f, 2.5f),
+                saved.playbackPitch.coerceIn(.5f, 2f))
+            fade.applyVolume(player)
+        }
     }
 
     companion object {
         const val CMD_SKIP_SILENCE = "org.aura.player.SKIP_SILENCE"
         const val CMD_LOUDNESS_NORM = "org.aura.player.LOUDNESS_NORM"
-        const val CMD_EQ_UPDATE = "org.aura.player.EQ_UPDATE"
         const val CMD_CACHE_ENABLED = "org.aura.player.CACHE_ENABLED"
         const val ARG_ENABLED = "enabled"
-        const val ARG_BANDS = "bands"
-        const val ARG_BASS = "bass"
         private val mutableSignal = MutableStateFlow(AudioSignal())
         val activeSignal = mutableSignal.asStateFlow()
         @Volatile private var activePlayerRef: java.lang.ref.WeakReference<ExoPlayer>? = null
@@ -374,11 +352,13 @@ class PlaybackService : MediaSessionService() {
         widgetTick = null
         activePlayerRef = null
         synchronized(streamMeta) { streamMeta.clear() }
-        releaseEffects()
-        networkCallback?.let { callback ->
-            runCatching { connectivity?.unregisterNetworkCallback(callback) }
-        }
-        networkCallback = null
+        fade.close()
+        bluetooth.close()
+        mutableSignal.value = AudioSignal()
+        continuity.close()
+        resume.close()
+        serviceScope.cancel()
+        (application as AuraApp).sleepTimer.value = SleepTimer.Off
         session.player.release()
         session.release()
         super.onDestroy()

@@ -104,17 +104,21 @@ data class AudioSignal(
     val loudnessDb: Float? = null,
     val audioSessionId: Int = 0,
 ) {
-    val isLossless: Boolean
-        get() = mimeType?.lowercase()?.let {
-            it.contains("flac") || it.contains("alac") || it.contains("wav") || it.contains("raw")
-        } == true
+    val qualityClass: String get() = when (mimeType?.substringBefore(';')?.lowercase()) {
+        "audio/flac", "audio/x-flac", "audio/alac" -> "Lossless source"
+        "audio/raw" -> "PCM"
+        "audio/opus", "audio/vorbis", "audio/mpeg", "audio/mp4a-latm", "audio/aac" -> "Lossy source"
+        null -> "Waiting for decoder"
+        else -> "Unknown"
+    }
 
     fun badge(): String? {
         val label = when {
             codec?.contains("opus", true) == true || mimeType?.contains("opus", true) == true -> "OPUS"
             codec?.contains("flac", true) == true || mimeType?.contains("flac", true) == true -> "FLAC"
-            mimeType?.contains("wav", true) == true -> "PCM"
-            codec?.contains("mp4a", true) == true || mimeType?.contains("mp4", true) == true -> "AAC"
+            mimeType == "audio/raw" -> "PCM"
+            mimeType == "audio/alac" -> "ALAC"
+            codec?.contains("mp4a", true) == true || mimeType == "audio/mp4a-latm" || mimeType == "audio/aac" -> "AAC"
             mimeType?.contains("mpeg", true) == true -> "MP3"
             mimeType?.contains("vorbis", true) == true -> "OGG"
             else -> return null
@@ -144,14 +148,19 @@ data class Playback(
     val videoRendered: Boolean = false,
     val videoError: String? = null,
     val videoAspectRatio: Float = 4f / 3f,
+    val order: List<Int> = emptyList(),
 ) {
     val current get() = queue.getOrNull(index)
+    val hasNext get() = (order.lastOrNull() ?: queue.lastIndex) != index || repeat == Repeat.All
+    val hasPrevious get() = (order.firstOrNull() ?: 0) != index || repeat == Repeat.All
 }
 
 interface AudioEngine {
     val state: StateFlow<Playback>
     fun play(playlist: Playlist, start: Track, position: Int = playlist.tracks.indexOf(start))
     fun append(track: Track)
+    fun next()
+    fun previous()
     fun jump(index: Int)
     fun remove(index: Int)
     fun move(from: Int, to: Int) {}

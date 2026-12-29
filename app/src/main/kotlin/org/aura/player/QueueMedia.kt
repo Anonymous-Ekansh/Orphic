@@ -1,0 +1,76 @@
+package org.aura.player
+
+import android.net.Uri
+import android.os.Bundle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import org.aura.core.*
+
+private fun streamUri(track: Track): Uri = when (track.provider) {
+    YouTubeProvider.NAME -> Uri.parse("aura://youtube/${track.id}")
+    else -> Uri.parse(track.id)
+}
+
+internal fun item(track: Track): MediaItem {
+    val uri = streamUri(track)
+    val extras = Bundle().apply {
+        putString("trackId", track.id)
+        putString("provider", track.provider)
+        putString("availability", track.availability.name)
+        putLong("duration", track.durationMs)
+        putString("album", track.album?.title)
+        track.credit?.let {
+            putString("sourcePage", it.page)
+            putString("license", it.license)
+            putString("licenseUrl", it.licenseUrl)
+        }
+    }
+    return MediaItem.Builder().setMediaId("${track.provider}:${track.id}")
+        .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist.name)
+            .setAlbumTitle(track.album?.title).setArtworkUri(track.artwork?.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .setExtras(extras).build())
+        .build()
+}
+
+internal fun MediaItem.asTrack(): Track = with(mediaMetadata) {
+    Track(
+        id = extras?.getString("trackId") ?: mediaId,
+        provider = extras?.getString("provider").orEmpty(),
+        title = title.toString(),
+        artist = Artist(artist.toString()),
+        album = (extras?.getString("album") ?: albumTitle?.toString())?.let { Album(it) },
+        durationMs = extras?.getLong("duration") ?: 0,
+        artwork = artworkUri?.toString(),
+        availability = Availability.entries.firstOrNull {
+            it.name == extras?.getString("availability")
+        } ?: Availability.MetadataOnly,
+        credit = extras?.getString("sourcePage")?.let {
+            Credit(it, extras?.getString("license"), extras?.getString("licenseUrl"))
+        },
+    )
+}
+
+internal fun androidx.media3.common.Player.playOrder(shuffled: Boolean = shuffleModeEnabled): List<Int> {
+    val timeline = currentTimeline
+    var index = timeline.getFirstWindowIndex(shuffled)
+    return List(timeline.windowCount) {
+        val current = index
+        index = timeline.getNextWindowIndex(current, androidx.media3.common.Player.REPEAT_MODE_OFF, shuffled)
+        current
+    }
+}
+
+internal fun MediaItem.playable(root: java.io.File): MediaItem? {
+    val uri = requestMetadata.mediaUri ?: return null
+    val track = asTrack()
+    if (mediaId != downloadKey(track) || uri != streamUri(track)) return null
+    val allowed = when (track.provider) {
+        "Device" -> track.availability == Availability.Local && (uri.scheme == "content" ||
+            (uri.scheme == "file" && isOwnedFile(root, java.io.File(uri.path.orEmpty()))))
+        YouTubeProvider.NAME -> track.availability == Availability.Stream &&
+            Regex("[A-Za-z0-9_-]{11}").matches(track.id)
+        else -> false
+    }
+    return if (allowed) buildUpon().setUri(uri).build() else null
+}

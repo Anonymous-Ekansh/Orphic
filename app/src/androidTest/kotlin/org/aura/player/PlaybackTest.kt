@@ -260,6 +260,26 @@ class PlaybackTest {
             await("manual recovery") { state.value.run { playing && error == null && elapsed > 500 && current?.id == tracks.first().id } }
             check(requests.get() == before + 5)
             main { engine.toggle() }
+
+            // Exercise actual dual-decoder handoff on synthetic content. A normal
+            // single-player transition would keep the original audio session.
+            val previousSound = model.sound.state.value.profile
+            try {
+                main {
+                    model.sound.update(previousSound.withPreset(EqPreset.Bass).copy(fadeSeconds = 3, mono = true))
+                    engine.play(Playlist("Fade", tracks), tracks.first())
+                }
+                await("first decoder") { state.value.run { playing && index == 0 && seekable && elapsed > 500 } }
+                val session = state.value.signal.audioSessionId
+                main { engine.seek(7000) }
+                await("crossfade handoff") {
+                    state.value.run { playing && index == 1 && elapsed > 300 && signal.audioSessionId != session }
+                }
+                main { engine.toggle() }
+                await("pause during fade") { !state.value.playing }
+            } finally {
+                main { model.sound.update(previousSound) }
+            }
         } finally {
             main { activity?.finish() }
             app.youtube = original

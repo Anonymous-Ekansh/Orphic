@@ -99,7 +99,7 @@ private fun Modifier.playerSwipes(
     val x by animateFloatAsState(offset.x, settle, label = "pullX")
     val y by animateFloatAsState(offset.y, settle, label = "pullY")
     // Keep the input surface stationary while the visible layer follows the finger.
-    return pointerInput(state.index, state.queue.size, density, verticalOnly) {
+    return pointerInput(state.index, state.queue.size, state.hasNext, state.hasPrevious, density, verticalOnly) {
         fun start(point: Offset) {
             left = point.x < size.width / 2f
             tracker.resetTracking()
@@ -115,8 +115,8 @@ private fun Modifier.playerSwipes(
             val action: (() -> Unit)? = when {
                 !horizontal && distance < 0 -> if (left) onLeftUp ?: onUp else onUp
                 !horizontal -> onDown
-                distance < 0 && state.index < state.queue.lastIndex -> ({ engine.jump(state.index + 1) })
-                distance > 0 && state.index > 0 -> ({ engine.jump(state.index - 1) })
+                distance < 0 && state.hasNext -> ({ engine.next() })
+                distance > 0 && state.hasPrevious -> ({ engine.previous() })
                 else -> null
             }
             if (action != null) {
@@ -149,7 +149,7 @@ private fun Modifier.playerSwipes(
         }
     }.graphicsLayer {
         if (motion) {
-            val available = if (x < 0) state.index < state.queue.lastIndex else state.index > 0
+            val available = if (x < 0) state.hasNext else state.hasPrevious
             translationX = x / (1 + abs(x) / limit) * if (available) .94f else .24f
             translationY = y / (1 + abs(y) / limit) * if (verticalOnly || y < 0f) .88f else .2f
             scaleX = 1f - .1f * abs(translationY) / limit
@@ -167,30 +167,29 @@ private fun Modifier.playerSwipes(
 private fun CoverPager(state: Playback, engine: AudioEngine, artwork: Modifier, glow: Boolean) {
     val track = state.current ?: return
     val motion = LocalMotion.current
-    val pager = rememberPagerState(initialPage = state.index) { state.queue.size }
+    val order = state.order
+    val currentPage = remember(order, state.index) { order.indexOf(state.index).takeIf { it >= 0 } ?: state.index }
+    val pager = rememberPagerState(initialPage = currentPage) { state.queue.size }
     val haptics = LocalHapticFeedback.current
     val current by rememberUpdatedState(state)
-    // Engine changes (including shuffle and queue edits) only drive the display.
-    LaunchedEffect(track.provider, track.id, state.index, state.queue.size, motion) {
-        if (pager.currentPage == state.index && pager.currentPageOffsetFraction == 0f) return@LaunchedEffect
-        if (motion && abs(pager.currentPage - state.index) == 1) {
-            pager.animateScrollToPage(state.index, animationSpec = spring(.88f, 370f))
-        } else pager.scrollToPage(state.index)
+    LaunchedEffect(currentPage, order, motion) {
+        if (motion && abs(pager.currentPage - currentPage) == 1)
+            pager.animateScrollToPage(currentPage, animationSpec = spring(.88f, 370f))
+        else pager.scrollToPage(currentPage)
     }
-    // Only a completed direct drag can send a command back to the engine.
-    LaunchedEffect(pager, state.queue, state.index) {
+    LaunchedEffect(pager, state.queue, order, currentPage) {
         pager.interactionSource.interactions.collectLatest { interaction ->
             if (interaction is DragInteraction.Stop || interaction is DragInteraction.Cancel) {
                 withFrameNanos { }
                 snapshotFlow { pager.isScrollInProgress }.first { !it }
                 val page = pager.settledPage
-                val playing = current
-                if (page == playing.index || page !in playing.queue.indices) return@collectLatest
-                if (interaction is DragInteraction.Stop && playing.index == state.index &&
-                    playing.queue[page].sameAs(state.queue.getOrNull(page))) {
+                val target = order.getOrNull(page) ?: page
+                if (target == current.index || target !in current.queue.indices) return@collectLatest
+                if (interaction is DragInteraction.Stop && current.index == state.index &&
+                    current.queue[target].sameAs(state.queue.getOrNull(target))) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    engine.jump(page)
-                } else pager.scrollToPage(playing.index)
+                    engine.jump(target)
+                } else pager.scrollToPage(currentPage)
             }
         }
     }
@@ -210,7 +209,7 @@ private fun CoverPager(state: Playback, engine: AudioEngine, artwork: Modifier, 
         }
         HorizontalPager(pager, Modifier.fillMaxSize().then(artwork).shadow(14.dp, EdgeCover),
             pageSpacing = 10.dp, beyondViewportPageCount = if (motion) 1 else 0) { page ->
-            val song = state.queue[page]
+            val song = state.queue[order.getOrNull(page) ?: page]
             PlayerArt(song, Modifier.fillMaxSize().graphicsLayer {
                 if (motion) {
                     val distance = abs(pager.currentPage - page + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
@@ -267,7 +266,7 @@ internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
     val p = O
     val track = state.current ?: return
     val motion = LocalMotion.current
-    val hasNext = state.index < state.queue.lastIndex
+    val hasNext = state.hasNext
     Column(
         Modifier
             .fillMaxWidth()
@@ -288,7 +287,7 @@ internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
             TrackChange(track, state.index, Modifier.weight(1f).padding(start = 11.dp, end = 4.dp)) {
                 TrackTitle(it, false, Modifier.fillMaxWidth(), marquee = true)
             }
-            Tool(Glyph.Previous, "Previous", p.ink, 21.dp, enabled = state.index > 0) { engine.jump(state.index - 1) }
+            Tool(Glyph.Previous, "Previous", p.ink, 21.dp, enabled = state.hasPrevious) { engine.previous() }
             Box(
                 Modifier
                     .size(46.dp).clip(CircleShape).background(p.ink.copy(alpha = .09f)).pressScale(target = .88f, onClick = engine::toggle),
@@ -296,7 +295,7 @@ internal fun PlaybackGlyph(playing: Boolean, tint: Color, size: Dp) {
             ) {
                 PlaybackGlyph(state.playing, p.ink, 24.dp)
             }
-            Tool(Glyph.Next, "Next", p.ink, 21.dp, enabled = hasNext) { engine.jump(state.index + 1) }
+            Tool(Glyph.Next, "Next", p.ink, 21.dp, enabled = hasNext) { engine.next() }
         }
         Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 5.dp).fillMaxWidth()
             .height(14.dp)) {
@@ -977,8 +976,8 @@ private fun TwinHarmonicBar(
                                     horizontalArrangement = Arrangement.SpaceEvenly,
                                 ) {
                                     Tool(Glyph.Previous, "Previous or restart", p.ink, 29.dp,
-                                        enabled = state.seekable || state.index > 0) {
-                                        if (state.index > 0 && (!state.seekable || state.elapsed <= 3000)) engine.jump(state.index - 1)
+                                        enabled = state.seekable || state.hasPrevious) {
+                                        if (state.hasPrevious && (!state.seekable || state.elapsed <= 3000)) engine.previous()
                                         else engine.seek(0)
                                     }
                                     Box(
@@ -991,8 +990,8 @@ private fun TwinHarmonicBar(
                                     ) {
                                         PlaybackGlyph(state.playing, p.bg, 32.dp)
                                     }
-                                    val next = state.index < state.queue.lastIndex
-                                    Tool(Glyph.Next, "Next", p.ink, 29.dp, enabled = next) { engine.jump(state.index + 1) }
+                                    val next = state.hasNext
+                                    Tool(Glyph.Next, "Next", p.ink, 29.dp, enabled = next) { engine.next() }
                                 }
                                 Box(contentAlignment = Alignment.Center) {
                                     Tool(
@@ -1077,7 +1076,7 @@ private fun TwinHarmonicBar(
     val p = O
     val rows = buildList {
         signal.sourceClient?.let { add("Stream client" to it) }
-        add("Quality class" to if (signal.mimeType == null) "Waiting for decoder" else if (signal.isLossless) "Lossless" else "Lossy")
+        add("Quality class" to signal.qualityClass)
         signal.mimeType?.let { add("Container / MIME" to it) }
         signal.codec?.let { add("Codec" to it) }
         signal.bitrateKbps?.takeIf { it > 0 }?.let { add("Bitrate" to "$it kbps") }
@@ -1124,7 +1123,7 @@ private fun TwinHarmonicBar(
                             Text(k, color = p.sub, fontSize = 13.sp)
                             Text(
                                 v,
-                                color = if (k == "Quality class" && signal.isLossless) p.limeInk else p.ink,
+                                color = if (k == "Quality class" && signal.qualityClass == "Lossless source") p.limeInk else p.ink,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
@@ -1491,8 +1490,8 @@ private fun VideoModeScreen(
                         Arrangement.Center,
                         Alignment.CenterVertically,
                     ) {
-                        Tool(Glyph.Previous, "Previous", Color(0xFFEAF6FF), 28.dp, enabled = state.index > 0 || state.seekable) {
-                            if (state.index > 0 && state.elapsed <= 3000) engine.jump(state.index - 1) else engine.seek(0)
+                        Tool(Glyph.Previous, "Previous", Color(0xFFEAF6FF), 28.dp, enabled = state.hasPrevious || state.seekable) {
+                            if (state.hasPrevious && state.elapsed <= 3000) engine.previous() else engine.seek(0)
                         }
                         Spacer(Modifier.width(24.dp))
                         Box(
@@ -1506,8 +1505,8 @@ private fun VideoModeScreen(
                             PlaybackGlyph(state.playing, Color(0xFF0B0C0E), 28.dp)
                         }
                         Spacer(Modifier.width(24.dp))
-                        Tool(Glyph.Next, "Next", Color(0xFFEAF6FF), 28.dp, enabled = state.index < state.queue.lastIndex) {
-                            engine.jump(state.index + 1)
+                        Tool(Glyph.Next, "Next", Color(0xFFEAF6FF), 28.dp, enabled = state.hasNext) {
+                            engine.next()
                         }
                     }
                 }

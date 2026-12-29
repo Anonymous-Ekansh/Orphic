@@ -12,189 +12,142 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.aura.core.EqPreset
-import org.aura.core.Listening
-import kotlin.math.roundToInt
+import org.aura.core.*
+import kotlin.math.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 
-private val EqBandLabels = listOf("60 Hz", "230 Hz", "910 Hz", "3.6 kHz", "14 kHz")
+@Composable private fun SoundSlider(
+    name: String, value: Float, display: String, range: ClosedFloatingPointRange<Float>, change: (Float) -> Unit,
+) {
+    val p = O
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, color = p.ink, fontSize = 12.sp, modifier = Modifier.width(64.dp))
+        Slider(value = value.coerceIn(range), onValueChange = change, valueRange = range,
+            modifier = Modifier.weight(1f).semantics { contentDescription = name },
+            colors = SliderDefaults.colors(thumbColor = p.lime, activeTrackColor = p.limeInk,
+                inactiveTrackColor = p.ink.copy(alpha = .14f)))
+        Text(display, color = p.limeInk, fontSize = 12.sp, modifier = Modifier.width(66.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.End)
+    }
+}
+
+@Composable private fun SoundSwitch(name: String, enabled: Boolean, change: (Boolean) -> Unit) {
+    val p = O
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, color = p.ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Switch(enabled, change, modifier = Modifier.semantics { contentDescription = name },
+            colors = SwitchDefaults.colors(checkedThumbColor = p.onLime, checkedTrackColor = p.lime))
+    }
+}
+
+@Composable private fun SoundButton(name: String, selected: Boolean = false, click: () -> Unit) {
+    val p = O
+    Box(Modifier.heightIn(min = 48.dp).clip(EdgePill).background(if (selected) p.lime else p.panelFill)
+        .clickable(onClick = click).padding(horizontal = 14.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Text(name, color = if (selected) p.onLime else p.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+private fun Float.db() = "${(this * 10).roundToInt() / 10f} dB"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun EqSheet(
-    saved: Listening,
-    onChange: ((Listening) -> Listening) -> Unit,
-    onOpenSystemEq: () -> Unit,
-    onDismiss: () -> Unit,
+    sound: OutputSound, update: (SoundProfile) -> Unit, importAutoEq: () -> Unit,
+    onOpenSystemEq: () -> Unit, onDismiss: () -> Unit,
 ) {
     val p = O
-    val bands = remember(saved.eqBands) {
-        List(5) { idx -> saved.eqBands.getOrElse(idx) { 0 }.coerceIn(-1000, 1000) }
+    val s = sound.profile
+    var band by remember(sound.output) { mutableIntStateOf(-1) }
+    fun edit(index: Int, filter: ToneBand) {
+        update(s.copy(enabled = true, preset = EqPreset.Custom, headphone = null,
+            bands = s.bands.toMutableList().apply { this[index] = filter }))
     }
-    ModalBottomSheet(
-        onDismiss,
+
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = p.sheetBg,
-        contentColor = p.ink,
-        dragHandle = {
-            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.34f), EdgePill))
-        },
-    ) {
-        Box(
-            Modifier.fillMaxWidth().background(
-                Brush.verticalGradient(
-                    0f to p.lime.copy(alpha = if (p.dark) 0.08f else 0.06f),
-                    0.32f to Color.Transparent,
-                )
-            )
-        ) {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Gut, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Heading("Equalizer", 24)
-                        Label("5-band audio EQ & bass boost", p.sub)
-                    }
-                    Switch(
-                        checked = saved.eqEnabled,
-                        onCheckedChange = { on -> onChange { it.copy(eqEnabled = on) } },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = p.onLime,
-                            checkedTrackColor = p.lime,
-                            uncheckedThumbColor = p.sub,
-                            uncheckedTrackColor = p.panelFill,
-                        ),
-                    )
+        containerColor = p.sheetBg, contentColor = p.ink) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = Gut, vertical = 6.dp).navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Heading("Sound", 24)
+            Label("${sound.output} · Settings saved for this output", p.sub)
+            Column(Modifier.fillMaxWidth().surfacePanel(SegmentPos.Single).padding(14.dp)) {
+                SoundSlider("Crossfade", s.fadeSeconds.toFloat(),
+                    if (s.fadeSeconds == 0) "Off" else "${s.fadeSeconds} sec", 0f..12f) {
+                    update(s.copy(fadeSeconds = it.roundToInt()))
                 }
-
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    EqPreset.entries.forEach { preset ->
-                        val selected = saved.eqPreset == preset
-                        Box(
-                            Modifier
-                                .clip(EdgePill)
-                                .background(if (selected) p.lime else p.panelFill)
-                                .clickable {
-                                    onChange {
-                                        it.copy(
-                                            eqEnabled = true,
-                                            eqPreset = preset,
-                                            eqBands = if (preset == EqPreset.Custom) bands else preset.bands,
-                                        )
-                                    }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                preset.label,
-                                color = if (selected) p.onLime else p.ink,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
-
-                Column(
-                    Modifier.fillMaxWidth().surfacePanel(SegmentPos.Single).padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    EqBandLabels.forEachIndexed { idx, freq ->
-                        val mb = bands[idx]
-                        val db = mb / 100f
-                        val label = if (db > 0f) "+${((db * 10).roundToInt()) / 10f} dB"
-                        else "${((db * 10).roundToInt()) / 10f} dB"
-                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                            Text(freq, color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(56.dp))
-                            Slider(
-                                value = mb.toFloat(),
-                                onValueChange = { raw ->
-                                    val updated = bands.toMutableList().apply { this[idx] = raw.roundToInt() }
-                                    onChange { it.copy(eqEnabled = true, eqPreset = EqPreset.Custom, eqBands = updated) }
-                                },
-                                valueRange = -1000f..1000f,
-                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = if (saved.eqEnabled) p.lime else p.sub,
-                                    activeTrackColor = if (saved.eqEnabled) p.limeInk else p.sub.copy(alpha = 0.5f),
-                                    inactiveTrackColor = p.ink.copy(alpha = 0.14f),
-                                ),
-                            )
-                            Text(
-                                label,
-                                color = if (mb != 0 && saved.eqEnabled) p.limeInk else p.sub,
-                                fontSize = 12.sp,
-                                modifier = Modifier.width(54.dp),
-                                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                    }
-                    HorizontalDivider(color = p.hairline, modifier = Modifier.padding(vertical = 6.dp))
-                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        Text("Bass", color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(56.dp))
-                        Slider(
-                            value = saved.bassBoost.toFloat(),
-                            onValueChange = { raw ->
-                                onChange { it.copy(eqEnabled = true, bassBoost = raw.roundToInt()) }
-                            },
-                            valueRange = 0f..1000f,
-                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                            colors = SliderDefaults.colors(
-                                thumbColor = if (saved.eqEnabled) p.lime else p.sub,
-                                activeTrackColor = if (saved.eqEnabled) p.limeInk else p.sub.copy(alpha = 0.5f),
-                                inactiveTrackColor = p.ink.copy(alpha = 0.14f),
-                            ),
-                        )
-                        Text(
-                            "${(saved.bassBoost / 10)}%",
-                            color = if (saved.bassBoost > 0 && saved.eqEnabled) p.limeInk else p.sub,
-                            fontSize = 12.sp,
-                            modifier = Modifier.width(54.dp),
-                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                        )
-                    }
-                }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(EdgePill)
-                            .background(p.panelFill)
-                            .clickable {
-                                onChange { it.copy(eqPreset = EqPreset.Flat, eqBands = EqPreset.Flat.bands, bassBoost = 0) }
-                            }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("Reset flat", color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(EdgePill)
-                            .background(p.lime)
-                            .clickable {
-                                onDismiss()
-                                onOpenSystemEq()
-                            }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("System EQ", color = p.onLime, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
+                Label(if (s.fadeSeconds == 0) "Gapless for compatible tracks" else "Overlaps songs when the next track is ready", p.sub)
+                SoundSlider("Balance", s.balance.toFloat(), when {
+                    s.balance < 0 -> "L ${abs(s.balance)}"
+                    s.balance > 0 -> "R ${s.balance}"
+                    else -> "Center"
+                }, -100f..100f) { update(s.copy(balance = if (abs(it) < 3) 0 else it.roundToInt())) }
+                SoundSwitch("Mono audio", s.mono) { update(s.copy(mono = it)) }
+                SoundSwitch("Resume on Bluetooth reconnect", s.resumeBluetooth) { update(s.copy(resumeBluetooth = it)) }
+                Label("Same identifiable headset within 30 seconds", p.sub)
             }
+            SoundSwitch("10-band equalizer", s.enabled) { update(s.copy(enabled = it)) }
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                EqPreset.entries.filter { it != EqPreset.Custom }.forEach { preset ->
+                    SoundButton(preset.label, s.preset == preset && s.enabled) {
+                        update(s.withPreset(preset).copy(bass = 0))
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                SoundButton("Import AutoEq", click = importAutoEq)
+                SoundButton("System EQ") { onDismiss(); onOpenSystemEq() }
+            }
+            Label(s.headphone ?: "Load a headphone ParametricEQ.txt file or edit the bands below.", p.sub)
+            Column(Modifier.fillMaxWidth().surfacePanel(SegmentPos.Single).padding(14.dp)) {
+                SoundSlider("Preamp", s.preamp, s.preamp.db(), -30f..6f) {
+                    update(s.copy(enabled = true, preamp = (it * 10).roundToInt() / 10f))
+                }
+                SoundSlider("Bass", s.bass.toFloat(), "${s.bass / 10}%", 0f..1000f) {
+                    update(s.copy(enabled = true, bass = it.roundToInt()))
+                }
+                Label("Lower the preamp if boosts cause distortion.", p.sub)
+                HorizontalDivider(color = p.hairline, modifier = Modifier.padding(vertical = 12.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+                    SoundButton("All bands", band == -1) { band = -1 }
+                    s.bands.indices.forEach { i ->
+                        SoundButton("Band ${i + 1}", band == i) { band = i }
+                    }
+                }
+                if (band == -1) {
+                    s.bands.forEachIndexed { i, b ->
+                        SoundSlider("${b.hz.roundToInt()} Hz", b.gain, b.gain.db(), -24f..24f) {
+                            edit(i, b.copy(gain = (it * 10).roundToInt() / 10f))
+                        }
+                    }
+                } else {
+                    val b = s.bands[band]
+                    val index = band
+                    Spacer(Modifier.height(10.dp))
+                    Label("Parametric EQ · Band ${index + 1}", p.sub)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+                        FilterShape.entries.forEach { shape ->
+                            SoundButton(shape.label, b.shape == shape) { edit(index, b.copy(shape = shape)) }
+                        }
+                    }
+                    SoundSlider("Center", ln(b.hz), "${b.hz.roundToInt()} Hz", ln(10f)..ln(24000f)) {
+                        edit(index, b.copy(hz = exp(it).roundToInt().coerceIn(10, 24000).toFloat()))
+                    }
+                    SoundSlider("Gain", b.gain, b.gain.db(), -24f..24f) {
+                        edit(index, b.copy(gain = (it * 10).roundToInt() / 10f))
+                    }
+                    SoundSlider("Q", ln(b.q), b.q.toString(), ln(.1f)..ln(20f)) {
+                        edit(index, b.copy(q = (exp(it) * 100).roundToInt().coerceIn(10, 2000) / 100f))
+                    }
+                }
+            }
+            SoundButton("Reset this output") { update(SoundProfile()) }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

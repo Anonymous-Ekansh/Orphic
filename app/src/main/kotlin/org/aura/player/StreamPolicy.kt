@@ -25,11 +25,11 @@ internal fun Throwable.failedHttpInfo(nowMs: Long): FailedHttpInfo? {
     val err = generateSequence(this) { it.cause }
         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull() ?: return null
     val expireSec = err.dataSpec.uri.getQueryParameter("expire")?.toLongOrNull()
-    val expired = expireSec != null && expireSec * 1000L <= nowMs + 60_000L
+    val expired = expireSec != null && expireSec > 0 && expireSec <= nowMs / 1000L
     return FailedHttpInfo(err.responseCode, expired)
 }
 
-private fun Throwable.providerFailure(): StreamFailure? = generateSequence(this) { it.cause }
+internal fun Throwable.providerFailure(): StreamFailure? = generateSequence(this) { it.cause }
     .filterIsInstance<StreamException>().firstOrNull()?.failure
     ?: generateSequence(this) { it.cause }
         .filterIsInstance<ProviderFailureException>().firstOrNull()?.failure

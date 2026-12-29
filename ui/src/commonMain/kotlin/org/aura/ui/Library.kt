@@ -904,7 +904,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                     if (tracks.isEmpty()) item {
                         when {
                             list != null -> Empty(Glyph.Library, "Empty playlist", "Add songs from their track menus.")
-                            section == "Local" -> Empty(Glyph.Folder, "Your music lives here", "Import audio files stored on this device.", "Add audio", add)
+                            section == "Local" -> Empty(Glyph.Folder, "Your music lives here", "Import FLAC, AAC, M4A and other audio files from this device.", "Add audio", add)
                             section == "Favourites" -> Empty(Glyph.Heart, "No favourites yet", "Tap the heart on a song to save it here.")
                             else -> Empty(Glyph.History, "No listening history", "Tracks you play will appear here.")
                         }
@@ -1135,15 +1135,15 @@ private class QueuePreview(tracks: List<Track>) {
                                 tabular = true)
                         }
                     }
-                    Tool(Glyph.Previous, "Previous or restart", enabled = state.seekable || state.index > 0) {
-                        if (state.index > 0 && (state.elapsed <= 3000 || !state.seekable)) engine.jump(state.index - 1)
+                    Tool(Glyph.Previous, "Previous or restart", enabled = state.seekable || state.hasPrevious) {
+                        if (state.hasPrevious && (state.elapsed <= 3000 || !state.seekable)) engine.previous()
                         else engine.seek(0)
                     }
                     Box(Modifier.size(48.dp).clip(EdgePill).background(p.ink)
                         .pressScale(onClick = engine::toggle), contentAlignment = Alignment.Center) {
                         PlaybackGlyph(state.playing, p.bg, 23.dp)
                     }
-                    Tool(Glyph.Next, "Next", enabled = state.index < state.queue.lastIndex) { engine.jump(state.index + 1) }
+                    Tool(Glyph.Next, "Next", enabled = state.hasNext) { engine.next() }
                 }
             }
             state.error?.let { Notice(it, "Retry", engine::toggle) }
@@ -1456,7 +1456,11 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsValueRow(
                         icon = Glyph.Bars,
                         title = "Streaming quality",
-                        subtitle = "Preferred bitrate for online streams.",
+                        subtitle = when (s.audioQuality) {
+                            AudioQuality.PreferLossless -> "Prefer FLAC when offered. Otherwise use high quality."
+                            AudioQuality.PreferAac -> "Prefer AAC when offered. Otherwise use high quality."
+                            else -> "Applies to online streams. Local files use their original format."
+                        },
                         value = s.audioQuality.label,
                         pos = SegmentPos.First,
                         onClick = { pickQuality = true },
@@ -1512,8 +1516,8 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsValueRow(
                         icon = Glyph.Tune,
                         title = "Equalizer",
-                        subtitle = if (s.eqEnabled) "${s.eqPreset.label} · Bass ${(s.bassBoost / 10)}%" else "5-band EQ & bass boost (Off).",
-                        value = if (s.eqEnabled) s.eqPreset.label else "Off",
+                        subtitle = "10-band EQ, AutoEq, balance and crossfade.",
+                        value = "Sound",
                         pos = SegmentPos.Middle,
                         onClick = openEq,
                     )

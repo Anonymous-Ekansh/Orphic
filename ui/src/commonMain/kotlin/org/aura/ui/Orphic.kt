@@ -91,6 +91,9 @@ fun Orphic(
     picks: Feed = Feed(),
     retryPicks: () -> Unit = {},
     mixes: Feed = Feed(),
+    outputSound: OutputSound = OutputSound("Speaker", SoundProfile()),
+    setSound: (SoundProfile) -> Unit = {},
+    importAutoEq: () -> Unit = {},
     openSystemEq: () -> Unit = {},
     exportBackup: () -> Unit = {},
     importBackup: () -> Unit = {},
@@ -461,8 +464,9 @@ fun Orphic(
                 options?.let { TrackOptions(it, origin, state, forget) { options = null } }
                 if (showEq) {
                     EqSheet(
-                        saved = listening,
-                        onChange = change,
+                        sound = outputSound,
+                        update = setSound,
+                        importAutoEq = importAutoEq,
                         onOpenSystemEq = openSystemEq,
                         onDismiss = { showEq = false },
                     )

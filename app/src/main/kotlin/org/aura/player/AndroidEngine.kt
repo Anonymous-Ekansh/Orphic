@@ -2,11 +2,8 @@ package org.aura.player
 
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
 import android.os.Bundle
 import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -27,14 +24,12 @@ class AndroidEngine(
     override val state = playback.asStateFlow()
     private var player: MediaController? = null
     private var ticker: Job? = null
-    private var pending: (() -> Unit)? = null
+    private val pending = ArrayDeque<() -> Unit>()
     private var desiredSpeed: Float = 1.0f
     private var desiredPitch: Float = 1.0f
     private var desiredSkipSilence: Boolean = false
     private var desiredLoudnessNorm: Boolean = false
-    private var desiredEqEnabled: Boolean = false
-    private var desiredEqBands: IntArray = intArrayOf(0, 0, 0, 0, 0)
-    private var desiredBassBoost: Int = 0
+    private val app = context.applicationContext as AuraApp
     private var desiredCacheEnabled: Boolean = true
     private var desiredVideoMode: Boolean = false
     private val connection = MediaController.Builder(
@@ -55,12 +50,10 @@ class AndroidEngine(
                         it.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
                         applySkipSilence(it, desiredSkipSilence)
                         applyLoudnessNorm(it, desiredLoudnessNorm)
-                        applyEq(it)
                         applyCacheEnabled(it, desiredCacheEnabled)
                     }
                     sync()
-                    pending?.invoke()
-                    pending = null
+                    while (pending.isNotEmpty()) pending.removeFirst().invoke()
                 } catch (_: Exception) {
                     playback.value = Playback(error = "Could not connect to playback. Reopen Orphic.")
                 }
@@ -78,27 +71,20 @@ class AndroidEngine(
         controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_LOUDNESS_NORM, Bundle.EMPTY), args)
     }
 
-    private fun applyEq(controller: MediaController) {
-        val args = Bundle().apply {
-            putBoolean(PlaybackService.ARG_ENABLED, desiredEqEnabled)
-            putIntArray(PlaybackService.ARG_BANDS, desiredEqBands)
-            putInt(PlaybackService.ARG_BASS, desiredBassBoost)
-        }
-        controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_EQ_UPDATE, Bundle.EMPTY), args)
-    }
-
     private fun applyCacheEnabled(controller: MediaController, enabled: Boolean) {
         val args = Bundle().apply { putBoolean(PlaybackService.ARG_ENABLED, enabled) }
         controller.sendCustomCommand(SessionCommand(PlaybackService.CMD_CACHE_ENABLED, Bundle.EMPTY), args)
     }
 
     fun close() {
+        app.videoActive.value = false
         ticker?.cancel()
         player?.removeListener(this)
         MediaController.releaseFuture(connection)
     }
 
-    override fun onEvents(player: Player, events: Player.Events) = sync()
+    override fun onEvents(player: Player, events: Player.Events) =
+        sync(events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED))
 
     // StreamPolicy owns automatic recovery. Never restart an item on an HTTP refusal.
     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -108,7 +94,7 @@ class AndroidEngine(
         }
     }
 
-    private fun sync() {
+    private fun sync(refreshQueue: Boolean = true) {
         val p = player ?: return
         val repeat = when (p.repeatMode) {
             Player.REPEAT_MODE_ALL -> Repeat.All
@@ -116,7 +102,10 @@ class AndroidEngine(
             else -> Repeat.Off
         }
         playback.value = Playback(
-            queue = List(p.mediaItemCount) { p.getMediaItemAt(it).asTrack() },
+            queue = if (refreshQueue || p.mediaItemCount != playback.value.queue.size)
+                List(p.mediaItemCount) { p.getMediaItemAt(it).asTrack() } else playback.value.queue,
+            order = if (refreshQueue || p.mediaItemCount != playback.value.order.size)
+                p.playOrder() else playback.value.order,
             index = p.currentMediaItemIndex,
             playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playerError == null,
             buffering = p.playbackState == Player.STATE_BUFFERING,
@@ -146,54 +135,10 @@ class AndroidEngine(
             p.playbackState == Player.STATE_READY)
     }
 
-    private fun streamUri(track: Track): Uri = when (track.provider) {
-        YouTubeProvider.NAME -> Uri.parse("aura://youtube/${track.id}")
-        else -> Uri.parse(track.id)
-    }
-
-    private fun item(track: Track): MediaItem {
-        val uri = streamUri(track)
-        val extras = Bundle().apply {
-            putString("trackId", track.id)
-            putString("provider", track.provider)
-            putString("availability", track.availability.name)
-            putLong("duration", track.durationMs)
-            putString("album", track.album?.title)
-            track.credit?.let {
-                putString("sourcePage", it.page)
-                putString("license", it.license)
-                putString("licenseUrl", it.licenseUrl)
-            }
-        }
-        return MediaItem.Builder().setMediaId("${track.provider}:${track.id}")
-            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist.name)
-                .setAlbumTitle(track.album?.title).setArtworkUri(track.artwork?.takeIf { it.isNotBlank() }?.let(Uri::parse))
-                .setExtras(extras).build())
-            .build()
-    }
-
-    private fun MediaItem.asTrack(): Track = with(mediaMetadata) {
-        Track(
-            id = extras?.getString("trackId") ?: mediaId,
-            provider = extras?.getString("provider").orEmpty(),
-            title = title.toString(),
-            artist = Artist(artist.toString()),
-            album = (extras?.getString("album") ?: albumTitle?.toString())?.let { Album(it) },
-            durationMs = extras?.getLong("duration") ?: 0,
-            artwork = artworkUri?.toString(),
-            availability = Availability.entries.firstOrNull {
-                it.name == extras?.getString("availability")
-            } ?: Availability.MetadataOnly,
-            credit = extras?.getString("sourcePage")?.let {
-                Credit(it, extras?.getString("license"), extras?.getString("licenseUrl"))
-            },
-        )
-    }
-
     override fun play(playlist: Playlist, start: Track, position: Int) {
         if (player == null) {
-            pending = { play(playlist, start, position) }
+            pending.clear()
+            pending.addLast { play(playlist, start, position) }
             return
         }
         val queue = playlist.resolveQueue(sources, start, position) ?: return
@@ -206,7 +151,7 @@ class AndroidEngine(
 
     override fun append(track: Track) {
         if (player == null) {
-            pending = { append(track) }
+            pending.addLast { append(track) }
             return
         }
         if (!track.isPlayableWith(sources)) return
@@ -214,6 +159,19 @@ class AndroidEngine(
         player?.apply {
             if (mediaItemCount == 0) this@AndroidEngine.play(Playlist("Queue", listOf(track)), track)
             else addMediaItem(media)
+        }
+    }
+
+    override fun next() = skip(true)
+    override fun previous() = skip(false)
+
+    private fun skip(forward: Boolean) {
+        player?.apply {
+            if (forward && hasNextMediaItem()) seekToNextMediaItem()
+            else if (!forward && hasPreviousMediaItem()) seekToPreviousMediaItem()
+            else return
+            if (playbackState == Player.STATE_IDLE) prepare()
+            play()
         }
     }
 
@@ -239,6 +197,7 @@ class AndroidEngine(
     }
 
     override fun clear() {
+        pending.clear()
         player?.clearMediaItems()
     }
 
@@ -300,13 +259,6 @@ class AndroidEngine(
         player?.let { applyLoudnessNorm(it, enabled) }
     }
 
-    fun setEqualizer(enabled: Boolean, bands: List<Int>, bassBoost: Int) {
-        desiredEqEnabled = enabled
-        desiredEqBands = IntArray(5) { idx -> bands.getOrElse(idx) { 0 }.coerceIn(-1000, 1000) }
-        desiredBassBoost = bassBoost.coerceIn(0, 1000)
-        player?.let(::applyEq)
-    }
-
     fun setMediaCacheEnabled(enabled: Boolean) {
         desiredCacheEnabled = enabled
         player?.let { applyCacheEnabled(it, enabled) }
@@ -315,6 +267,7 @@ class AndroidEngine(
     override fun setVideoMode(enabled: Boolean) {
         if (desiredVideoMode == enabled) return
         desiredVideoMode = enabled
+        app.videoActive.value = enabled
         playback.value = playback.value.copy(videoMode = enabled)
     }
 }

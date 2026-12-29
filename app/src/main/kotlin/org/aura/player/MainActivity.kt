@@ -71,10 +71,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         checkMotion()
         val freshLaunch = savedInstanceState == null
+        if (freshLaunch) handleVoiceRequest(intent)
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
             val backupExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
                 if (uri != null) model.exportBackup(uri)
+            }
+            val eqImporter = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+                if (uri != null) model.importCurve(uri)
             }
             val backupImporter = rememberLauncherForActivityResult(OpenDocument()) { uri ->
                 if (uri != null) model.importBackup(uri)
@@ -151,7 +155,7 @@ class MainActivity : ComponentActivity() {
                 remember(results) { model.results.page(results) },
                 model.sources, model.results::selectSource, model.results::selectFilter, model::search,
                 library, mergedPlayback, model.engine,
-                { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
+                { picker.launch(arrayOf("audio/*", "application/x-flac", "application/flac", "application/x-m4a")) }, model::forget, model::more,
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
                 listener = model.listener.collectAsStateWithLifecycle().value,
@@ -162,6 +166,9 @@ class MainActivity : ComponentActivity() {
                 onCountChange = model::setListenerCount,
                 picks = picks, retryPicks = model::refreshPicks,
                 mixes = mixes,
+                outputSound = model.sound.state.collectAsStateWithLifecycle().value,
+                setSound = model.sound::update,
+                importAutoEq = { eqImporter.launch(arrayOf("text/plain", "application/octet-stream")) },
                 openSystemEq = {
                     val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
                         putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
@@ -321,6 +328,17 @@ class MainActivity : ComponentActivity() {
     }
     private val motion = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) = checkMotion()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleVoiceRequest(intent)
+    }
+
+    private fun handleVoiceRequest(request: Intent) {
+        if (request.action != android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return
+        val query = request.getStringExtra(android.app.SearchManager.QUERY) ?: return
+        if (query.length <= 256) model.playFromVoice(query.trim())
     }
 
     override fun onStart() {
@@ -1375,38 +1393,59 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
-    val sleepTimer = MutableStateFlow(SleepTimer.Off)
-    private var sleepJob: Job? = null
-    private val ready = viewModelScope.async(Dispatchers.IO) { store.read() }
+    private val applicationState = app as AuraApp
+    internal val sound get() = applicationState.sound
 
-    fun setSleepTimer(timer: SleepTimer) {
-        sleepJob?.cancel()
-        sleepTimer.value = timer
-        when {
-            timer == SleepTimer.Off -> Unit
-            timer == SleepTimer.EndOfTrack -> {
-                val startKey = engine.state.value.current?.let { it.provider + ":" + it.id } ?: return
-                sleepJob = viewModelScope.launch {
-                    engine.state.map { it.current?.let { t -> t.provider + ":" + t.id } }
-                        .distinctUntilChanged()
-                        .collect { key ->
-                            if (key != startKey) {
-                                engine.pause()
-                                sleepTimer.value = SleepTimer.Off
-                                cancel()
-                            }
-                        }
+    fun importCurve(uri: Uri) {
+        val before = sound.state.value
+        viewModelScope.launch {
+            try {
+                val profile = withContext(Dispatchers.IO) {
+                    val resolver = applicationState.contentResolver
+                    val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "AutoEq"
+                    val text = requireNotNull(resolver.openInputStream(uri)).bufferedReader().use { reader ->
+                        val buffer = java.nio.CharBuffer.allocate(65537)
+                        while (buffer.hasRemaining() && reader.read(buffer) > 0) Unit
+                        String(buffer.array(), 0, buffer.position())
+                    }
+                    AutoEq.import(text, name.removeSuffix(".txt"), before.profile)
                 }
-            }
-            else -> {
-                val mins = timer.minutes ?: return
-                sleepJob = viewModelScope.launch {
-                    delay(mins * 60_000L)
-                    engine.pause()
-                    sleepTimer.value = SleepTimer.Off
-                }
+                check(before == sound.state.value)
+                sound.update(profile)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                message.value = "Couldn’t apply this profile. Select an AutoEq ParametricEQ file with a preamp and up to ten filters."
             }
         }
+    }
+
+    val sleepTimer = applicationState.sleepTimer
+    private val ready = viewModelScope.async(Dispatchers.IO) { store.read() }
+
+    private var voiceRequest: Job? = null
+
+    fun playFromVoice(query: String) {
+        voiceRequest?.cancel()
+        voiceRequest = viewModelScope.launch {
+            val queue = try {
+                val saved = writes.withLock { ready.await(); listening.value }
+                withContext(Dispatchers.IO) {
+                    CarCatalogue(saved, local.library.indexedTracks(), catalogue.providers).queue("", query)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+            if (queue == null) message.value = "No playable match in your library."
+            else engine.play(Playlist("Voice search", queue.items), queue.items[queue.startIndex], queue.startIndex)
+        }
+    }
+
+    fun setSleepTimer(timer: SleepTimer) {
+        sleepTimer.value = timer
     }
 
     private class StaleLibrary : Exception()
@@ -1427,6 +1466,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 throw StaleLibrary()
                             }
                             listening.value = updated
+                            if (previous.playlists !== updated.playlists || previous.favourites !== updated.favourites ||
+                                previous.recent !== updated.recent || previous.pauseHistory != updated.pauseHistory) {
+                                applicationState.libraryRevision.value++
+                            }
                         }
                         onSaved?.invoke(updated)
                         try {
@@ -1452,6 +1495,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     private fun applySettings(previous: Listening, updated: Listening) {
         if (updated.pauseHistory != previous.pauseHistory) {
+            applicationState.pauseHistory.value = updated.pauseHistory
             warmGraphJob?.cancel()
             autoplayJob?.cancel()
             refreshMixes()
@@ -1467,7 +1511,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             engine.setLoudnessNormalization(updated.loudnessNormalization)
         }
         if (updated.eqEnabled != previous.eqEnabled || updated.eqBands != previous.eqBands || updated.bassBoost != previous.bassBoost) {
-            engine.setEqualizer(updated.eqEnabled, updated.eqBands, updated.bassBoost)
+            applicationState.sound.legacy(updated)
         }
         if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
             engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
@@ -1567,6 +1611,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 try {
                     val loaded = ready.await()
                     listening.value = loaded
+                    applicationState.pauseHistory.value = loaded.pauseHistory
                     val now = System.currentTimeMillis()
                     runCatching {
                         withContext(Dispatchers.IO) {
@@ -1581,7 +1626,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     youtube.audioQuality = loaded.audioQuality
                     engine.setSkipSilence(loaded.skipSilence)
                     engine.setLoudnessNormalization(loaded.loudnessNormalization)
-                    engine.setEqualizer(loaded.eqEnabled, loaded.eqBands, loaded.bassBoost)
+                    applicationState.sound.legacy(loaded)
                     engine.setMediaCacheEnabled(loaded.mediaCacheEnabled)
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -1933,6 +1978,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun refresh() {
+        applicationState.libraryRevision.value++
         load(0)
         val current = results.feed.value
         if (current.heading == null && (current.source == local.library.name || (current.source == null && current.query.isNotBlank()))) {
@@ -1975,7 +2021,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         videoDeck.release()
         spotifyLoginJob?.cancel()
         pendingSpotifyCode?.cancel()
-        sleepJob?.cancel()
         lyricJob?.cancel()
         relatedJob?.cancel()
         engine.close()

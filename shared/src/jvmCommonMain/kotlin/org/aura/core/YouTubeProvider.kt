@@ -126,6 +126,8 @@ private class PlaylistSession(
 private data class TrackData(
     val stream: ResolvedStream,
     val fetchedAt: Long,
+    val quality: AudioQuality,
+    val generation: Long,
 )
 
 /**
@@ -145,7 +147,8 @@ class YouTubeProvider(
     private val innerTube = InnerTubeSession(client, now, diagnostics)
     private val playback = YouTubePlaybackResolver(client, innerTube, now, diagnostics = diagnostics)
     private val searchLock = Mutex()
-    private val streamLock = Mutex()
+    private val streamLocks = Array(16) { Mutex() }
+    private val networkGeneration = java.util.concurrent.atomic.AtomicLong()
     // Kept separate from streamLock so fetching recommendations never delays playback start.
     private val relatedLock = Mutex()
     private val sessions = LinkedHashMap<String, SearchSession>()
@@ -429,12 +432,15 @@ class YouTubeProvider(
     /** Resolve a video ID to a validated full-length audio stream. Exact ID only. */
     suspend fun resolveStream(id: String, force: Boolean = false): ResolvedStream? {
         if (!VIDEO_ID.matches(id)) return null
-        return streamLock.withLock {
+        return streamLocks[id.hashCode() and 15].withLock {
+            val quality = audioQuality
+            val generation = networkGeneration.get()
             val cached = data[id]
             val current = now()
             if (
                 !force &&
                 cached != null &&
+                cached.quality == quality && cached.generation == generation &&
                 cached.stream.expiresAtMs > current + 120_000L &&
                 !isStreamUrlExpired(cached.stream.url, current, marginMs = 120_000L)
             ) {
@@ -443,7 +449,7 @@ class YouTubeProvider(
             }
             data.remove(id)
             val stream = try {
-                withContext(Dispatchers.IO) { playback.resolve(id, audioQuality) }
+                withContext(Dispatchers.IO) { playback.resolve(id, quality) }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
@@ -452,7 +458,7 @@ class YouTubeProvider(
                 failures[id] = failure
                 return@withLock null
             }
-            data[id] = TrackData(stream, now())
+            if (generation == networkGeneration.get()) data[id] = TrackData(stream, now(), quality, generation)
             failures.remove(id)
             trimData()
             stream
@@ -512,6 +518,7 @@ class YouTubeProvider(
      * interface changes (e.g. Wi-Fi <-> cellular) so subsequent loads avoid IP-mismatch 403s.
      */
     fun onNetworkChanged() {
+        networkGeneration.incrementAndGet()
         data.clear()
         videoData.clear()
         innerTube.invalidateVisitor()
