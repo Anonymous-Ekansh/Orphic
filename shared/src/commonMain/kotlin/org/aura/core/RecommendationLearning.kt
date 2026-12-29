@@ -248,7 +248,7 @@ data class RecommendationQuality(
 }
 
 /** Stage of one recommended play. A play reaches at most one of Completed or Skipped. */
-enum class RecommendationPlayStage { Active, Completed, Skipped }
+enum class RecommendationPlayStage { Active, Completed, Skipped, Closed }
 
 /** State for the single recommended play currently tracked for a track. */
 data class RecommendationPlayState(
@@ -272,6 +272,10 @@ data class RecommendationOutcomeDecision(
  * - Partial listens are not final outcomes.
  */
 object RecommendationOutcomeTracker {
+    /** Closes an open play when the track changes, so a later play cannot reuse its state. */
+    fun close(state: RecommendationPlayState): RecommendationPlayState =
+        if (state.stage == RecommendationPlayStage.Active) state.copy(stage = RecommendationPlayStage.Closed) else state
+
     fun decide(
         state: RecommendationPlayState,
         outcome: ListenOutcome,
@@ -293,7 +297,9 @@ object RecommendationOutcomeTracker {
                 listOf(RecommendationFeedbackKind.Skip),
             )
         }
-        if (state.stage == RecommendationPlayStage.Skipped) return RecommendationOutcomeDecision(state)
+        if (state.stage == RecommendationPlayStage.Skipped || state.stage == RecommendationPlayStage.Closed) {
+            return RecommendationOutcomeDecision(state)
+        }
         if (outcome == ListenOutcome.Partial) return RecommendationOutcomeDecision(state)
         var next = state
         val kinds = ArrayList<RecommendationFeedbackKind>(2)

@@ -428,6 +428,7 @@ private fun SearchStart(
     onOpenMood: (Mood) -> Unit = {},
     forYouSections: List<RecommendationSection> = emptyList(),
     onOpenForYou: () -> Unit = {},
+    onPlaySearch: ((Feed, Track) -> Unit)? = null,
 ) {
     val p = O
     val focus = LocalFocusManager.current
@@ -459,7 +460,13 @@ private fun SearchStart(
     }
     fun play(track: Track) {
         focus.clearFocus()
-        if (!home && feed.query.isNotBlank()) a.change { it.rememberedSearch(feed.query) }
+        val searching = !home && feed.query.isNotBlank()
+        if (searching) a.change { it.rememberedSearch(feed.query) }
+        val searchPlay = onPlaySearch
+        if (searching && searchPlay != null && feed.collection == null && feed.filter == SearchFilter.Songs) {
+            searchPlay(feed, track)
+            return
+        }
         a.engine.play(Playlist(title ?: "Discover", feed.tracks), track)
     }
     fun open(item: MusicCollection) {

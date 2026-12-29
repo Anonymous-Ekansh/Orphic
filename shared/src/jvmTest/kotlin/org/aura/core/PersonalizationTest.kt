@@ -552,6 +552,18 @@ class PersonalizationTest {
         assertTrue(again.kinds.isEmpty())
         assertEquals(RecommendationPlayStage.Completed, replay.state.stage)
         assertTrue(replay.state.repeated)
+
+        // A track change closes an open play, so a later queue play cannot credit its completion.
+        val closed = RecommendationOutcomeTracker.close(active)
+        assertEquals(RecommendationPlayStage.Closed, closed.stage)
+        val lateComplete = RecommendationOutcomeTracker.decide(closed, ListenOutcome.Substantial, isReplay = false)
+        assertTrue(lateComplete.kinds.isEmpty(), "A closed play must not credit a later completion")
+        val lateReplay = RecommendationOutcomeTracker.decide(closed, ListenOutcome.Complete, isReplay = true)
+        assertTrue(lateReplay.kinds.isEmpty(), "A closed play must not credit a later repeat")
+        assertTrue(RecommendationOutcomeTracker.decide(closed, ListenOutcome.EarlySkip, isReplay = false).kinds.isEmpty())
+        // Closing an already finished play keeps its terminal state.
+        assertEquals(completed.state, RecommendationOutcomeTracker.close(completed.state))
+        assertEquals(quickSkip.state, RecommendationOutcomeTracker.close(quickSkip.state))
     }
 
     @Test fun forgottenFavouritesResurfaceWithoutRecentListening() {

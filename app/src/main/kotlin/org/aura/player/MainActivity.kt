@@ -309,6 +309,7 @@ class MainActivity : ComponentActivity() {
                 openForYou = model::openForYou,
                 refreshForYou = model::refreshForYou,
                 onPlayRecommendation = model::playRecommendation,
+                onPlaySearch = model::playSearchTrack,
                 onNotForMe = model::notForMe,
                 update = update,
                 dismissUpdate = model::dismissUpdate,
@@ -1097,6 +1098,19 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         return context
     }
 
+    /** Any track change closes open recommended plays, even when no skip event was emitted. */
+    private fun closeOpenRecommendationPlays(playingKey: String?) {
+        val iterator = recommendationContexts.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key == playingKey) continue
+            if (entry.value.state.stage == RecommendationPlayStage.Active) {
+                entry.value.state = RecommendationOutcomeTracker.close(entry.value.state)
+                iterator.remove()
+            }
+        }
+    }
+
     private fun currentHour(): Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
 
     private fun recTrackKey(track: Track): String = "${track.provider}:${track.id}"
@@ -1135,6 +1149,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     ) {
         val key = recTrackKey(track)
         val context = activeRecommendationContext(key) ?: return
+        // A completion or play outcome only belongs to the recommendation that is playing now.
+        if (!outcome.isSkip && engine.state.value.current?.let(::recTrackKey) != key) return
         val decision = RecommendationOutcomeTracker.decide(
             state = context.state,
             outcome = outcome,
@@ -1296,6 +1312,31 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             quality = quality,
         )
         return result(ranked, if (ranked.isEmpty()) notice else null)
+    }
+
+    private var searchQueueJob: Job? = null
+
+    /** Plays a search result with a queue of related songs, not other versions of the same song. */
+    fun playSearchTrack(feed: Feed, track: Track) {
+        val name = feed.heading ?: "Search"
+        val initial = SimilarQueueBuilder.build(track, emptyList(), feed.tracks)
+        engine.play(Playlist(name, initial), track)
+        searchQueueJob?.cancel()
+        if (track.provider != youtube.name || track.availability != Availability.Stream) return
+        val initialKeys = initial.map(::recTrackKey)
+        searchQueueJob = viewModelScope.launch {
+            val related = try {
+                withTimeoutOrNull(8_000L) { youtube.related(track) }.orEmpty()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (related.isEmpty()) return@launch
+            val current = engine.state.value.queue
+            if (current.map(::recTrackKey) != initialKeys) return@launch
+            for (extra in SimilarQueueBuilder.append(track, current, related)) engine.append(extra)
+        }
     }
 
     fun playRecommendation(section: RecommendationSection, track: Track) {
@@ -1928,7 +1969,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             engine.state.collect { state ->
                 val track = state.current
                 val trackKey = track?.let { "${it.provider}:${it.id}" }
-                if (trackKey != lastTrackKey || (track != null && state.elapsed < lastElapsed)) {
+                val trackChanged = trackKey != lastTrackKey
+                if (trackChanged || (track != null && state.elapsed < lastElapsed)) {
                     val cal = java.util.Calendar.getInstance()
                     cachedHour = cal.get(java.util.Calendar.HOUR_OF_DAY)
                     cachedDayOfWeek = cal.get(java.util.Calendar.DAY_OF_WEEK)
@@ -2007,6 +2049,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         }
                     }
                 }
+                // Close after actions so a real skip on the outgoing track is still recorded.
+                if (trackChanged) closeOpenRecommendationPlays(trackKey)
             }
         }
         viewModelScope.launch(Dispatchers.IO) {

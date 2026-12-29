@@ -174,6 +174,7 @@ fun Orphic(
     openForYou: () -> Unit = {},
     refreshForYou: () -> Unit = {},
     onPlayRecommendation: (RecommendationSection, Track) -> Unit = { _, _ -> },
+    onPlaySearch: (Feed, Track) -> Unit = { _, _ -> },
     onNotForMe: (Track) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
@@ -406,6 +407,7 @@ fun Orphic(
                                                         focus.clearFocus()
                                                         openMood(mood)
                                                     },
+                                                    onPlaySearch = onPlaySearch,
                                                     forYouSections = forYouSections,
                                                     onOpenForYou = {
                                                         focus.clearFocus()
