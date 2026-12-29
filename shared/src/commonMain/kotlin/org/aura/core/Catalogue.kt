@@ -169,6 +169,37 @@ class Catalogue(
         }?.takeIf { normalizeArtistName(it.title).contains(target) || target.contains(normalizeArtistName(it.title)) }
     }
 
+    /** Finds an album collection whose title and credited artist match the given track album. */
+    suspend fun findAlbum(
+        title: String,
+        artist: String = "",
+        preferredProvider: String? = null,
+    ): MusicCollection? {
+        val target = albumTitleKey(title)
+        if (target.isEmpty()) return null
+        val query = listOf(title.trim(), artist.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+        val feed = load(query, filter = SearchFilter.Albums)
+        val artistKey = RecommendationEngine.primaryArtistKey(artist)
+        val candidates = feed.collections
+            .filter { it.kind == CollectionKind.Album && albumTitleKey(it.title) == target }
+            .filter { item ->
+                if (artistKey.isEmpty()) true
+                else albumTitleKey(item.subtitle).let { subtitle ->
+                    subtitle.isEmpty() || subtitle.contains(artistKey)
+                }
+            }
+        return candidates.maxByOrNull { item ->
+            var score = 0
+            if (artistKey.isNotEmpty() && albumTitleKey(item.subtitle).contains(artistKey)) score += 4
+            if (preferredProvider != null && item.provider == preferredProvider) score += 2
+            if (!item.artwork.isNullOrBlank()) score += 1
+            score
+        }
+    }
+
+    private fun albumTitleKey(raw: String): String =
+        raw.trim().lowercase().replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim().replace(Regex("""\s+"""), " ")
+
     private fun mixCollections(lists: List<List<MusicCollection>>): List<MusicCollection> = buildList {
         for (i in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
             for (items in lists) items.getOrNull(i)?.let { add(it) }

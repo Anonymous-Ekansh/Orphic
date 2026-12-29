@@ -62,6 +62,7 @@ class BrowsePage(
     val back: () -> Unit,
     val retry: () -> Unit,
     val openArtist: (String) -> Unit = {},
+    val openAlbum: (Track) -> Unit = {},
 )
 
 @Composable
@@ -496,7 +497,17 @@ fun Orphic(
                         ) { Queue(state, engine) }
                     }
                 }
-                options?.let { TrackOptions(it, origin, state, forget) { options = null } }
+                options?.let {
+                    TrackOptions(
+                        it, origin, state, forget,
+                        onGoToAlbum = { track ->
+                            options = null
+                            focus.clearFocus()
+                            navigate(Tab.Search)
+                            results.openAlbum(track)
+                        },
+                    ) { options = null }
+                }
                 if (showEq) {
                     EqSheet(
                         sound = outputSound,

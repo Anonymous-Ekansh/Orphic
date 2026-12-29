@@ -147,7 +147,7 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
     }
 }
 
-private val SearchBrowseFilters = listOf(SearchFilter.Songs, SearchFilter.Artists)
+private val SearchBrowseFilters = listOf(SearchFilter.Songs, SearchFilter.Albums, SearchFilter.Artists)
 
 private val SuggestedArtists = listOf(
     "The Weeknd", "Taylor Swift", "Kendrick Lamar", "SZA",
@@ -386,8 +386,12 @@ private fun SearchStart(
             }
         }
     }
-    Section(if (filter == SearchFilter.Artists) "Try an artist" else "Explore genres")
-    val ideas = if (filter == SearchFilter.Artists) SuggestedArtists else DiscoveryStyles
+    Section(when (filter) {
+        SearchFilter.Albums -> "Albums by artist"
+        SearchFilter.Artists -> "Try an artist"
+        else -> "Explore genres"
+    })
+    val ideas = if (filter == SearchFilter.Artists || filter == SearchFilter.Albums) SuggestedArtists else DiscoveryStyles
     val onSelectIdea: (String) -> Unit = if (filter == SearchFilter.Artists) onOpenArtist else run
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ideas.chunked(2).forEach { pair ->

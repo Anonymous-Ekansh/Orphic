@@ -121,8 +121,35 @@ class InnerTubeParsingTest {
         assertEquals("KrJ5c-Egz-U", track.id)
         assertEquals("Khat", track.title)
         assertEquals("Navjot Ahuja", track.artist.name)
+        assertEquals("Khat", track.album?.title)
         assertEquals(297000L, track.durationMs)
         assertEquals("CONT_NEXT", page.continuation)
+    }
+
+    @Test fun webRemixSearchLeavesAlbumNullWhenRowHasOnlyArtistAndDuration() {
+        val root = obj(
+            """
+            {
+              "contents": {
+                "musicShelfRenderer": {
+                  "contents": [
+                    {"musicResponsiveListItemRenderer": {
+                      "playNavigationEndpoint": {"watchEndpoint": {"videoId": "KrJ5c-Egz-U"}},
+                      "flexColumns": [
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Khat"}]}}},
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Navjot Ahuja"}, {"text": " • "}, {"text": "4:57"}]}}}
+                      ]
+                    }}
+                  ]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        val track = assertNotNull(InnerTubeJson.searchPage(root).tracks.single())
+        assertEquals("Navjot Ahuja", track.artist.name)
+        assertNull(track.album)
+        assertEquals(297000L, track.durationMs)
     }
 
     @Test fun durationAndUrlHelpers() {
