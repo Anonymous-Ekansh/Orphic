@@ -84,7 +84,15 @@ class ListeningStore(private val file: File) {
                 require(backup.exportedAtMs > 0)
                 // V1 always writes every field. Missing defaults, wrong types and unknown keys
                 // must not silently turn a damaged document into an empty library.
-                require(backupJson.encodeToJsonElement(BackupEnvelope.serializer(), backup) == root)
+                // Newer releases added recommendation fields; older exports may omit only those.
+                val rootLibrary = root["library"] as? JsonObject
+                require(rootLibrary != null)
+                val encodedRoot = backupJson.encodeToJsonElement(BackupEnvelope.serializer(), backup) as JsonObject
+                val encodedLibrary = encodedRoot["library"] as JsonObject
+                val compatibleLibrary = JsonObject(
+                    encodedLibrary.filterKeys { key -> key !in RECOMMENDATION_FIELDS || key in rootLibrary.keys }
+                )
+                require(compatibleLibrary == rootLibrary)
                 BackupPreview(backup.library, version, false, backup.exportedAtMs)
             } else {
                 // Old exports omitted defaults and had no marker. Require actual library data.
@@ -109,6 +117,12 @@ class ListeningStore(private val file: File) {
         if (lib.bassBoost !in 0..1000) return "Backup contains an invalid bass boost value."
         if (lib.eqBands.size != 5 || lib.eqBands.any { it !in -1000..1000 }) {
             return "Backup contains invalid equalizer settings."
+        }
+        if (lib.preferredLanguages.any { MusicLanguage.fromKey(it) == null }) {
+            return "Backup contains invalid language preferences."
+        }
+        if (lib.preferredGenres.any { MusicGenre.fromKey(it) == null }) {
+            return "Backup contains invalid genre preferences."
         }
         fun validateTrack(track: Track): String? {
             if (track.id.isBlank() || track.provider.isBlank() || track.title.isBlank()) {
@@ -151,6 +165,7 @@ class ListeningStore(private val file: File) {
         const val MAX_BACKUP_BYTES = 10 * 1024 * 1024
         private val writeLock = Any()
         private val backupJson = Json { encodeDefaults = true }
+        private val RECOMMENDATION_FIELDS = setOf("adventure", "preferredLanguages", "preferredGenres")
         private val legacyKeys by lazy {
             backupJson.encodeToJsonElement(Listening.serializer(), Listening()).let {
                 (it as JsonObject).keys + setOf("snow", "playerStyle")

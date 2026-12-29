@@ -147,7 +147,7 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
     }
 }
 
-private val SearchBrowseFilters = listOf(SearchFilter.Songs, SearchFilter.Artists)
+private val SearchBrowseFilters = listOf(SearchFilter.Songs, SearchFilter.Albums, SearchFilter.Artists)
 
 private val SuggestedArtists = listOf(
     "The Weeknd", "Taylor Swift", "Kendrick Lamar", "SZA",
@@ -386,8 +386,12 @@ private fun SearchStart(
             }
         }
     }
-    Section(if (filter == SearchFilter.Artists) "Try an artist" else "Explore genres")
-    val ideas = if (filter == SearchFilter.Artists) SuggestedArtists else DiscoveryStyles
+    Section(when (filter) {
+        SearchFilter.Albums -> "Albums by artist"
+        SearchFilter.Artists -> "Try an artist"
+        else -> "Explore genres"
+    })
+    val ideas = if (filter == SearchFilter.Artists || filter == SearchFilter.Albums) SuggestedArtists else DiscoveryStyles
     val onSelectIdea: (String) -> Unit = if (filter == SearchFilter.Artists) onOpenArtist else run
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ideas.chunked(2).forEach { pair ->
@@ -426,6 +430,10 @@ private fun SearchStart(
     onQuickSearch: (String) -> Unit = {},
     onOpenArtist: (String) -> Unit = {},
     onOpenMood: (Mood) -> Unit = {},
+    forYouSections: List<RecommendationSection> = emptyList(),
+    onOpenForYou: () -> Unit = {},
+    onPlayRecommendation: (RecommendationSection, Track) -> Unit = { _, _ -> },
+    onPlaySearch: ((Feed, Track) -> Unit)? = null,
 ) {
     val p = O
     val focus = LocalFocusManager.current
@@ -457,7 +465,13 @@ private fun SearchStart(
     }
     fun play(track: Track) {
         focus.clearFocus()
-        if (!home && feed.query.isNotBlank()) a.change { it.rememberedSearch(feed.query) }
+        val searching = !home && feed.query.isNotBlank()
+        if (searching) a.change { it.rememberedSearch(feed.query) }
+        val searchPlay = onPlaySearch
+        if (searching && searchPlay != null && feed.collection == null && feed.filter == SearchFilter.Songs) {
+            searchPlay(feed, track)
+            return
+        }
         a.engine.play(Playlist(title ?: "Discover", feed.tracks), track)
     }
     fun open(item: MusicCollection) {
@@ -539,8 +553,20 @@ private fun SearchStart(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = margin, end = margin, top = if (title != null) 12.dp else 0.dp, bottom = bottomPad),
         ) {
-            if (landing) item(key = "spotlight") {
-                Spotlight(features, settings, ::play, replay, preferences, feed.loading)
+            if (landing) {
+                item(key = "spotlight") {
+                    Spotlight(features, settings, ::play, replay, preferences, feed.loading)
+                }
+                // Home tab banner: opens the personal For You screen.
+                item(key = "forYou") {
+                    ForYouBanner(forYouSections, a.saved.adventure, onOpenForYou)
+                }
+                forYouSections.firstOrNull { it.id == SessionPicks.ID }?.let { session ->
+                    item(key = "session-picks") {
+                        Box(Modifier.padding(horizontal = Gut)) { Section(session.title, "For you", onOpenForYou) }
+                        Shelf(session.cards.map { it.track }, current) { onPlayRecommendation(session, it) }
+                    }
+                }
             } else if (title != null) item {
                 val collection = feed.collection
                 Row(verticalAlignment = Alignment.CenterVertically) {

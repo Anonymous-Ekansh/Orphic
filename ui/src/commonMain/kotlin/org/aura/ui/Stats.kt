@@ -27,8 +27,22 @@ internal fun StatsSheet(
     onShare: (String) -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit,
+    recommendationQuality: RecommendationQuality = RecommendationQuality(),
 ) {
     val p = O
+    var confirmClear by remember { mutableStateOf(false) }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            containerColor = p.sheetBg,
+            title = { Heading("Clear listening stats?", 22) },
+            text = { Text("This also resets learned recommendations. Recent tracks, favourites and playlists stay saved.") },
+            confirmButton = {
+                TextButton(onClick = { confirmClear = false; onClear() }) { Text("Clear") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+        )
+    }
     var allTime by remember { mutableStateOf(false) }
     val active = if (allTime) allStats else monthStats
     val windowLabel = if (allTime) "All time" else "Last 30 days"
@@ -124,6 +138,32 @@ internal fun StatsSheet(
                     }
                 }
 
+                if (recommendationQuality.hasData) {
+                    Spacer(Modifier.height(14.dp))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .surfacePanel(SegmentPos.Single)
+                            .padding(16.dp),
+                    ) {
+                        Caption("Recommendation quality", p.limeInk)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            recommendationQuality.summaryLine(),
+                            color = p.ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Label(
+                            "${recommendationQuality.overall.plays} plays from For you · " +
+                                "${recommendationQuality.overall.repeats} repeats · " +
+                                "${recommendationQuality.overall.notForMe} not for me",
+                            p.sub,
+                        )
+                    }
+                }
+
                 if (active.totalPlays == 0L) {
                     Spacer(Modifier.height(18.dp))
                     Text(
@@ -171,7 +211,7 @@ internal fun StatsSheet(
                         }
                     }
                     Spacer(Modifier.height(14.dp))
-                    TextButton(onClear, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    TextButton({ confirmClear = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                         Text("Clear listening stats", color = p.sub, fontSize = 13.sp)
                     }
                 }

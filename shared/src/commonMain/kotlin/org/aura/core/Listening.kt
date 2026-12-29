@@ -115,7 +115,19 @@ data class Listening(
     val discoveryStyle: String? = null,
     val hiddenTrackKeys: Set<String> = emptySet(),
     val hiddenArtists: Set<String> = emptySet(),
+    // Recommendation controls: adventure level plus explicit language and genre preferences.
+    val adventure: AdventureLevel = AdventureLevel.Balanced,
+    val preferredLanguages: Set<String> = emptySet(),
+    val preferredGenres: Set<String> = emptySet(),
 ) {
+    fun toggleLanguage(language: MusicLanguage): Listening {
+        val key = language.name
+        return copy(preferredLanguages = if (key in preferredLanguages) preferredLanguages - key else preferredLanguages + key)
+    }
+    fun toggleGenre(genre: MusicGenre): Listening {
+        val key = genre.name
+        return copy(preferredGenres = if (key in preferredGenres) preferredGenres - key else preferredGenres + key)
+    }
     fun canScrobble() = listenBrainzEnabled && !pauseHistory
     fun favourite(track: Track) = favourites.any(track::sameAs)
     fun toggle(track: Track) = copy(

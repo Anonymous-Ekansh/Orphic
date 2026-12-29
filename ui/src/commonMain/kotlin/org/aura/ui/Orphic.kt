@@ -29,6 +29,8 @@ import org.aura.core.*
 
 private enum class Tab(val icon: Glyph) { Home(Glyph.Home), Search(Glyph.Search), Library(Glyph.Library) }
 
+private data class Destination(val settings: Boolean, val mood: Mood?, val tab: Tab, val forYou: Boolean)
+
 internal class Actions(
     val saved: Listening,
     val change: ((Listening) -> Listening) -> Unit,
@@ -60,6 +62,7 @@ class BrowsePage(
     val back: () -> Unit,
     val retry: () -> Unit,
     val openArtist: (String) -> Unit = {},
+    val openAlbum: (Track) -> Unit = {},
 )
 
 @Composable
@@ -165,8 +168,18 @@ fun Orphic(
     openMood: (Mood) -> Unit = {},
     refreshMood: (Mood) -> Unit = {},
     closeMood: () -> Unit = {},
+    forYouSections: List<RecommendationSection> = emptyList(),
+    forYouLoading: Boolean = false,
+    forYouNotice: String? = null,
+    recommendationQuality: RecommendationQuality = RecommendationQuality(),
+    openForYou: () -> Unit = {},
+    refreshForYou: () -> Unit = {},
+    onPlayRecommendation: (RecommendationSection, Track) -> Unit = { _, _ -> },
+    onPlaySearch: (Feed, Track) -> Unit = { _, _ -> },
+    onNotForMe: (Track) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
+    var showForYou by rememberSaveable { mutableStateOf(false) }
     var reselect by remember { mutableIntStateOf(0) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var fullscreenVideo by rememberSaveable { mutableStateOf(false) }
@@ -204,6 +217,7 @@ fun Orphic(
         expanded = false
         settings = false
         closeMood()
+        showForYou = false
         tab = target
     }
     val activePage = if (tab == Tab.Home) home else results
@@ -219,10 +233,11 @@ fun Orphic(
         else -> 96.dp
     }
     val effectiveMotion = motionAllowed && listening.motionMode == MotionMode.System
-    BackHandler(full || selectedMood != null || settings || activePage.feed.heading != null || tab != Tab.Home) {
+    BackHandler(full || selectedMood != null || showForYou || settings || activePage.feed.heading != null || tab != Tab.Home) {
         when {
             full -> expanded = false
             selectedMood != null -> closeMood()
+            showForYou -> showForYou = false
             settings -> settings = false
             activePage.feed.heading != null && (tab == Tab.Home || tab == Tab.Search) -> activePage.back()
             else -> navigate(Tab.Home)
@@ -299,19 +314,19 @@ fun Orphic(
                         } else {
                             Box(Modifier.fillMaxSize()) {
                                 AnimatedContent(
-                                    targetState = Triple(settings, selectedMood, tab),
+                                    targetState = Destination(settings, selectedMood, tab, showForYou),
                                     transitionSpec = {
                                         if (!effectiveMotion) {
                                             EnterTransition.None togetherWith ExitTransition.None
                                         } else {
-                                            val enteringMood = targetState.second != null && initialState.second == null
-                                            val leavingMood = targetState.second == null && initialState.second != null
+                                            val enteringMood = targetState.mood != null && initialState.mood == null
+                                            val leavingMood = targetState.mood == null && initialState.mood != null
                                             when {
                                                 enteringMood -> (fadeIn(tween(190)) + slideInVertically(tween(240)) { it / 16 }) togetherWith fadeOut(tween(120))
                                                 leavingMood -> fadeIn(tween(170)) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(200)) { it / 16 })
                                                 else -> {
-                                                    val targetOrd = if (targetState.first) 3 else targetState.third.ordinal
-                                                    val initOrd = if (initialState.first) 3 else initialState.third.ordinal
+                                                    val targetOrd = if (targetState.forYou) 2 else if (targetState.settings) 3 else targetState.tab.ordinal
+                                                    val initOrd = if (initialState.forYou) 2 else if (initialState.settings) 3 else initialState.tab.ordinal
                                                     val direction = if (targetOrd > initOrd) 1 else -1
                                                     (fadeIn(tween(180, delayMillis = 35)) +
                                                         slideInHorizontally(tween(230)) { direction * it / 18 }) togetherWith
@@ -321,7 +336,7 @@ fun Orphic(
                                         }
                                     },
                                     label = "destination",
-                                ) { (showSettings, activeMood, page) ->
+                                ) { (showSettings, activeMood, page, showForYouPage) ->
                                     if (showSettings) Settings(
                                         listener = listener,
                                         countAvailable = countAvailable,
@@ -348,6 +363,19 @@ fun Orphic(
                                         onCheckUpdates = onCheckUpdates,
                                         contactUs = contactUs,
                                     ) { settings = false }
+                                    else if (showForYouPage) ForYouScreen(
+                                        sections = forYouSections,
+                                        loading = forYouLoading,
+                                        notice = forYouNotice,
+                                        adventure = listening.adventure,
+                                        quality = recommendationQuality,
+                                        current = state.current,
+                                        onAdventure = { level -> change { it.copy(adventure = level) } },
+                                        onRefresh = refreshForYou,
+                                        onBack = { showForYou = false },
+                                        onPlay = onPlayRecommendation,
+                                        onNotForMe = onNotForMe,
+                                    )
                                     else if (activeMood != null) MoodScreen(
                                         mood = activeMood,
                                         feed = moodFeed,
@@ -379,6 +407,14 @@ fun Orphic(
                                                     onOpenMood = { mood ->
                                                         focus.clearFocus()
                                                         openMood(mood)
+                                                    },
+                                                    onPlaySearch = onPlaySearch,
+                                                    forYouSections = forYouSections,
+                                                    onPlayRecommendation = onPlayRecommendation,
+                                                    onOpenForYou = {
+                                                        focus.clearFocus()
+                                                        openForYou()
+                                                        showForYou = true
                                                     },
                                                 )
                                             }
@@ -461,7 +497,17 @@ fun Orphic(
                         ) { Queue(state, engine) }
                     }
                 }
-                options?.let { TrackOptions(it, origin, state, forget) { options = null } }
+                options?.let {
+                    TrackOptions(
+                        it, origin, state, forget,
+                        onGoToAlbum = { track ->
+                            options = null
+                            focus.clearFocus()
+                            navigate(Tab.Search)
+                            results.openAlbum(track)
+                        },
+                    ) { options = null }
+                }
                 if (showEq) {
                     EqSheet(
                         sound = outputSound,
@@ -496,6 +542,7 @@ fun Orphic(
                         onShare = shareText,
                         onClear = onClearStats,
                         onDismiss = { showStats = false },
+                        recommendationQuality = recommendationQuality,
                     )
                 }
                 if (showImport) {

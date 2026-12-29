@@ -74,4 +74,20 @@ class AutoplayCoordinatorTest {
         val req2 = assertNotNull(coord.maybeRequest(Playback(queue = secondQueue, index = 1), Listening()))
         assertEquals("YouTube:tail", req2.expectedTailKey)
     }
+
+    @Test fun preferNewRadioTracksAndRejectAnOlderRequestWithTheSameTail() {
+        val coord = AutoplayCoordinator(batchSize = 1)
+        val saved = Listening(autoplayEnabled = true)
+        fun queue(id: String) = Playback(queue = listOf(song(id), song("tail")), index = 1)
+        val first = assertNotNull(coord.maybeRequest(queue("a"), saved))
+        val fresh = assertNotNull(coord.maybeRequest(queue("b"), saved))
+        val tracks = listOf(song("x"), song("y"))
+        fun accept(req: AutoplayCoordinator.Request, id: String) =
+            coord.acceptResults(req, queue(id), tracks, saved, emptyList(), 1_000_000L)
+        assertTrue(accept(first, "b").isEmpty())
+        assertEquals("x", accept(fresh, "b").single().id)
+        assertFalse(coord.hasFreshCandidate(listOf(song("x")), queue("c").queue, saved))
+        val another = assertNotNull(coord.maybeRequest(queue("c"), saved))
+        assertEquals("y", accept(another, "c").single().id)
+    }
 }

@@ -18,7 +18,8 @@ class AutoplayCoordinator(
         val expectedTailKey: String,
     )
 
-    private var inFlightKey: String? = null
+    private var inFlight: Request? = null
+    private val recentSuggestions = linkedSetOf<String>()
     private var lastQueueHeadKey: String? = null
     private val attemptedTailKeys = LinkedHashSet<String>()
     private val continuations = HashMap<String, String>()
@@ -32,7 +33,7 @@ class AutoplayCoordinator(
         val headKey = RecommendationEngine.trackKey(queue.first())
         if (lastQueueHeadKey != null && lastQueueHeadKey != headKey) {
             // Queue switched to a different playlist/radio -> allow previously attempted tail tracks again.
-            inFlightKey = null
+            inFlight = null
             attemptedTailKeys.clear()
         }
         lastQueueHeadKey = headKey
@@ -44,15 +45,27 @@ class AutoplayCoordinator(
 
         val tail = queue.last()
         val tailKey = RecommendationEngine.trackKey(tail)
-        if (inFlightKey == tailKey || tailKey in attemptedTailKeys) return null
+        if (inFlight?.expectedTailKey == tailKey || tailKey in attemptedTailKeys) return null
 
-        inFlightKey = tailKey
         attemptedTailKeys.add(tailKey)
         while (attemptedTailKeys.size > 64) {
             val first = attemptedTailKeys.firstOrNull() ?: break
             attemptedTailKeys.remove(first)
         }
-        return Request(seedTrack = seed, expectedTailKey = tailKey)
+        return Request(seedTrack = seed, expectedTailKey = tailKey).also { inFlight = it }
+    }
+
+    fun isCurrent(request: Request, playback: Playback): Boolean =
+        inFlight === request && playback.queue.firstOrNull()?.let(RecommendationEngine::trackKey) == lastQueueHeadKey &&
+            playback.queue.lastOrNull()?.let(RecommendationEngine::trackKey) == request.expectedTailKey
+
+    fun hasFreshCandidate(tracks: List<Track>, queue: List<Track>, listening: Listening): Boolean {
+        val queued = queue.mapTo(hashSetOf(), RecommendationEngine::trackKey)
+        return tracks.any { track ->
+            val key = RecommendationEngine.trackKey(track)
+            track.availability == Availability.Stream && track.hasPlaybackSource() && key !in queued &&
+                (listening.pauseHistory || key !in recentSuggestions) && !listening.isHidden(track)
+        }
     }
 
     /** Optional saved YouTube radio continuation token for [seedTrack]. */
@@ -81,16 +94,11 @@ class AutoplayCoordinator(
         recentEvents: List<PlayRecord>,
         nowMs: Long,
     ): List<Track> {
-        if (inFlightKey == request.expectedTailKey) inFlightKey = null
+        if (!isCurrent(request, currentPlayback)) return emptyList()
+        inFlight = null
         if (!listening.autoplayEnabled || currentPlayback.repeat != Repeat.Off || currentPlayback.shuffle) {
             return emptyList()
         }
-        val currentTail = currentPlayback.queue.lastOrNull() ?: return emptyList()
-        if (RecommendationEngine.trackKey(currentTail) != request.expectedTailKey) {
-            // User replaced or modified the queue while radio was fetching -> drop stale results.
-            return emptyList()
-        }
-
         val queueKeys = currentPlayback.queue.mapTo(HashSet()) { RecommendationEngine.trackKey(it) }
         val queueTitleArtists = currentPlayback.queue.mapTo(HashSet()) {
             titleArtistKey(it)
@@ -104,9 +112,13 @@ class AutoplayCoordinator(
 
         val out = ArrayList<Track>(batchSize)
         val pickedArtists = HashMap<String, Int>()
-        for (candidate in candidates) {
+        // Preserve ranking among new suggestions. Reuse the least recent only for a thin pool.
+        val age = recentSuggestions.withIndex().associate { it.value to it.index }
+        val ordered = if (listening.pauseHistory || age.isEmpty()) candidates
+            else candidates.sortedBy { age[RecommendationEngine.trackKey(it)] ?: -1 }
+        for (candidate in ordered) {
             if (out.size >= batchSize) break
-            if (candidate.availability != Availability.Stream) continue
+            if (candidate.availability != Availability.Stream || !candidate.hasPlaybackSource()) continue
             if (listening.isHidden(candidate)) continue
             val key = RecommendationEngine.trackKey(candidate)
             if (key in queueKeys || key in recentInstantSkips) continue
@@ -119,18 +131,27 @@ class AutoplayCoordinator(
             queueKeys += key
             if (primary.isNotEmpty()) pickedArtists[primary] = seenCount + 1
         }
+        if (!listening.pauseHistory) {
+            for (track in out) {
+                val key = RecommendationEngine.trackKey(track)
+                recentSuggestions.remove(key)
+                recentSuggestions.add(key)
+            }
+            while (recentSuggestions.size > 200) recentSuggestions.remove(recentSuggestions.first())
+        }
         return out
     }
 
     fun onRequestFailed(request: Request) {
-        if (inFlightKey == request.expectedTailKey) inFlightKey = null
+        if (inFlight === request) inFlight = null
     }
 
     fun reset() {
-        inFlightKey = null
+        inFlight = null
         lastQueueHeadKey = null
         attemptedTailKeys.clear()
         continuations.clear()
+        recentSuggestions.clear()
     }
 
     private fun titleArtistKey(track: Track): String =

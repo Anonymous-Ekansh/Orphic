@@ -309,6 +309,8 @@ private fun PersonaliseStepContent(
     onHistory: (Boolean) -> Unit,
 ) {
     val p = O
+    val a = LocalActions.current
+    val saved = a.saved
     Caption("Appearance & taste", p.limeInk)
     Heading("Make it yours", 29, Modifier.padding(top = 10.dp))
     IntroText("Pick a look and a starting sound for Home. You can change everything later in Settings.")
@@ -376,10 +378,96 @@ private fun PersonaliseStepContent(
         pos = SegmentPos.Single,
         onChange = onHistory,
     )
+
+    Spacer(Modifier.height(20.dp))
+    Caption("Adventure level")
+    Spacer(Modifier.height(8.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        AdventureLevel.entries.forEach { level ->
+            val selected = saved.adventure == level
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(EdgePill)
+                    .background(if (selected) p.lime else p.raised)
+                    .selectable(selected, role = Role.RadioButton) { a.change { it.copy(adventure = level) } }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    level.label,
+                    color = if (selected) p.onLime else p.ink,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+    Label("${saved.adventure.summary}. Change this any time on For you.", p.sub, Modifier.padding(top = 7.dp))
+
+    Spacer(Modifier.height(18.dp))
+    Caption("Languages you enjoy")
+    Spacer(Modifier.height(8.dp))
+    TasteChipGrid(
+        items = MusicLanguage.entries.filter { it != MusicLanguage.Other }
+            .map { it.label to (it.name in saved.preferredLanguages) },
+    ) { label ->
+        MusicLanguage.entries.firstOrNull { it.label == label }?.let { lang ->
+            a.change { it.toggleLanguage(lang) }
+        }
+    }
+
+    Spacer(Modifier.height(16.dp))
+    Caption("Genres you enjoy")
+    Spacer(Modifier.height(8.dp))
+    TasteChipGrid(
+        items = MusicGenre.entries.filter { it != MusicGenre.World }
+            .map { it.label to (it.name in saved.preferredGenres) },
+    ) { label ->
+        MusicGenre.entries.firstOrNull { it.label == label }?.let { genre ->
+            a.change { it.toggleGenre(genre) }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
     IntroText(
-        style?.let { "When you open Orphic, it searches online sources for “$it music” and ranks matches on this device." }
-            ?: "Home will show the regular catalogue. History stays local and is never uploaded to providers.",
+        "Pick Indian or global languages and genres you like. For You builds Daily Mixes from these and from what you play.",
     )
+}
+
+@Composable
+private fun TasteChipGrid(items: List<Pair<String, Boolean>>, onToggle: (String) -> Unit) {
+    val p = O
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        items.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                pair.forEach { (label, selected) ->
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .clip(EdgePill)
+                            .background(if (selected) p.lime else p.raised)
+                            .selectable(selected, role = Role.Checkbox) { onToggle(label) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            label,
+                            Modifier.weight(1f),
+                            color = if (selected) p.onLime else p.ink,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (selected) Symbol(Glyph.Check, tint = p.onLime, size = 14.dp)
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
 }
 
 @Composable

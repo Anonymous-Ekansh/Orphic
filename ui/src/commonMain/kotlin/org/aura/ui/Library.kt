@@ -232,6 +232,7 @@ internal fun displayLicense(raw: String?): String? {
     origin: Pair<Playlist, Int>?,
     state: Playback,
     forget: (Track) -> Unit,
+    onGoToAlbum: ((Track) -> Unit)? = null,
     close: () -> Unit,
 ) {
     val p = O
@@ -323,6 +324,14 @@ internal fun displayLicense(raw: String?): String? {
                     if (playable) {
                         add(Triple(Glyph.Queue, "Add to queue") { a.engine.append(track); close() })
                         add(Triple(Glyph.Add, "Add to playlist") { choosing = true })
+                    }
+                    if (onGoToAlbum != null) {
+                        track.album?.title?.takeIf { it.isNotBlank() }?.let {
+                            add(Triple(Glyph.Library, "Go to album") {
+                                onGoToAlbum(track)
+                                close()
+                            })
+                        }
                     }
                     if (track.availability == Availability.Stream) {
                         when (val dl = a.downloadState(track)) {
@@ -747,11 +756,19 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                 item {
                     val detail = list?.name ?: group
                     if (detail != null) {
-                        val heroMeta = listOfNotNull(
-                            list?.description?.takeIf { it.isNotBlank() },
-                            plural(tracks.size, "track"),
-                        ).joinToString(" · ")
-                        CollectionHero(detail, tracks.firstOrNull()?.artwork, heroMeta, section == "Artists", list)
+                        val albumGroup = group != null && section == "Albums"
+                        val first = tracks.firstOrNull()
+                        val heroTitle = if (albumGroup) first?.album?.title ?: detail else detail
+                        val heroArt = if (albumGroup) first?.album?.artwork ?: first?.artwork else first?.artwork
+                        val heroMeta = if (albumGroup) {
+                            listOfNotNull(first?.artist?.name, plural(tracks.size, "track")).joinToString(" · ")
+                        } else {
+                            listOfNotNull(
+                                list?.description?.takeIf { it.isNotBlank() },
+                                plural(tracks.size, "track"),
+                            ).joinToString(" · ")
+                        }
+                        CollectionHero(heroTitle, heroArt, heroMeta, section == "Artists", list)
                     }
                     if (section == "Playlists" && list == null && a.saved.playlists.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
