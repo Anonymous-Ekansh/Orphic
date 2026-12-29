@@ -37,6 +37,8 @@ enum class SleepTimer(val label: String, val minutes: Int?) {
 @kotlinx.serialization.Serializable
 enum class AudioQuality(val label: String) {
     High("High"),
+    PreferLossless("Prefer lossless"),
+    PreferAac("Prefer AAC"),
     Balanced("Balanced"),
     DataSaver("Data saver"),
 }

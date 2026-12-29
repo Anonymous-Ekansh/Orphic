@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
                 remember(results) { model.results.page(results) },
                 model.sources, model.results::selectSource, model.results::selectFilter, model::search,
                 library, mergedPlayback, model.engine,
-                { picker.launch(arrayOf("audio/*")) }, model::forget, model::more,
+                { picker.launch(arrayOf("audio/*", "application/x-flac", "application/flac", "application/x-m4a")) }, model::forget, model::more,
                 lyrics, lyricsLoading, related,
                 message, { model.message.value = null },
                 listener = model.listener.collectAsStateWithLifecycle().value,
@@ -1434,6 +1434,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 throw StaleLibrary()
                             }
                             listening.value = updated
+                            if (previous.playlists !== updated.playlists || previous.favourites !== updated.favourites ||
+                                previous.recent !== updated.recent || previous.pauseHistory != updated.pauseHistory) {
+                                applicationState.libraryRevision.value++
+                            }
                         }
                         onSaved?.invoke(updated)
                         try {
@@ -1942,6 +1946,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun refresh() {
+        applicationState.libraryRevision.value++
         load(0)
         val current = results.feed.value
         if (current.heading == null && (current.source == local.library.name || (current.source == null && current.query.isNotBlank()))) {

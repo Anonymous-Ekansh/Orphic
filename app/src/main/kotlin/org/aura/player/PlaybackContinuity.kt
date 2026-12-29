@@ -23,6 +23,7 @@ internal class MusicBuffer : DefaultLoadControl(
 ) {
     @Volatile var constrained = true
     @Volatile var preload = false
+    @Volatile var dataSaver = false
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
         val p = parameters
@@ -51,7 +52,11 @@ internal class MusicBuffer : DefaultLoadControl(
 
     override fun shouldContinuePreloading(timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId,
                                          bufferedDurationUs: Long): Boolean =
-        preload && !constrained && super.shouldContinuePreloading(timeline, mediaPeriodId, bufferedDurationUs)
+        preload && ((!constrained && !dataSaver) ||
+            timeline.getWindowByPeriod(mediaPeriodId.periodUid)?.scheme in localSchemes) &&
+            super.shouldContinuePreloading(timeline, mediaPeriodId, bufferedDurationUs)
+
+    private val localSchemes = setOf("file", "content")
 }
 
 @OptIn(UnstableApi::class)
@@ -136,8 +141,9 @@ internal class PlaybackContinuity(
     override fun onEvents(player: Player, events: Player.Events) {
         if (!player.playWhenReady || player.playerError == null) cancelRetry()
         if (player.playbackState == Player.STATE_READY) attempted = false
-        buffer.preload = app.sound.state.value.profile.fadeSeconds == 0 && player.isPlaying && player.repeatMode != Player.REPEAT_MODE_ONE &&
-            app.sleepTimer.value != SleepTimer.EndOfTrack && app.youtube.audioQuality != AudioQuality.DataSaver
+        buffer.dataSaver = app.youtube.audioQuality == AudioQuality.DataSaver
+        buffer.preload = app.sound.state.value.profile.fadeSeconds == 0 && player.isPlaying &&
+            player.repeatMode != Player.REPEAT_MODE_ONE && app.sleepTimer.value != SleepTimer.EndOfTrack
     }
 
     fun close() {

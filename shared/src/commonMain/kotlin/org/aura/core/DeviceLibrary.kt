@@ -15,12 +15,15 @@ class DeviceLibrary(
 
     fun forget(uri: String) = sql.forget(uri)
 
-    override suspend fun browse(query: String, offset: Int, filter: SearchFilter): Page {
-        if (filter != SearchFilter.Songs) return Page()
-        val page = sql.listFiles { uri, title, artist, album, duration, artwork ->
+    /** Read the index once for library browsers. Do not open every document to list its metadata. */
+    fun indexedTracks(): List<Track> = sql.listFiles { uri, title, artist, album, duration, artwork ->
             Track(uri, name, title, Artist(artist), album?.let { Album(it, artwork) }, duration, artwork,
                 Availability.Local)
-        }.executeAsList().page(query, offset)
+        }.executeAsList()
+
+    override suspend fun browse(query: String, offset: Int, filter: SearchFilter): Page {
+        if (filter != SearchFilter.Songs) return Page()
+        val page = indexedTracks().page(query, offset)
         return page.copy(tracks = page.tracks.map {
             if (readable(it.id)) it else it.copy(availability = Availability.MetadataOnly)
         })

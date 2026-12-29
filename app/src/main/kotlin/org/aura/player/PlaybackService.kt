@@ -23,7 +23,10 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
+import androidx.media3.common.PlaybackParameters
+import org.aura.core.ListeningStore
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
@@ -41,8 +44,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import org.aura.core.SleepTimer
 
-class PlaybackService : MediaSessionService() {
-    private lateinit var session: MediaSession
+class PlaybackService : MediaLibraryService() {
+    private lateinit var session: MediaLibrarySession
     private lateinit var continuity: PlaybackContinuity
     private lateinit var resume: QueueResume
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -108,7 +111,7 @@ class PlaybackService : MediaSessionService() {
         fun buildDeck(focus: Boolean): Deck {
             val buffer = MusicBuffer()
             val media = DefaultMediaSourceFactory(resolving).setLoadErrorHandlingPolicy(StreamPolicy())
-            val exo = ExoPlayer.Builder(this, SoundRenderers(this, app.sound))
+            val exo = ExoPlayer.Builder(this, SoundRenderers(this, app.sound).setEnableDecoderFallback(true))
                 .setLoadControl(buffer)
                 .setMediaSourceFactory(media)
                 .setAudioAttributes(AudioAttributes.DEFAULT, focus)
@@ -137,7 +140,7 @@ class PlaybackService : MediaSessionService() {
             }
             mutableSignal.value = AudioSignal(
                 codec = fmt?.codecs,
-                mimeType = fmt?.sampleMimeType ?: meta?.mimeType?.substringBefore(';'),
+                mimeType = fmt?.sampleMimeType,
                 bitrateKbps = bitrateKbps,
                 sampleRateHz = fmt?.sampleRate?.takeIf { it != Format.NO_VALUE && it > 0 },
                 channels = fmt?.channelCount?.takeIf { it != Format.NO_VALUE && it > 0 },
@@ -246,53 +249,62 @@ class PlaybackService : MediaSessionService() {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        session = MediaSession.Builder(this, player)
+        val library = object : CarLibrary(app, serviceScope) {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ): MediaSession.ConnectionResult {
+                if (!own(controller)) return super.onConnect(session, controller)
+                val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                    .add(SessionCommand(CMD_SKIP_SILENCE, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_LOUDNESS_NORM, Bundle.EMPTY))
+                    .add(SessionCommand(CMD_CACHE_ENABLED, Bundle.EMPTY))
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(commands)
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle,
+            ) = if (own(controller) && customCommand.customAction == CMD_SKIP_SILENCE) {
+                (session.player as? ExoPlayer)?.skipSilenceEnabled = args.getBoolean(ARG_ENABLED, false)
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            } else if (own(controller) && customCommand.customAction == CMD_LOUDNESS_NORM) {
+                normalizeLoudness = args.getBoolean(ARG_ENABLED, false)
+                fade.applyVolume(player)
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            } else if (own(controller) && customCommand.customAction == CMD_CACHE_ENABLED) {
+                mediaCacheEnabled = args.getBoolean(ARG_ENABLED, true)
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            } else {
+                super.onCustomCommand(session, controller, customCommand, args)
+            }
+        }
+        session = MediaLibrarySession.Builder(this, player, library)
             .setSessionActivity(open)
             .setBitmapLoader(app.artworkLoader.asMedia3Loader())
-            .setCallback(object : MediaSession.Callback {
-                override fun onConnect(
-                    session: MediaSession,
-                    controller: MediaSession.ControllerInfo,
-                ): MediaSession.ConnectionResult {
-                    val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                        .add(SessionCommand(CMD_SKIP_SILENCE, Bundle.EMPTY))
-                        .add(SessionCommand(CMD_LOUDNESS_NORM, Bundle.EMPTY))
-                        .add(SessionCommand(CMD_CACHE_ENABLED, Bundle.EMPTY))
-                        .build()
-                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                        .setAvailableSessionCommands(commands)
-                        .build()
-                }
-
-                override fun onCustomCommand(
-                    session: MediaSession,
-                    controller: MediaSession.ControllerInfo,
-                    customCommand: SessionCommand,
-                    args: Bundle,
-                ) = if (controller.packageName == packageName && customCommand.customAction == CMD_SKIP_SILENCE) {
-                    (session.player as? ExoPlayer)?.skipSilenceEnabled = args.getBoolean(ARG_ENABLED, false)
-                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                } else if (controller.packageName == packageName && customCommand.customAction == CMD_LOUDNESS_NORM) {
-                    normalizeLoudness = args.getBoolean(ARG_ENABLED, false)
-                    fade.applyVolume(player)
-                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                } else if (controller.packageName == packageName && customCommand.customAction == CMD_CACHE_ENABLED) {
-                    mediaCacheEnabled = args.getBoolean(ARG_ENABLED, true)
-                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                } else {
-                    super.onCustomCommand(session, controller, customCommand, args)
-                }
-
-                override fun onAddMediaItems(
-                    mediaSession: MediaSession,
-                    controller: MediaSession.ControllerInfo,
-                    mediaItems: List<MediaItem>,
-                ) = Futures.immediateFuture(
-                    if (controller.packageName != packageName) emptyList()
-                    else mediaItems.map { it.playable(filesDir.resolve("downloads")) }
-                        .let { checked -> if (checked.any { it == null }) emptyList() else checked.filterNotNull() }
-                )
-            }).build()
+            .build()
+        library.watch(session)
+        // A car can start the service without ever opening MainActivity.
+        if (app.pauseHistory.value == null) serviceScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { ListeningStore(app.filesDir.resolve("listening.json")).read() }.getOrNull()
+            } ?: return@launch
+            if (app.pauseHistory.value != null) return@launch
+            app.pauseHistory.value = saved.pauseHistory
+            app.sound.legacy(saved)
+            youtube.audioQuality = saved.audioQuality
+            mediaCacheEnabled = saved.mediaCacheEnabled
+            normalizeLoudness = saved.loudnessNormalization
+            player.skipSilenceEnabled = saved.skipSilence
+            player.playbackParameters = PlaybackParameters(saved.playbackSpeed.coerceIn(.5f, 2.5f),
+                saved.playbackPitch.coerceIn(.5f, 2f))
+            fade.applyVolume(player)
+        }
     }
 
     companion object {
