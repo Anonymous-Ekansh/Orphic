@@ -87,4 +87,51 @@ class IntegrityReviewTest {
         val first = target.copy(provider = "YouTube")
         assertNull(selectBestVideoId(target, listOf(first, first.copy(id = "different"))))
     }
+
+    @Test fun providerLimitRejectsOverflowAndRepeatedPageTokensBeforeReplace() = kotlinx.coroutines.runBlocking {
+        val item = MusicCollection("list", "Example", CollectionKind.Playlist, "Mix", url = "list")
+        var second = Page(tracks = listOf(song))
+        val source = object : MusicProvider {
+            override val name = "Example"
+            override val capabilities = setOf(Capability.Collections)
+            override suspend fun browse(query: String, offset: Int, filter: SearchFilter) = Page()
+            override suspend fun resolve(track: Track): String? = null
+            override suspend fun collection(item: MusicCollection, offset: Int) =
+                if (offset == 0) Page(tracks = List(499) { other }, next = 1) else second
+        }
+        val all = PlaylistImportMerger.loadPages(source, item)
+        assertEquals(500, all.size)
+        assertEquals(song, all.last())
+        second = Page(tracks = listOf(song, other))
+        assertFailsWith<ProviderFailureException> { PlaylistImportMerger.loadPages(source, item) }
+        second = Page(tracks = listOf(song), next = 1)
+        assertFailsWith<ProviderFailureException> { PlaylistImportMerger.loadPages(source, item) }
+        second = Page()
+        assertFailsWith<ProviderFailureException> { PlaylistImportMerger.loadPages(source, item) }
+        Unit
+    }
+
+    @Test fun competingLibraryEditsPublishExactlyOneWholeVersion() {
+        val dir = kotlin.io.path.createTempDirectory("competing-edits").toFile()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val file = dir.resolve("listening.json")
+            val initial = Listening().saveQueueAsPlaylist("Mix", queue)
+            ListeningStore(file).write(initial)
+            val barrier = java.util.concurrent.CyclicBarrier(2)
+            val edits = listOf(initial.toggle(song), initial.renamePlaylist("Mix", "Other"))
+            val results = edits.map { edit ->
+                pool.submit<Boolean> {
+                    barrier.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    ListeningStore(file).compareAndWrite(initial, edit)
+                }
+            }.map { it.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+            assertEquals(1, results.count { it })
+            assertEquals(edits[results.indexOf(true)], ListeningStore(file).read())
+            assertEquals(listOf("listening.json"), dir.list()?.toList())
+        } finally {
+            pool.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
 }
