@@ -5,10 +5,12 @@ import android.view.SurfaceHolder
 import android.os.SystemClock
 import android.view.Surface
 import android.view.SurfaceView
+import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -52,6 +54,7 @@ internal class VideoDeck(
     private var renderedKey: String? = null
     private var unload: Job? = null
 
+    @OptIn(UnstableApi::class)
     private fun player(): ExoPlayer {
         player?.let { return it }
         val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
@@ -164,6 +167,7 @@ internal class VideoDeck(
         status.value = VideoDeckState(status.value.activeTrackKey, error = message)
     }
 
+    @OptIn(UnstableApi::class)
     private fun start() {
         val track = selected ?: return
         val key = status.value.activeTrackKey ?: return

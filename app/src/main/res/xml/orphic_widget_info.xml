@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:minWidth="250dp"
     android:minHeight="64dp"
     android:targetCellWidth="4"
@@ -9,4 +10,5 @@
     android:description="@string/widget_bar_desc"
     android:initialLayout="@layout/widget_orphic"
     android:previewLayout="@layout/widget_orphic"
-    android:updatePeriodMillis="0" />
+    android:updatePeriodMillis="0"
+    tools:targetApi="s" />

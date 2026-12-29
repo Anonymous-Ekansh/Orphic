@@ -6,7 +6,9 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
+import androidx.annotation.OptIn
 import androidx.media3.common.util.BitmapLoader
+import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
 import com.google.common.util.concurrent.MoreExecutors
@@ -78,6 +80,7 @@ class ArtworkLoader(
     }
 
     /** Returns a Media3 BitmapLoader backed by this shared cache and OkHttp stack. */
+    @OptIn(UnstableApi::class)
     fun asMedia3Loader(): BitmapLoader = object : BitmapLoader {
         override fun supportsMimeType(mimeType: String): Boolean =
             mimeType.startsWith("image/")

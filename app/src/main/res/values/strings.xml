@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">Orphic</string>
     <string name="widget_bar_label">Orphic Glass Bar</string>
     <string name="widget_bar_desc">Compact frosted album-art bar with live progress &amp; controls.</string>
     <string name="widget_hero_label">Orphic Poster</string>
     <string name="widget_hero_desc">Editorial frosted album-art card with progress bar &amp; timestamps.</string>
+    <string name="widget_tap_to_listen">Tap to listen</string>
+    <string name="widget_artwork_desc">Album artwork</string>
+    <string name="widget_prev_desc">Previous track</string>
+    <string name="widget_toggle_desc">Play or pause</string>
+    <string name="widget_next_desc">Next track</string>
+    <string name="widget_time_zero">0:00</string>
+    <string name="widget_time_unset">–:––</string>
 </resources>
