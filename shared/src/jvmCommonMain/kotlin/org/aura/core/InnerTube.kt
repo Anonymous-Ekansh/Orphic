@@ -429,6 +429,9 @@ internal object InnerTubeJson {
         else -> null
     }
 
+    private val DURATION_PART = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""")
+    private val YEAR_PART = Regex("""^\d{4}$""")
+
     internal fun columnText(renderer: JsonObject, index: Int): List<String> {
         val columns = renderer["flexColumns"] as? JsonArray ?: return emptyList()
         val column = columns.getOrNull(index) as? JsonObject ?: return emptyList()
@@ -442,15 +445,21 @@ internal object InnerTubeJson {
         val title = columnText(obj, 0).joinToString("").trim().ifBlank { return null }
         val second = columnText(obj, 1)
         val joined = second.joinToString("").trim()
-        val artist = joined.substringBefore("•").trim().ifBlank { "YouTube" }
+        val parts = joined.split("•").map { it.trim() }.filter { it.isNotEmpty() }
+        val artist = parts.firstOrNull()?.ifBlank { "YouTube" } ?: "YouTube"
         val durationText = Regex("\\d{1,2}:\\d{2}(?::\\d{2})?").findAll(joined).lastOrNull()?.value
+        val albumTitle = parts.drop(1).firstOrNull { part ->
+            !DURATION_PART.matches(part) && !YEAR_PART.matches(part)
+        }
+        val artwork = youtubeThumbnail(id)
         return Track(
             id = id,
             provider = YouTubeProvider.NAME,
             title = title,
             artist = Artist(artist),
+            album = albumTitle?.let { Album(it, artwork) },
             durationMs = durationMs(durationText),
-            artwork = youtubeThumbnail(id),
+            artwork = artwork,
             availability = Availability.Stream,
             credit = Credit("https://music.youtube.com/watch?v=$id"),
         )

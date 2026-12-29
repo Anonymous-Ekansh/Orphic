@@ -139,6 +139,26 @@ class CatalogueTest {
         assertTrue(yt.browsed.isEmpty())
     }
 
+    @Test fun findAlbumMatchesTitleAndArtistAndPrefersTrackProvider() = runBlocking {
+        val wrongArtist = MusicCollection("wrong", "YouTube", CollectionKind.Album, "Kesariya", "Other Singer", artwork = "art", url = "yt://wrong")
+        val ytRight = MusicCollection("yt-right", "YouTube", CollectionKind.Album, "Kesariya", "Arijit Singh", artwork = "art", url = "yt://right")
+        val spotifyRight = MusicCollection("sp-right", "Spotify", CollectionKind.Album, "Kesariya", "Arijit Singh · 2022", artwork = "art", url = "spotify:album:1")
+        val longer = MusicCollection("longer", "YouTube", CollectionKind.Album, "Kesariya Tera Ishq Nahi", "Arijit Singh", url = "yt://longer")
+        val yt = Fake("YouTube", setOf(Capability.Collections)) { _, _, filter ->
+            if (filter == SearchFilter.Albums) Page(collections = listOf(longer, wrongArtist, ytRight)) else Page()
+        }
+        val spotify = Fake("Spotify", setOf(Capability.Collections)) { _, _, filter ->
+            if (filter == SearchFilter.Albums) Page(collections = listOf(spotifyRight)) else Page()
+        }
+        val catalogue = Catalogue(listOf(yt, spotify))
+
+        assertEquals("yt-right", catalogue.findAlbum("Kesariya", "Arijit Singh", preferredProvider = "YouTube")?.id)
+        assertEquals("sp-right", catalogue.findAlbum("Kesariya", "Arijit Singh", preferredProvider = "Spotify")?.id)
+        assertNull(catalogue.findAlbum("Kesariya", "Nobody"))
+        assertNull(catalogue.findAlbum("Kesariya Tera Ishq", "Arijit Singh"))
+        assertTrue(yt.browsed.any { it.second == SearchFilter.Albums && it.first.contains("Kesariya") && it.first.contains("Arijit Singh") })
+    }
+
     @Test fun artistCollectionsDeduplicateAcrossProvidersPreferringArtworkAndSpotify() = runBlocking {
         val ytArijitNoArt = MusicCollection("yt1", "YouTube", CollectionKind.Artist, "Arijit Singh", "YouTube", null, "yt://a1")
         val spArijit = MusicCollection("sp1", "Spotify", CollectionKind.Artist, "  arijit   singh ", "Spotify", "https://img/a", "sp://a1")

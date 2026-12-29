@@ -2222,15 +2222,20 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         var started = false
             private set
         private var searching: Job? = null
+        private var albumLookup: Track? = null
         private val collectionParents = ArrayDeque<Feed>()
         private val opened get() = feed.value.collection
 
-        fun page(snapshot: Feed) = BrowsePage(snapshot, ::moreResults, ::openCollection, ::closeCollection, ::retry, ::openArtistByName)
+        fun page(snapshot: Feed) = BrowsePage(snapshot, ::moreResults, ::openCollection, ::closeCollection, ::retry, ::openArtistByName, ::openAlbum)
 
         private fun retry() {
             val item = opened
             when {
                 item == null -> search(feed.value.query)
+                item.url.isBlank() && item.kind == CollectionKind.Album -> {
+                    val track = albumLookup
+                    if (track != null) openAlbum(track) else openCollection(item)
+                }
                 item.url.isBlank() && item.kind == CollectionKind.Artist -> openArtistByName(item.title)
                 else -> openCollection(item)
             }
@@ -2274,6 +2279,76 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
                 feed.value = feed.value.copy(collection = found, heading = found.title, loading = true, notice = null)
                 val page = withContext(Dispatchers.IO) { catalogue.open(found, null) }
+                feed.value = page.copy(query = current.query, filter = current.filter, source = current.source)
+            }
+        }
+
+        /** Opens the album page for [track] from local files or from the provider catalogue. */
+        fun openAlbum(track: Track) {
+            val album = track.album ?: return
+            val title = album.title.trim().ifBlank { return }
+            val artist = track.artist.name.trim()
+            searching?.cancel()
+            val current = feed.value
+            val localAlbum = track.provider == local.library.name
+            val placeholder = MusicCollection(
+                id = "album:${track.provider}:${title.lowercase()}|${artist.lowercase()}",
+                provider = track.provider,
+                kind = CollectionKind.Album,
+                title = title,
+                subtitle = artist,
+                artwork = album.artwork ?: track.artwork,
+                url = "",
+            )
+            if (current.heading == null || current.collection != placeholder) collectionParents.addLast(current)
+            feed.value = current.copy(
+                heading = title,
+                collection = placeholder,
+                tracks = emptyList(),
+                collections = emptyList(),
+                next = emptyMap(),
+                notice = null,
+                loading = true,
+            )
+            albumLookup = track
+            searching = viewModelScope.launch {
+                if (localAlbum) {
+                    val matched = withContext(Dispatchers.IO) {
+                        runCatching {
+                            (library.value.tracks + local.library.indexedTracks())
+                                .filter { it.provider == local.library.name }
+                                .filter {
+                                    it.album?.title?.trim()?.equals(title, ignoreCase = true) == true &&
+                                        it.artist.name.trim().equals(artist, ignoreCase = true)
+                                }
+                                .distinctBy { it.provider to it.id }
+                        }.getOrDefault(emptyList()).ifEmpty { listOf(track) }
+                    }
+                    val latest = feed.value
+                    if (latest.collection != placeholder) return@launch
+                    feed.value = latest.copy(
+                        collection = placeholder.copy(trackCount = matched.size.toLong()),
+                        tracks = matched,
+                        loading = false,
+                        notice = null,
+                    )
+                    return@launch
+                }
+                val found = withContext(Dispatchers.IO) {
+                    catalogue.findAlbum(title, artist, preferredProvider = track.provider)
+                }
+                val latest = feed.value
+                if (latest.collection != placeholder) return@launch
+                if (found == null) {
+                    feed.value = latest.copy(
+                        loading = false,
+                        notice = "Couldn’t find an album page for “$title”.",
+                    )
+                    return@launch
+                }
+                feed.value = latest.copy(collection = found, heading = found.title, loading = true, notice = null)
+                val page = withContext(Dispatchers.IO) { catalogue.open(found, null) }
+                if (feed.value.collection != found) return@launch
                 feed.value = page.copy(query = current.query, filter = current.filter, source = current.source)
             }
         }
