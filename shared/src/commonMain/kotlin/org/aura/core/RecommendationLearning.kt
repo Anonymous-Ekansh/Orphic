@@ -80,8 +80,8 @@ class OnDeviceRanker private constructor(
     companion object {
         const val MIN_SAMPLES = 8
         const val LEARNED_ADJUSTMENT = 0.9
-        const val STATE_VERSION = 1
-        const val FEATURE_COUNT = 13
+        const val STATE_VERSION = 2
+        const val FEATURE_COUNT = 16
 
         val FEATURE_NAMES: List<String> = listOf(
             "artist_affinity",
@@ -97,10 +97,14 @@ class OnDeviceRanker private constructor(
             "track_quality",
             "favourite_artist",
             "playlist_adds",
+            "session_transition",
+            "similar_artist",
+            "forgotten_favourite",
         )
 
         private val DEFAULT_WEIGHTS = doubleArrayOf(
             0.45, 0.35, 0.25, 0.20, 0.15, 0.30, 0.20, -0.55, -0.45, 0.15, 0.15, 0.25, 0.10,
+            0.40, 0.30, 0.15,
         )
 
         val untrained: OnDeviceRanker = OnDeviceRanker(DEFAULT_WEIGHTS.copyOf(), bias = -0.2, samples = 0)
@@ -170,10 +174,13 @@ object RankerFeatures {
             ((signal?.repeats ?: 0) / 2.0).coerceIn(0.0, 1.0),
             skip,
             recentPenalty,
-            snapshot.hourAffinity(hourOfDay),
+            maxOf(snapshot.hourAffinity(hourOfDay), snapshot.dayPartAffinity(hourOfDay)),
             quality,
             if (favouriteArtist) 1.0 else 0.0,
             ((signal?.playlistAdds ?: 0) / 2.0).coerceIn(0.0, 1.0),
+            snapshot.sessionTransitionScore(track),
+            snapshot.similarArtistAffinity(track.artist.name),
+            if (key in snapshot.forgottenKeys) 1.0 else 0.0,
         )
     }
 }
@@ -237,6 +244,68 @@ data class RecommendationQuality(
         val skip = (overall.skipRate * 100).toInt()
         val save = (overall.saveRate * 100).toInt()
         return "Completion $completion% · Skips $skip% · Saves $save%"
+    }
+}
+
+/** Stage of one recommended play. A play reaches at most one of Completed or Skipped. */
+enum class RecommendationPlayStage { Active, Completed, Skipped }
+
+/** State for the single recommended play currently tracked for a track. */
+data class RecommendationPlayState(
+    val stage: RecommendationPlayStage = RecommendationPlayStage.Active,
+    val repeated: Boolean = false,
+)
+
+/** Feedback kinds to record for one play-tracker outcome, with the next play state. */
+data class RecommendationOutcomeDecision(
+    val state: RecommendationPlayState,
+    val kinds: List<RecommendationFeedbackKind> = emptyList(),
+)
+
+/**
+ * Pure rules that map play-tracker outcomes to For You feedback for one recommended play.
+ *
+ * - A play has one terminal outcome: Skip or Complete, never both.
+ * - A skip from an InsertEvent only counts before the engaged threshold. At that threshold
+ *   the tracker inserts a row labelled as an early skip while the listener is still playing.
+ * - Repeat is recorded at most once and never for a skipped play.
+ * - Partial listens are not final outcomes.
+ */
+object RecommendationOutcomeTracker {
+    fun decide(
+        state: RecommendationPlayState,
+        outcome: ListenOutcome,
+        isReplay: Boolean,
+        fromInsert: Boolean = false,
+        playTimeMs: Long = 0L,
+        engagedThresholdMs: Long = 10_000L,
+    ): RecommendationOutcomeDecision {
+        if (fromInsert) {
+            if (!outcome.isSkip || playTimeMs >= engagedThresholdMs) {
+                return RecommendationOutcomeDecision(state)
+            }
+            return decide(state, outcome, isReplay, fromInsert = false)
+        }
+        if (outcome.isSkip) {
+            if (state.stage != RecommendationPlayStage.Active) return RecommendationOutcomeDecision(state)
+            return RecommendationOutcomeDecision(
+                state.copy(stage = RecommendationPlayStage.Skipped),
+                listOf(RecommendationFeedbackKind.Skip),
+            )
+        }
+        if (state.stage == RecommendationPlayStage.Skipped) return RecommendationOutcomeDecision(state)
+        if (outcome == ListenOutcome.Partial) return RecommendationOutcomeDecision(state)
+        var next = state
+        val kinds = ArrayList<RecommendationFeedbackKind>(2)
+        if (next.stage == RecommendationPlayStage.Active) {
+            next = next.copy(stage = RecommendationPlayStage.Completed)
+            kinds += RecommendationFeedbackKind.Complete
+        }
+        if (isReplay && !next.repeated) {
+            next = next.copy(repeated = true)
+            kinds += RecommendationFeedbackKind.Repeat
+        }
+        return RecommendationOutcomeDecision(next, kinds)
     }
 }
 

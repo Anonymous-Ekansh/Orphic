@@ -541,8 +541,14 @@ private fun SearchStart(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = margin, end = margin, top = if (title != null) 12.dp else 0.dp, bottom = bottomPad),
         ) {
-            if (landing) item(key = "spotlight") {
-                Spotlight(features, settings, ::play, replay, preferences, feed.loading)
+            if (landing) {
+                item(key = "spotlight") {
+                    Spotlight(features, settings, ::play, replay, preferences, feed.loading)
+                }
+                // Home tab banner: opens the personal For You screen.
+                item(key = "forYou") {
+                    ForYouBanner(forYouSections, a.saved.adventure, onOpenForYou)
+                }
             } else if (title != null) item {
                 val collection = feed.collection
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -582,9 +588,6 @@ private fun SearchStart(
                     a.change { it.rememberedSearch(query) }
                     search(query)
                 }
-            }
-            if (landing) item(key = "forYou") {
-                ForYouBanner(forYouSections, a.saved.adventure, onOpenForYou)
             }
             if (searching && showLoading) item(key = "loading") {
                 Column(

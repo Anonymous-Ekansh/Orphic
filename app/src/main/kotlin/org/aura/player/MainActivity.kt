@@ -1072,14 +1072,30 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RecommendationPlayContext>?): Boolean = size > 64
     }
 
+    private val recommendationContextTtlMs = 6L * 60L * 60L * 1000L
+
     private class RecommendationPlayContext(
         val sectionId: String,
         val features: DoubleArray,
         val atMs: Long,
-        var skipped: Boolean = false,
-        var completed: Boolean = false,
-        var repeated: Boolean = false,
+        var state: RecommendationPlayState = RecommendationPlayState(),
     )
+
+    private fun registerRecommendationContext(key: String, context: RecommendationPlayContext) {
+        val now = System.currentTimeMillis()
+        val stale = recommendationContexts.filterValues { now - it.atMs > recommendationContextTtlMs }.keys.toList()
+        for (staleKey in stale) recommendationContexts.remove(staleKey)
+        recommendationContexts[key] = context
+    }
+
+    private fun activeRecommendationContext(key: String): RecommendationPlayContext? {
+        val context = recommendationContexts[key] ?: return null
+        if (System.currentTimeMillis() - context.atMs > recommendationContextTtlMs) {
+            recommendationContexts.remove(key)
+            return null
+        }
+        return context
+    }
 
     private fun currentHour(): Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
 
@@ -1110,23 +1126,26 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
-    private fun handleRecommendationOutcome(track: Track, outcome: ListenOutcome, isReplay: Boolean) {
+    private fun handleRecommendationOutcome(
+        track: Track,
+        outcome: ListenOutcome,
+        isReplay: Boolean,
+        fromInsert: Boolean = false,
+        playTimeMs: Long = 0L,
+    ) {
         val key = recTrackKey(track)
-        val context = recommendationContexts[key] ?: return
-        if (outcome.isSkip) {
-            if (!context.skipped) {
-                context.skipped = true
-                recordRecommendation(context.sectionId, RecommendationFeedbackKind.Skip, context.features, good = false)
-            }
-            return
-        }
-        if (isReplay && !context.repeated) {
-            context.repeated = true
-            recordRecommendation(context.sectionId, RecommendationFeedbackKind.Repeat, context.features, good = true)
-        }
-        if ((outcome == ListenOutcome.Complete || outcome == ListenOutcome.Substantial) && !context.completed) {
-            context.completed = true
-            recordRecommendation(context.sectionId, RecommendationFeedbackKind.Complete, context.features, good = true)
+        val context = activeRecommendationContext(key) ?: return
+        val decision = RecommendationOutcomeTracker.decide(
+            state = context.state,
+            outcome = outcome,
+            isReplay = isReplay,
+            fromInsert = fromInsert,
+            playTimeMs = playTimeMs,
+            engagedThresholdMs = PlayTracker.ENGAGED_THRESHOLD_MS,
+        )
+        context.state = decision.state
+        for (kind in decision.kinds) {
+            recordRecommendation(context.sectionId, kind, context.features, RecommendationFeedback.goodOutcome(kind))
         }
     }
 
@@ -1193,7 +1212,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     requests.map { request ->
                         async(Dispatchers.IO) {
                             gate.withPermit {
-                                buildForYouSection(request, snapshot, listeningNow, ranker, now, hour)
+                                buildForYouSection(request, snapshot, listeningNow, ranker, now, hour, state.quality)
                             }
                         }
                     }.awaitAll()
@@ -1224,6 +1243,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         ranker: OnDeviceRanker,
         now: Long,
         hour: Int,
+        quality: RecommendationQuality,
     ): RecommendationSection {
         fun result(cards: List<RecommendationCard>, notice: String? = null) = RecommendationSection(
             id = request.key,
@@ -1235,7 +1255,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             notice = notice,
         )
         if (request.localOnly) {
-            return result(SmartSectionPlanner.rankLocal(request, snapshot, listeningNow, now, hour, ranker, limit = 12))
+            return result(SmartSectionPlanner.rankLocal(request, snapshot, listeningNow, now, hour, ranker, limit = 12, quality = quality))
         }
         val candidates = LinkedHashMap<String, Track>()
         var notice: String? = null
@@ -1273,6 +1293,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             hourOfDay = hour,
             ranker = ranker,
             limit = 12,
+            quality = quality,
         )
         return result(ranked, if (ranked.isEmpty()) notice else null)
     }
@@ -1283,8 +1304,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val listeningNow = listening.value
         val snapshot = lastTasteSnapshot ?: tasteSnapshotFor(listeningNow, emptyList(), now, hour)
         val features = RankerFeatures.extract(track, snapshot, listeningNow, hour)
-        recommendationContexts[recTrackKey(track)] =
-            RecommendationPlayContext(sectionId = section.id, features = features, atMs = now)
+        registerRecommendationContext(
+            recTrackKey(track),
+            RecommendationPlayContext(sectionId = section.id, features = features, atMs = now),
+        )
         recordRecommendation(section.id, RecommendationFeedbackKind.Play, null, good = true)
         engine.play(Playlist(section.title, section.cards.map { it.track }), track)
     }
@@ -1292,7 +1315,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun notForMe(track: Track) {
         val key = recTrackKey(track)
         val sectionId = forYouSections.value.firstOrNull { section -> section.cards.any { it.track.sameAs(track) } }?.id
-            ?: recommendationContexts[key]?.sectionId
+            ?: activeRecommendationContext(key)?.sectionId
         val snapshot = lastTasteSnapshot
         val features = snapshot?.let { RankerFeatures.extract(track, it, listening.value, currentHour()) }
         if (sectionId != null) {
@@ -1708,8 +1731,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         onSaved?.invoke(updated)
                         val addedFavourites = updated.favourites.filter { fav -> previous.favourites.none { it.sameAs(fav) } }
                         for (fav in addedFavourites) {
-                            recommendationContexts[recTrackKey(fav)]?.let { ctx ->
-                                recordRecommendation(ctx.sectionId, RecommendationFeedbackKind.Save, ctx.features, good = true)
+                            activeRecommendationContext(recTrackKey(fav))?.let { ctx ->
+                                if (ctx.state.stage != RecommendationPlayStage.Skipped) {
+                                    recordRecommendation(ctx.sectionId, RecommendationFeedbackKind.Save, ctx.features, good = true)
+                                }
                             }
                         }
                         try {
@@ -1930,7 +1955,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         is PlayAction.MarkHeard -> change { it.heard(action.track) }
                         is PlayAction.InsertEvent -> {
                             withContext(Dispatchers.IO) { historyStore.recordEvent(action.record) }
-                            handleRecommendationOutcome(action.record.track, action.record.outcome, action.record.isReplay)
+                            handleRecommendationOutcome(
+                                action.record.track,
+                                action.record.outcome,
+                                action.record.isReplay,
+                                fromInsert = true,
+                                playTimeMs = action.record.playTimeMs,
+                            )
                             if (!action.record.outcome.isSkip) {
                                 refreshStats()
                                 refreshCacheSize()
@@ -2061,6 +2092,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                             hourOfDay = hour,
                             ranker = OnDeviceRanker.fromState(rankerState.ranker),
                             limit = 8,
+                            quality = rankerState.quality,
                         )
                         val accepted = autoplay.acceptResults(
                             request = req,
@@ -2072,10 +2104,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         )
                         for (track in accepted) {
                             if (!listenNow.pauseHistory) {
-                                recommendationContexts[recTrackKey(track)] = RecommendationPlayContext(
-                                    sectionId = SmartSection.ContinueTheVibe.id,
-                                    features = RankerFeatures.extract(track, snapshot, listenNow, hour),
-                                    atMs = nowMs,
+                                registerRecommendationContext(
+                                    recTrackKey(track),
+                                    RecommendationPlayContext(
+                                        sectionId = SmartSection.ContinueTheVibe.id,
+                                        features = RankerFeatures.extract(track, snapshot, listenNow, hour),
+                                        atMs = nowMs,
+                                    ),
                                 )
                             }
                             engine.append(track)

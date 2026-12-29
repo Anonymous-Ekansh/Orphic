@@ -294,6 +294,12 @@ data class TasteSnapshot(
     val topArtists: List<String>,
     val explicitPreferredLanguages: Set<MusicLanguage>,
     val explicitPreferredGenres: Set<MusicGenre>,
+    val dayPartListeningMs: List<Long> = List(4) { 0L },
+    val weekendShare: Double = 0.0,
+    val artistNames: Map<String, String> = emptyMap(),
+    val artistNeighbors: Map<String, Map<String, Double>> = emptyMap(),
+    val trackTransitions: Map<String, Map<String, Double>> = emptyMap(),
+    val forgottenKeys: Set<String> = emptySet(),
 ) {
     val isColdStart: Boolean get() = totalPlays == 0 && trackSignals.isEmpty()
     val nightListener: Boolean get() = nightShare >= 0.22 || hourOfDay >= 21 || hourOfDay <= 4
@@ -360,6 +366,87 @@ data class TasteSnapshot(
         return (hourListeningMs[hour] / total).coerceIn(0.0, 1.0)
     }
 
+    /** 0..1 share of listening in the same day part (night, morning, afternoon, evening) as [hour]. */
+    fun dayPartAffinity(hour: Int = hourOfDay): Double {
+        if (hour !in 0..23) return 0.0
+        val total = dayPartListeningMs.sum().coerceAtLeast(1L).toDouble()
+        return (dayPartListeningMs[TasteEngine.dayPart(hour)] / total).coerceIn(0.0, 1.0)
+    }
+
+    /** How much the listener plays on weekends (or weekdays) relative to the current day. */
+    fun weekendAffinity(nowMs: Long = this.nowMs): Double {
+        val share = weekendShare.coerceIn(0.0, 1.0)
+        return if (TasteEngine.isWeekend(nowMs)) share else 1.0 - share
+    }
+
+    /** Similarity to an artist heard in the same playlists or listening sessions as artists you play. */
+    fun similarArtistAffinity(rawArtist: String): Double {
+        val tokens = RecommendationEngine.splitArtistTokens(rawArtist)
+        if (tokens.isEmpty()) return 0.0
+        var best = 0.0
+        for ((artist, weight) in artistWeights) {
+            if (weight <= 0.0 || artist in tokens) continue
+            val neighbors = artistNeighbors[artist] ?: continue
+            for (token in tokens) {
+                val edge = neighbors[token] ?: continue
+                val contribution = edge * (weight / (weight + 1.5))
+                if (contribution > best) best = contribution
+            }
+        }
+        return best.coerceIn(0.0, 1.0)
+    }
+
+    /** Edge strength between two artists from local playlists and sessions, 0..1. */
+    fun artistNeighborScore(rawFrom: String, rawTo: String): Double {
+        val fromKeys = RecommendationEngine.splitArtistTokens(rawFrom)
+        val toKeys = RecommendationEngine.splitArtistTokens(rawTo)
+        if (fromKeys.isEmpty() || toKeys.isEmpty()) return 0.0
+        var best = 0.0
+        for (from in fromKeys) {
+            val neighbors = artistNeighbors[from] ?: continue
+            for (to in toKeys) {
+                val edge = neighbors[to] ?: 0.0
+                if (edge > best) best = edge
+            }
+        }
+        return best
+    }
+
+    /** Display names of artists that co-occur with [rawArtist] in playlists or sessions. */
+    fun neighborArtists(rawArtist: String, limit: Int = 2): List<String> {
+        val keys = RecommendationEngine.splitArtistTokens(rawArtist)
+        if (keys.isEmpty()) return emptyList()
+        val merged = LinkedHashMap<String, Double>()
+        for (key in keys) {
+            artistNeighbors[key]?.forEach { (neighbor, weight) ->
+                if (neighbor !in keys) merged[neighbor] = maxOf(merged[neighbor] ?: 0.0, weight)
+            }
+        }
+        return merged.entries.sortedByDescending { it.value }.take(limit)
+            .mapNotNull { artistNames[it.key]?.takeIf { name -> name.isNotBlank() } ?: it.key }
+    }
+
+    /** How likely [to] followed [from] in past sessions or playlists, 0..1. */
+    fun transitionBetween(from: Track, to: Track): Double {
+        val fromKey = RecommendationEngine.trackKey(from)
+        val toKey = RecommendationEngine.trackKey(to)
+        if (fromKey == toKey) return 0.0
+        val trackEdge = trackTransitions[fromKey]?.get(toKey) ?: 0.0
+        val artistEdge = artistNeighborScore(from.artist.name, to.artist.name) * 0.65
+        return maxOf(trackEdge, artistEdge).coerceIn(0.0, 1.0)
+    }
+
+    /** Transition strength from the latest session tracks to [track], 0..1. */
+    fun sessionTransitionScore(track: Track): Double {
+        if (sessionEvents.isEmpty()) return 0.0
+        var best = 0.0
+        for (event in sessionEvents.takeLast(3)) {
+            val edge = transitionBetween(event.track, track)
+            if (edge > best) best = edge
+        }
+        return best
+    }
+
     private fun circularHourDistance(a: Int, b: Int): Int {
         val raw = kotlin.math.abs(a - b)
         return minOf(raw, 24 - raw)
@@ -385,7 +472,24 @@ object TasteEngine {
     const val NIGHT_START_HOUR = 21
     const val EVENING_START_HOUR = 19
     const val SESSION_GAP_MS = 30L * 60L * 1000L
+    private const val THIRTY_DAYS_MS = 30L * DAY_MS
     private const val MAX_EVENT_AGE_DAYS = 365.0
+
+    /** Day part index: 0 night (22-4), 1 morning (5-11), 2 afternoon (12-16), 3 evening (17-21). */
+    fun dayPart(hour: Int): Int = when (hour) {
+        in 5..11 -> 1
+        in 12..16 -> 2
+        in 17..21 -> 3
+        else -> 0
+    }
+
+    fun isWeekendDayOfWeek(dayOfWeek: Int): Boolean = dayOfWeek == 1 || dayOfWeek == 7
+
+    /** True on Saturday and Sunday. Epoch day 0 (1970-01-01) was a Thursday. */
+    fun isWeekend(nowMs: Long): Boolean {
+        val index = (((dayKey(nowMs) + 4L) % 7L) + 7L) % 7L
+        return index == 0L || index == 6L
+    }
 
     fun dayKey(nowMs: Long): Long = nowMs / DAY_MS
     fun weekKey(nowMs: Long): Long = nowMs / WEEK_MS
@@ -412,6 +516,11 @@ object TasteEngine {
         val skipTrackPenalties = LinkedHashMap<String, Double>()
         val skipArtistPenalties = LinkedHashMap<String, Double>()
         val hourListeningMs = MutableList(24) { 0L }
+        val dayPartListeningMs = MutableList(4) { 0L }
+        var weekendMs = 0L
+        var weekdayMs = 0L
+        val playMsOld = HashMap<String, Long>()
+        val playMsRecent = HashMap<String, Long>()
         val recentKeys = LinkedHashSet<String>()
 
         val preferredLanguages = listening.preferredLanguages.mapNotNull { MusicLanguage.fromKey(it) }.toSet()
@@ -574,7 +683,15 @@ object TasteEngine {
             if (hour in 0..23) {
                 val decayedMs = (playMs * decay).toLong()
                 hourListeningMs[hour] += decayedMs
+                dayPartListeningMs[dayPart(hour)] += decayedMs
                 if (hour >= NIGHT_START_HOUR || hour in 0..4) nightMs += decayedMs
+            }
+            val eventWeekend = if (event.dayOfWeek in 1..7) isWeekendDayOfWeek(event.dayOfWeek) else isWeekend(event.playedAtMs)
+            if (eventWeekend) weekendMs += playMs else weekdayMs += playMs
+            if (event.playedAtMs >= nowMs - THIRTY_DAYS_MS) {
+                playMsRecent[key] = (playMsRecent[key] ?: 0L) + playMs
+            } else {
+                playMsOld[key] = (playMsOld[key] ?: 0L) + playMs
             }
             totalListeningMs += playMs
             totalPlays += 1
@@ -599,6 +716,85 @@ object TasteEngine {
                 if (normalized.isEmpty()) continue
             }
         }
+
+        // Co-occurrence edges and sequence transitions stay on the device.
+        val trackTransitionsRaw = LinkedHashMap<String, LinkedHashMap<String, Double>>()
+        val artistNeighborsRaw = LinkedHashMap<String, LinkedHashMap<String, Double>>()
+        if (historyOn) {
+            fun bumpEdge(map: LinkedHashMap<String, LinkedHashMap<String, Double>>, from: String, to: String, weight: Double) {
+                if (from.isEmpty() || to.isEmpty() || from == to || weight <= 0.0) return
+                val inner = map.getOrPut(from) { LinkedHashMap() }
+                inner[to] = (inner[to] ?: 0.0) + weight
+            }
+            fun bumpArtistPair(a: String, b: String, weight: Double) {
+                if (a.isEmpty() || b.isEmpty() || a == b || weight <= 0.0) return
+                bumpEdge(artistNeighborsRaw, a, b, weight)
+                bumpEdge(artistNeighborsRaw, b, a, weight)
+            }
+            fun displayArtist(key: String, raw: String) {
+                if (key.isNotEmpty()) artistNames.putIfAbsent(key, raw.trim())
+            }
+            for (playlist in listening.playlists) {
+                val tracks = playlist.tracks.filter { !listening.isHidden(it) }.take(200)
+                if (tracks.size < 2) continue
+                val weight = 1.0 / ln(2.0 + tracks.size.toDouble())
+                val keys = tracks.mapNotNull { track ->
+                    val primary = RecommendationEngine.primaryArtistKey(track.artist.name)
+                    if (primary.isEmpty()) null else {
+                        displayArtist(primary, track.artist.name)
+                        primary
+                    }
+                }.distinct()
+                for (i in keys.indices) {
+                    for (j in i + 1 until keys.size) bumpArtistPair(keys[i], keys[j], weight)
+                }
+            }
+            val bySession = LinkedHashMap<Long, MutableList<PlayRecord>>()
+            var implicitSession = 0L
+            var lastPlayedAt = Long.MIN_VALUE
+            val positiveOrdered = positiveForSessions.sortedBy { it.playedAtMs }
+            for (event in positiveOrdered) {
+                if (listening.isHidden(event.track)) continue
+                val sid = if (event.sessionId > 0L) event.sessionId else {
+                    if (lastPlayedAt == Long.MIN_VALUE || event.playedAtMs - lastPlayedAt > SESSION_GAP_MS) implicitSession -= 1L
+                    implicitSession
+                }
+                lastPlayedAt = event.playedAtMs
+                bySession.getOrPut(sid) { ArrayList() } += event
+            }
+            for ((_, seq) in bySession) {
+                val orderedSeq = seq.sortedBy { it.playedAtMs }
+                for (i in orderedSeq.indices) {
+                    val cur = orderedSeq[i]
+                    val curArtist = RecommendationEngine.primaryArtistKey(cur.track.artist.name)
+                    displayArtist(curArtist, cur.track.artist.name)
+                    if (i == 0) continue
+                    val prev = orderedSeq[i - 1]
+                    if (cur.playedAtMs - prev.playedAtMs > SESSION_GAP_MS) continue
+                    val prevKey = RecommendationEngine.trackKey(prev.track)
+                    val curKey = RecommendationEngine.trackKey(cur.track)
+                    bumpEdge(trackTransitionsRaw, prevKey, curKey, 1.0)
+                    val prevArtist = RecommendationEngine.primaryArtistKey(prev.track.artist.name)
+                    displayArtist(prevArtist, prev.track.artist.name)
+                    bumpArtistPair(prevArtist, curArtist, 0.9)
+                }
+            }
+        }
+        fun normalizedEdges(raw: LinkedHashMap<String, LinkedHashMap<String, Double>>, cap: Int): Map<String, Map<String, Double>> {
+            if (raw.isEmpty()) return emptyMap()
+            val out = LinkedHashMap<String, Map<String, Double>>()
+            for ((from, inner) in raw) {
+                val max = inner.values.maxOrNull()?.takeIf { it > 0.0 } ?: continue
+                out[from] = inner.entries.sortedByDescending { it.value }.take(cap)
+                    .associate { it.key to (it.value / max).coerceIn(0.0, 1.0) }
+            }
+            return out
+        }
+        val artistNeighbors = normalizedEdges(artistNeighborsRaw, 12)
+        val transitions = normalizedEdges(trackTransitionsRaw, 8)
+        val forgottenKeys = if (!historyOn) emptySet() else playMsOld.filter { (key, oldMs) ->
+            oldMs >= 180_000L && (playMsRecent[key] ?: 0L) < oldMs * 0.2
+        }.keys
 
         // Latest session: explicit session ids win; otherwise cluster recent positive plays by 30-minute gaps.
         val sessionEvents: List<PlayRecord> = if (!historyOn) emptyList() else {
@@ -657,6 +853,14 @@ object TasteEngine {
             topArtists = topArtists,
             explicitPreferredLanguages = preferredLanguages,
             explicitPreferredGenres = preferredGenres,
+            dayPartListeningMs = dayPartListeningMs,
+            weekendShare = if (weekendMs + weekdayMs > 0L && historyOn) {
+                (weekendMs.toDouble() / (weekendMs + weekdayMs).toDouble()).coerceIn(0.0, 1.0)
+            } else 0.0,
+            artistNames = artistNames.toMap(),
+            artistNeighbors = artistNeighbors,
+            trackTransitions = transitions,
+            forgottenKeys = forgottenKeys,
         )
     }
 

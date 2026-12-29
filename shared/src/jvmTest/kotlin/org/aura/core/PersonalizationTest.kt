@@ -46,6 +46,14 @@ class PersonalizationTest {
         isReplay = isReplay,
     )
 
+    private fun goodFeatures() = doubleArrayOf(
+        0.9, 0.8, 0.8, 0.5, 1.0, 0.9, 0.6, 0.0, 0.0, 0.7, 0.8, 1.0, 0.6, 0.8, 0.7, 0.5,
+    )
+
+    private fun badFeatures() = doubleArrayOf(
+        0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.9, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    )
+
     @Test fun taggerRecognizesIndianScriptsLanguagesAndGenres() {
         val arijit = TasteTagger.tagsFor(song("h1", "Arijit Singh", "Tum Hi Ho"))
         assertTrue(MusicLanguage.Hindi in arijit.languages, "Arijit Singh should tag Hindi: $arijit")
@@ -367,8 +375,8 @@ class PersonalizationTest {
     }
 
     @Test fun onDeviceRankerLearnsFromFeedbackAndPersists() {
-        val good = doubleArrayOf(0.9, 0.8, 0.8, 0.5, 1.0, 0.9, 0.6, 0.0, 0.0, 0.7, 0.8, 1.0, 0.6)
-        val bad = doubleArrayOf(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.9, 1.0, 0.0, 0.0, 0.0, 0.0)
+        val good = goodFeatures()
+        val bad = badFeatures()
         assertFalse(OnDeviceRanker.untrained.isTrained)
         assertEquals(0.0, OnDeviceRanker.untrained.adjustment(good))
 
@@ -399,8 +407,8 @@ class PersonalizationTest {
     }
 
     @Test fun feedbackUpdatesQualityMetricsAndTrainsRanker() {
-        val good = doubleArrayOf(0.9, 0.8, 0.8, 0.5, 1.0, 0.9, 0.6, 0.0, 0.0, 0.7, 0.8, 1.0, 0.6)
-        val bad = doubleArrayOf(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.9, 1.0, 0.0, 0.0, 0.0, 0.0)
+        val good = goodFeatures()
+        val bad = badFeatures()
         var state = RecommendationTasteState()
         state = RecommendationFeedback.apply(state, "made_for_you", RecommendationFeedbackKind.Impression, good, false)
         state = RecommendationFeedback.apply(state, "made_for_you", RecommendationFeedbackKind.Play, good, false)
@@ -437,7 +445,7 @@ class PersonalizationTest {
         try {
             val store = RecommendationTasteStore(File(dir, "taste.json"))
             assertEquals(RecommendationTasteState(), store.load())
-            val good = doubleArrayOf(0.9, 0.8, 0.8, 0.5, 1.0, 0.9, 0.6, 0.0, 0.0, 0.7, 0.8, 1.0, 0.6)
+            val good = goodFeatures()
             val updated = store.update { state ->
                 RecommendationFeedback.apply(state, "on_repeat", RecommendationFeedbackKind.Complete, good, true)
             }
@@ -499,5 +507,168 @@ class PersonalizationTest {
         assertTrue(store.decodeBackup(bad).isFailure)
         val badLanguage = encoded.replace("\"preferredLanguages\":[]", "\"preferredLanguages\":[\"Klingon\"]")
         assertTrue(store.decodeBackup(badLanguage).isFailure)
+    }
+
+    @Test fun oneRecommendedPlayHasOneTerminalOutcome() {
+        val active = RecommendationPlayState()
+
+        // The 10s insert can carry an early-skip label while listening continues. It must not count as a skip.
+        val inserted = RecommendationOutcomeTracker.decide(
+            active, ListenOutcome.EarlySkip, isReplay = false, fromInsert = true, playTimeMs = 10_000L,
+        )
+        assertTrue(inserted.kinds.isEmpty(), "Engaged insert must not record feedback")
+        assertEquals(active, inserted.state)
+
+        // The same play then completes: it counts as a completion and never as a skip.
+        val substantial = RecommendationOutcomeTracker.decide(inserted.state, ListenOutcome.Substantial, isReplay = false)
+        assertEquals(listOf(RecommendationFeedbackKind.Complete), substantial.kinds)
+        val completed = RecommendationOutcomeTracker.decide(substantial.state, ListenOutcome.Complete, isReplay = false)
+        assertTrue(completed.kinds.isEmpty(), "A second completion must not count twice")
+
+        // A later skip on the same track key can't turn a completed play into a skip.
+        val lateSkip = RecommendationOutcomeTracker.decide(completed.state, ListenOutcome.EarlySkip, isReplay = false)
+        assertTrue(lateSkip.kinds.isEmpty())
+        assertEquals(completed.state, lateSkip.state)
+
+        // Partial listens stay open, and stay silent.
+        val partial = RecommendationOutcomeTracker.decide(active, ListenOutcome.Partial, isReplay = false)
+        assertTrue(partial.kinds.isEmpty())
+        assertEquals(active, partial.state)
+
+        // A quick skip before the engaged threshold is a real skip.
+        val quickSkip = RecommendationOutcomeTracker.decide(
+            active, ListenOutcome.EarlySkip, isReplay = false, fromInsert = true, playTimeMs = 4_000L,
+        )
+        assertEquals(listOf(RecommendationFeedbackKind.Skip), quickSkip.kinds)
+        // A skipped play can't also complete or repeat.
+        val afterSkip = RecommendationOutcomeTracker.decide(quickSkip.state, ListenOutcome.Substantial, isReplay = true)
+        assertTrue(afterSkip.kinds.isEmpty())
+        assertEquals(quickSkip.state, afterSkip.state)
+
+        // Replays count once, after a completion, and stay complete-only afterwards.
+        val replay = RecommendationOutcomeTracker.decide(completed.state, ListenOutcome.Substantial, isReplay = true)
+        assertEquals(listOf(RecommendationFeedbackKind.Repeat), replay.kinds)
+        val again = RecommendationOutcomeTracker.decide(replay.state, ListenOutcome.Complete, isReplay = true)
+        assertTrue(again.kinds.isEmpty())
+        assertEquals(RecommendationPlayStage.Completed, replay.state.stage)
+        assertTrue(replay.state.repeated)
+    }
+
+    @Test fun forgottenFavouritesResurfaceWithoutRecentListening() {
+        val oldGem = song("old", "Old Band", "Old Gem")
+        val fresh = song("fresh", "Fresh Act", "Fresh Song")
+        val events = listOf(
+            record(oldGem, now - 45 * TasteEngine.DAY_MS, sessionId = 1L),
+            record(oldGem, now - 46 * TasteEngine.DAY_MS, sessionId = 1L),
+            record(fresh, now - hour, sessionId = 2L),
+        )
+        val listening = Listening()
+        val snapshot = TasteEngine.snapshot(listening, events, nowMs = now, hourOfDay = 14)
+        assertTrue("YouTube:old" in snapshot.forgottenKeys, "Heavy past listening with no recent plays is forgotten")
+        assertFalse("YouTube:fresh" in snapshot.forgottenKeys)
+
+        val rediscover = SmartSectionPlanner.requests(snapshot, listening, nowMs = now, hourOfDay = 14)
+            .first { it.kind == SmartSection.Rediscover }
+        assertTrue(rediscover.seeds.any { it.id == "old" }, "A forgotten favourite returns to Rediscover")
+        val card = SmartSectionPlanner.rankLocal(rediscover, snapshot, listening, now, 14)
+            .first { it.track.id == "old" }
+        assertTrue(card.reason.contains("You played this a lot before"), card.reason)
+
+        // Recent heavy listening is not forgotten.
+        val recentHeavy = listOf(
+            record(oldGem, now - hour, sessionId = 3L),
+            record(oldGem, now - 2 * hour, sessionId = 3L),
+        )
+        val recentSnapshot = TasteEngine.snapshot(Listening(), recentHeavy, nowMs = now, hourOfDay = 14)
+        assertFalse("YouTube:old" in recentSnapshot.forgottenKeys)
+    }
+
+    @Test fun sessionTransitionsAndCoArtistSimilarityLiftRelatedTracks() {
+        val a = song("a1", "Band A", "Song A")
+        val b = song("b1", "Band B", "Song B")
+        val unrelated = song("c1", "Band C", "Song C")
+        val events = listOf(
+            record(a, now - 20 * TasteEngine.DAY_MS, sessionId = 4L),
+            record(b, now - 20 * TasteEngine.DAY_MS + 4 * 60_000L, sessionId = 4L),
+            record(a, now - 30 * 60_000L, sessionId = 5L),
+        )
+        val listening = Listening()
+        val snapshot = TasteEngine.snapshot(listening, events, nowMs = now, hourOfDay = 14)
+        assertTrue(snapshot.sessionTransitionScore(b) > snapshot.sessionTransitionScore(unrelated))
+        val vibe = SmartSectionPlanner.requests(snapshot, listening, nowMs = now, hourOfDay = 14)
+            .first { it.kind == SmartSection.ContinueTheVibe }
+        val cards = SmartSectionPlanner.rank(vibe, listOf(a, b, unrelated), snapshot, listening, now, 14)
+        assertEquals(listOf("b1", "c1"), cards.map { it.track.id }, "The track that followed earlier comes first")
+
+        // Artists saved together in a playlist are similar even without network calls.
+        val seed = song("x1", "Artist X", "X Song")
+        val co = song("y1", "Artist Y", "Y Song")
+        val playlistListening = Listening(playlists = listOf(Playlist("Evening Mix", listOf(seed, co))))
+        val playlistSnapshot = TasteEngine.snapshot(
+            playlistListening,
+            listOf(record(seed, now - hour, sessionId = 9L)),
+            nowMs = now,
+            hourOfDay = 14,
+        )
+        assertEquals("Artist Y", playlistSnapshot.neighborArtists("Artist X").firstOrNull())
+        assertTrue(playlistSnapshot.similarArtistAffinity("Artist Y") > 0.0)
+        assertEquals(0.0, playlistSnapshot.similarArtistAffinity("Artist Z"))
+        val request = SectionRequest(SmartSection.MadeForYou, "made_for_you", "Made for You", "")
+        val yTrack = song("y2", "Artist Y", "Y New Song")
+        val zTrack = song("z2", "Artist Z", "Z New Song")
+        val ranked = SmartSectionPlanner.rank(request, listOf(zTrack, yTrack), playlistSnapshot, playlistListening, now, 14)
+        assertEquals("y2", ranked.first().track.id, "The co-occurring artist comes first")
+    }
+
+    @Test fun rankingRewardsDiversityAndNarrowsExplorationWhenSkipsAreHigh() {
+        val played = song("k0", "Known Artist", "Played Song")
+        val events = listOf(record(played, now - hour, hourOfDay = 18))
+        val snapshot = TasteEngine.snapshot(Listening(), events, nowMs = now, hourOfDay = 18)
+        val request = SectionRequest(SmartSection.MadeForYou, "made_for_you", "Made for You", "")
+        val candidates = buildList {
+            add(played)
+            (1..3).forEach { add(song("f-$it", "Known Artist", "Familiar $it")) }
+            (1..6).forEach { add(song("n-$it", "New Artist $it", "Fresh $it")) }
+        }
+        val balanced = Listening(adventure = AdventureLevel.Balanced)
+
+        val diverse = SmartSectionPlanner.rank(request, candidates, snapshot, balanced, now, 18, limit = 3)
+        assertEquals(3, diverse.map { it.track.artist.name }.distinct().size, "Top 3 should not repeat one artist")
+
+        val neutral = SmartSectionPlanner.rank(request, candidates, snapshot, balanced, now, 18, limit = 5)
+        val heavySkips = RecommendationQuality(overall = QualityCounters(plays = 12, skips = 12))
+        val cautious = SmartSectionPlanner.rank(
+            request, candidates, snapshot, balanced, now, 18, limit = 5, quality = heavySkips,
+        )
+        assertTrue(neutral.first().track.id.startsWith("n-"), "Normal exploration puts a new artist first: ${neutral.first().track.id}")
+        assertTrue(cautious.first().track.id.startsWith("f-"), "High skip rate favours familiar artists first: ${cautious.first().track.id}")
+        assertTrue(
+            cautious.count { it.track.id.startsWith("n-") } < neutral.count { it.track.id.startsWith("n-") },
+            "High skip rate shows fewer new artists",
+        )
+    }
+
+    @Test fun rankerFeaturesIncludeTransitionSimilarityAndForgottenSignals() {
+        val played = song("a1", "Band A", "Song A")
+        val next = song("b1", "Band B", "Song B")
+        val listening = Listening(playlists = listOf(Playlist("Mix", listOf(played, next))))
+        val events = listOf(
+            record(played, now - 20 * TasteEngine.DAY_MS, sessionId = 4L),
+            record(next, now - 20 * TasteEngine.DAY_MS + 4 * 60_000L, sessionId = 4L),
+            record(played, now - 30 * 60_000L, sessionId = 5L),
+        )
+        val snapshot = TasteEngine.snapshot(listening, events, nowMs = now, hourOfDay = 20)
+        val features = RankerFeatures.extract(next, snapshot, listening, 20)
+        assertEquals(OnDeviceRanker.FEATURE_COUNT, features.size)
+        assertEquals(1.0, features[13], 1e-9, "Session transition feature")
+        assertTrue(features[14] > 0.0, "Co-artist similarity feature")
+        assertTrue(snapshot.dayPartListeningMs[TasteEngine.dayPart(14)] > 0L)
+        assertEquals(1.0, snapshot.dayPartAffinity(14), 1e-9, "Afternoon share covers the session at hour 14")
+        assertTrue(snapshot.weekendShare in 0.0..1.0)
+        assertTrue(snapshot.weekendAffinity(now) in 0.0..1.0)
+
+        // A persisted ranker with the old 13-feature layout falls back to the safe untrained model.
+        val old = OnDeviceRanker.fromState(RankerState(weights = List(13) { 0.1 }, bias = 0.0, samples = 40))
+        assertFalse(old.isTrained)
     }
 }
