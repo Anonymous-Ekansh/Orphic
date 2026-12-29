@@ -291,7 +291,8 @@ class PlaylistImportTest {
         assertEquals("Demo Artist", tracks.first().artist.name)
         assertEquals(213_000L, tracks.first().durationMs)
         assertEquals("https://i.scdn.co/image/${"cd".repeat(20)}", tracks.first().artwork)
-        assertEquals("via YouTube", tracks.first().credit?.license)
+        assertEquals(Availability.MetadataOnly, tracks.first().availability)
+        assertNull(tracks.first().credit?.license)
     }
 
     @Test

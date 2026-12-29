@@ -23,7 +23,6 @@ import java.util.concurrent.TimeUnit
 
 class AuraApp : Application() {
     lateinit var youtube: YouTubeProvider
-    lateinit var spotify: SpotifyProvider
     lateinit var streamHttpClient: OkHttpClient
     lateinit var artworkLoader: ArtworkLoader
     @OptIn(UnstableApi::class)
@@ -94,15 +93,14 @@ class AuraApp : Application() {
         val diagnostics: (String) -> Unit = { message -> recordDiagnostic(message) }
         artworkLoader = ArtworkLoader(app, streamHttpClient, diagnostics)
         val provider = YouTubeProvider(http, System::currentTimeMillis, diagnostics)
-        val spotifyProvider = SpotifyProvider(http, provider, System::currentTimeMillis)
+        val spotifyProvider = SpotifyProvider(http, System::currentTimeMillis)
         youtube = provider
-        spotify = spotifyProvider
         startKoin {
             modules(module {
                 single { AuraDatabase(AndroidSqliteDriver(AuraDatabase.Schema, app, "aura.db")) }
                 single { HistoryStore(get()) }
                 single { LocalAudio(app, get()) }
-                single { OfflineDownloads(app, streamHttpClient, provider, spotifyProvider, get(), artworkLoader, diagnostics) }
+                single { OfflineDownloads(app, streamHttpClient, provider, get(), artworkLoader, diagnostics) }
                 single { http }
                 single { provider }
                 single { spotifyProvider }

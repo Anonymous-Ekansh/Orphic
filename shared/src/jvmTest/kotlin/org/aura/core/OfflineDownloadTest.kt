@@ -56,9 +56,13 @@ class OfflineDownloadTest {
         val metadataOnly = Track("m1", "YouTube", "Song", Artist("A"), availability = Availability.MetadataOnly)
         val local = Track("content://media/1", "Device", "Song", Artist("A"), availability = Availability.Local)
 
-        assertTrue(ytStream.canDownloadOffline())
-        assertFalse(spotifyStream.canDownloadOffline())
-        assertFalse(metadataOnly.canDownloadOffline())
-        assertFalse(local.canDownloadOffline())
+        io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { error("Unexpected request") }).use { http ->
+            val provider = YouTubeProvider(http, { 0 })
+            assertFalse(ytStream.canDownloadOffline(provider))
+            assertFalse(Capability.DiskCache in provider.capabilities)
+            assertFalse(spotifyStream.canDownloadOffline(SpotifyProvider(http) { 0 }))
+            assertFalse(metadataOnly.canDownloadOffline(provider))
+            assertFalse(local.canDownloadOffline(provider))
+        }
     }
 }

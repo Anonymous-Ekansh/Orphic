@@ -36,7 +36,6 @@ internal class VideoDeck(
     private val scope: CoroutineScope,
     private val httpClient: OkHttpClient,
     private val youtube: YouTubeProvider,
-    private val spotify: SpotifyProvider,
     private val clock: (String) -> AudioClock?,
     private val diagnostics: (String) -> Unit,
 ) : SurfaceHolder.Callback {
@@ -176,13 +175,11 @@ internal class VideoDeck(
         job = scope.launch {
             try {
                 val ready = withTimeoutOrNull(15_000) {
-                    // Spotify matching belongs to the audio path and finishes before READY.
                     while (output == null || clock(key)?.ready != true) delay(50)
                     if ((loaded?.stream?.expiresAtMs ?: 0L) <= System.currentTimeMillis()) {
                         val video = withContext(Dispatchers.IO) {
                             when (track.provider) {
                                 YouTubeProvider.NAME -> youtube.resolveMusicVideo(track, ::canDecodeVideo)
-                                SpotifyProvider.NAME -> spotify.resolveMusicVideo(track, ::canDecodeVideo)
                                 else -> null
                             }
                         } ?: return@withTimeoutOrNull false

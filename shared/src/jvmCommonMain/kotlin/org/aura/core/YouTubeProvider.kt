@@ -422,7 +422,7 @@ class YouTubeProvider(
         streamItem(item)?.copy(album = Album(albumTitle))
 
     override suspend fun resolve(track: Track): String? {
-        if (track.provider != name || track.availability == Availability.MetadataOnly) return null
+        if (track.provider != name || track.availability != Availability.Stream) return null
         return resolveId(track.id)
     }
 
@@ -461,7 +461,7 @@ class YouTubeProvider(
 
     // Video lookup must never hold the audio resolver lock or change its failure state.
     suspend fun resolveMusicVideo(track: Track, supported: (String, Int, Int, Int) -> Boolean): MusicVideo? {
-        if (track.provider != name || !VIDEO_ID.matches(track.id)) return null
+        if (track.provider != name || track.availability != Availability.Stream || !VIDEO_ID.matches(track.id)) return null
         videoData[track.id]?.takeIf { it.stream.expiresAtMs > now() + 120_000L }?.let { return it }
         val link = withTimeoutOrNull(4_000) { linkedVideo(innerTube.videoPanel(track.id), track.id) }
             ?: matchOfficialVideo(track, innerTube.searchVideos("${track.title} ${track.artist.name} official music video"))

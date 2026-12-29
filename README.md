@@ -71,10 +71,10 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 ## Features
 
 - **Discovery and recommendations:** Home feed, mood stations, mashups and remixes, artist pages, and Autoplay radio when a queue nears the end. Recommendations adapt on-device from favourites, playlists, listen completion, replays, skips, and related-artist graphs.
-- **Audio playback:** Background playback with Media3, bounded stream caching, 5-band equalizer with bass boost and presets, independent speed and pitch controls, skip silence, loudness normalization, sleep timer, and a signal path readout.
+- **Audio playback:** Background playback with Media3, 5-band equalizer with bass boost and presets, independent speed and pitch controls, skip silence, loudness normalization, sleep timer, and a signal path readout.
 - **Video mode:** Switch between audio and an official music video inline or fullscreen while audio keeps playing. Falls back to cover art if no video stream is available.
 - **Lyrics and sharing:** Time-synced lyrics from [LRCLIB](https://lrclib.net/docs) with offline caching, tap-to-seek, and exportable PNG lyric cards.
-- **Library and offline files:** Import local audio files via Android's Storage Access Framework without moving them, save playable streams for offline listening, manage favourites and playlists, import playlists from public links or optional YouTube Music and Spotify sign-in, and export/restore JSON backups.
+- **Library and offline files:** Import local audio files via Android's Storage Access Framework without moving them, play previously saved files, manage favourites and playlists, import playlists from public links or optional YouTube Music and Spotify sign-in, and export/restore JSON backups.
 - **Customization and stats:** System, Dark, AMOLED, and Light themes that respect OS motion and Battery Saver settings, two home screen widgets, listening stats and recaps, and optional ListenBrainz scrobbling.
 
 ## Limitations
@@ -82,7 +82,9 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 - Android only for now (no iOS or desktop builds yet).
 - Orphic is distributed via GitHub Releases, not Google Play.
 - Streaming availability and video mode depend on external public catalogues and may vary by recording or region.
-- Only download or play audio you have permission to access.
+- Spotify listings and imported playlists are metadata only. Orphic does not substitute YouTube search results for Spotify recordings. Select a playable recording from its source.
+- Only play audio you have permission to access. Current streaming providers supply no separate offline or disk-cache grant to Orphic, so new downloads and persistent audio caching are unavailable. Existing local files remain accessible.
+- Provider imports are limited to 500 tracks. An incomplete fetch at the limit is rejected. This limit does not apply to local playlists. Backups are limited to 10 MiB. Legacy files must contain recognizable library data.
 - Android Auto and crossfade between tracks are not implemented yet.
 
 ## Privacy

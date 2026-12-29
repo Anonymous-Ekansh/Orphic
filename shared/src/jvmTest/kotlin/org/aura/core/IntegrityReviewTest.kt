@@ -81,4 +81,10 @@ class IntegrityReviewTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun equalScoringDistinctIdsAreAmbiguous() {
+        val target = song.copy(provider = "Spotify", durationMs = 180000)
+        val first = target.copy(provider = "YouTube")
+        assertNull(selectBestVideoId(target, listOf(first, first.copy(id = "different"))))
+    }
 }

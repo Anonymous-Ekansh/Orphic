@@ -73,7 +73,7 @@ internal fun displayLicense(raw: String?): String? {
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
-                    listOfNotNull("Source page", displayLicense(credit.license)).joinToString(" · ") + " ↗",
+                    listOfNotNull("${track.provider} source", displayLicense(credit.license)).joinToString(" · ") + " ↗",
                     color = p.sub,
                     fontSize = 12.sp,
                 )
@@ -107,7 +107,7 @@ internal fun displayLicense(raw: String?): String? {
     val motion = LocalMotion.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val playable = track.availability != Availability.MetadataOnly
+    val playable = track.hasPlaybackSource()
     val canSwipeQueue = playable && remove == null
     val swipeOffset = remember { Animatable(0f) }
     val rowClick: () -> Unit = if (playable) play else ({ actions.options(track, playlist) })
@@ -185,7 +185,7 @@ internal fun displayLicense(raw: String?): String? {
             TrackTitle(track, active, Modifier.fillMaxWidth(), status = status)
             if (!playable) {
                 Spacer(Modifier.height(3.dp))
-                Badge("Metadata only")
+                Badge("${track.provider} · Metadata only")
             } else displayLicense(track.credit?.license)?.let { lic ->
                 Text(
                     lic,
@@ -238,7 +238,7 @@ internal fun displayLicense(raw: String?): String? {
     val a = LocalActions.current
     var choosing by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
-    val playable = track.availability != Availability.MetadataOnly
+    val playable = track.hasPlaybackSource()
     fun save(title: String) {
         a.change { it.save(title, track) }
         close()
@@ -331,10 +331,7 @@ internal fun displayLicense(raw: String?): String? {
                                 a.removeDownload(track)
                                 close()
                             })
-                            is DownloadState.Failed, DownloadState.Idle -> add(Triple(Glyph.Download, "Download for offline") {
-                                a.downloadTrack(track)
-                                close()
-                            })
+                            is DownloadState.Failed, DownloadState.Idle -> Unit
                         }
                     }
                     if (track.availability == Availability.Stream && origin == null) {
@@ -769,7 +766,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                         }
                     } else if ((detail != null || !grouped && section != "Playlists") && tracks.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            tracks.firstOrNull { it.availability != Availability.MetadataOnly }?.let { first ->
+                            tracks.firstOrNull { it.hasPlaybackSource() }?.let { first ->
                                 PlayButton { a.engine.play(Playlist(detail ?: section, tracks), first) }
                             }
                             Spacer(Modifier.weight(1f))
@@ -896,7 +893,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                                 Text(pl.name, color = p.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Label(plural(pl.tracks.size, "track"), p.sub, Modifier.padding(top = 2.dp), tabular = true)
                             }
-                            val first = pl.tracks.firstOrNull { it.availability != Availability.MetadataOnly }
+                            val first = pl.tracks.firstOrNull { it.hasPlaybackSource() }
                             if (first != null) Tool(Glyph.Play, "Play " + pl.name, p.ink, 21.dp) {
                                 a.engine.play(pl, first)
                             } else Symbol(Glyph.Right, tint = p.sub, size = 18.dp)
@@ -1549,14 +1546,6 @@ private class QueuePreview(tracks: List<Track>) {
                         value = if (listenBrainzUser != null) (if (s.listenBrainzEnabled) "On" else "Paused") else "Off",
                         pos = SegmentPos.Middle,
                         onClick = openListenBrainz,
-                    )
-                    SettingsSwitchRow(
-                        icon = Glyph.Volume,
-                        title = "Audio cache",
-                        subtitle = "Reuse recently streamed audio (max 256 MB).",
-                        checked = s.mediaCacheEnabled,
-                        pos = SegmentPos.Middle,
-                        onChange = { v -> a.change { it.copy(mediaCacheEnabled = v) } },
                     )
                     SettingsValueRow(
                         icon = Glyph.Trash,

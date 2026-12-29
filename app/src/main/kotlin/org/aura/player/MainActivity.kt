@@ -380,7 +380,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         scope = viewModelScope,
         httpClient = (app as AuraApp).streamHttpClient,
         youtube = youtube,
-        spotify = spotify,
         diagnostics = { msg -> (app as AuraApp).recordDiagnostic(msg) },
         clock = engine::audioClock,
     )
@@ -1676,20 +1675,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                     autoplay.saveContinuation(seed, page.continuation)
                                     page.tracks
                                 }
-                                spotify.name -> {
-                                    val matched = spotify.matchedYouTubeId(seed)
-                                    if (matched != null) {
-                                        val ytSeed = seed.copy(provider = youtube.name, id = matched)
-                                        youtube.radio(ytSeed).tracks
-                                    } else {
-                                        val key = RecommendationEngine.primaryArtistKey(seed.artist.name)
-                                        val hood = graphCache.getNeighborhood(key)
-                                            ?: spotify.artistNeighborhood(seed.artist.name)?.also {
-                                                graphCache.putNeighborhood(key, it)
-                                            }
-                                        hood?.topTracks.orEmpty()
-                                    }
-                                }
+                                spotify.name -> emptyList()
                                 else -> {
                                     val relatedArtist = LocalCooccurrenceGraph
                                         .relatedArtistsForTrack(seed, listening.value, recentEvents, limit = 1)

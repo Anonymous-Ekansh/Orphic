@@ -148,16 +148,6 @@ class AndroidEngine(
 
     private fun streamUri(track: Track): Uri = when (track.provider) {
         YouTubeProvider.NAME -> Uri.parse("aura://youtube/${track.id}")
-        SpotifyProvider.NAME -> Uri.Builder().scheme("aura")
-            .authority("spotify")
-            .appendPath(track.id)
-            .appendQueryParameter("title", track.title)
-            .appendQueryParameter("artist", track.artist.name)
-            .appendQueryParameter("duration", track.durationMs.toString())
-            .apply {
-                track.album?.title?.let { appendQueryParameter("album", it) }
-                track.artwork?.let { appendQueryParameter("artwork", it) }
-            }.build()
         else -> Uri.parse(track.id)
     }
 

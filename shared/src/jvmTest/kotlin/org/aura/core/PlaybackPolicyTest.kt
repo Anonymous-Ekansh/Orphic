@@ -299,6 +299,20 @@ class PlaybackPolicyTest {
         }
     }
 
+    @Test fun absentRecordingIdFailsBeforeAnyAudioProbe() = runBlocking {
+        client { request ->
+            when (request.url.encodedPath) {
+                "/sw.js_data" -> respond(visitor)
+                "/youtubei/v1/player" -> respond(allowed.replace("videoId", "unknown"))
+                else -> error("Unverified content must not be probed")
+            }
+        }.use { http ->
+            val provider = YouTubeProvider(http, { 0 })
+            assertNull(provider.resolveStream(id))
+            assertEquals(StreamFailure.Missing, provider.failure(id))
+        }
+    }
+
     @Test fun mismatchedIdAndHtmlChallengeAreNeverPlayed() = runBlocking {
         for (mismatch in listOf(true, false)) {
             var calls = 0
@@ -347,7 +361,7 @@ class PlaybackPolicyTest {
         }
     }
 
-    @Test fun spotifyMatchRequiresIndependentPlaybackApprovalAndPreservesHeaders() = runBlocking {
+    @Test fun legacySpotifyCannotPlayAndDirectYouTubeRequiresApprovalAndPreservesHeaders() = runBlocking {
         var players = 0
         var probes = 0
         client { request ->
@@ -366,19 +380,26 @@ class PlaybackPolicyTest {
             }
         }.use { http ->
             val youtube = YouTubeProvider(http, { 0 })
-            val spotify = SpotifyProvider(http, youtube) { 0 }
+            val spotify = SpotifyProvider(http) { 0 }
             val track = Track("sample", spotify.name, "Calibration", Artist("Aura"), durationMs = 10000,
                 availability = Availability.Stream)
-            assertNull(spotify.resolveStream(track))
-            assertEquals(StreamFailure.Denied, spotify.failure(track.id))
+            assertFalse(track.isPlayableWith(mapOf(spotify.name to spotify)))
+            assertNull(spotify.resolve(track))
+            assertEquals(0, players)
+            assertEquals(0, probes)
+            val direct = track.copy(provider = youtube.name, id = id)
+            assertNull(youtube.resolveStream(id))
+            assertEquals(StreamFailure.Denied, youtube.failure(id))
             assertEquals(1, players)
             assertEquals(0, probes)
-            spotify.invalidate(track)
-            val resolved = assertNotNull(spotify.resolveStream(track))
+            youtube.invalidate(direct)
+            val resolved = assertNotNull(youtube.resolveStream(id))
             assertEquals(YtClients.VISIONOS.mediaHeaders(), resolved.headers)
             assertEquals(2, players)
             assertEquals(1, probes)
-            assertNull(spotify.failure(track.id))
+            assertNull(youtube.failure(id))
+            assertEquals(1, Playlist("mixed", listOf(track, direct, direct))
+                .resolveQueue(mapOf(youtube.name to youtube, spotify.name to spotify), direct, 2)?.startIndex)
         }
     }
 

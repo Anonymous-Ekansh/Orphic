@@ -37,8 +37,9 @@ class SpotifyParsingTest {
         assertEquals("Spotify", track.provider)
         assertEquals("Sachin-Jigar, Arijit Singh", track.artist.name)
         assertEquals("https://img/big", track.artwork)
-        assertEquals(Availability.Stream, track.availability)
-        assertEquals("via YouTube", track.credit?.license)
+        assertEquals(Availability.MetadataOnly, track.availability)
+        assertNull(track.credit?.license)
+        assertEquals("https://open.spotify.com/track/t1", track.credit?.page)
         assertEquals(1, songs.next)
 
         val albums = SpotifyJson.parseSearch(data, SearchFilter.Albums, 0)

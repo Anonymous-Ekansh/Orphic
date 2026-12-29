@@ -240,8 +240,8 @@ internal object SpotifyTrackMetadataParser {
             album = albumName?.let { Album(it, artwork) },
             durationMs = durationMs,
             artwork = artwork,
-            availability = Availability.Stream,
-            credit = Credit("https://open.spotify.com/track/$id", "via YouTube"),
+            availability = Availability.MetadataOnly,
+            credit = Credit("https://open.spotify.com/track/$id"),
         )
     }
 }

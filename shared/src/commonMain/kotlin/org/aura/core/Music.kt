@@ -38,7 +38,7 @@ data class MusicCollection(
     val trackCount: Long = -1,
 )
 
-enum class Capability { Discover, Search, Collections, Playback }
+enum class Capability { Discover, Search, Collections, Playback, DiskCache, Download }
 
 interface MusicProvider {
     val capabilities: Set<Capability>
@@ -178,9 +178,12 @@ sealed interface DownloadState {
 fun downloadKey(track: Track): String = "${track.provider}:${track.id}"
 fun Track.isDownloadedLocal(): Boolean = provider == "Device" && id.startsWith("file://")
 
-/** Never infer offline download permission from cross-provider stream matching or metadata entries. */
-fun Track.canDownloadOffline(): Boolean =
-    availability == Availability.Stream && provider == "YouTube"
+/** Persisted availability is a hint, never authority. Neither remote provider grants offline storage. */
+fun Track.canDownloadOffline(source: MusicProvider): Boolean =
+    availability == Availability.Stream && provider == source.name && Capability.Download in source.capabilities
+
+// Legacy Spotify library entries still carry Stream. Keep their IDs and order without offering playback.
+fun Track.hasPlaybackSource() = provider != "Spotify" && availability != Availability.MetadataOnly
 
 /** Parses total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-524287/3456789`). */
 fun parseContentRangeTotal(header: String?): Long {

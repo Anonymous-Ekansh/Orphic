@@ -35,7 +35,6 @@ class OfflineDownloads(
     context: Context,
     baseClient: OkHttpClient,
     private val youtube: YouTubeProvider,
-    private val spotify: SpotifyProvider,
     private val local: LocalAudio,
     private val artworkLoader: ArtworkLoader,
     private val diagnostics: (String) -> Unit = {},
@@ -82,7 +81,7 @@ class OfflineDownloads(
         if (track.availability != Availability.Stream) {
             return Result.failure(IllegalStateException("Only online streams can be downloaded."))
         }
-        if (!track.canDownloadOffline()) {
+        if (!track.canDownloadOffline(youtube)) {
             return Result.failure(IllegalStateException("Offline download isn’t available for this source."))
         }
         val key = downloadKey(track)
