@@ -557,6 +557,9 @@ private fun TwinHarmonicBar(
     dynamicAccent: Int? = null,
     videoStage: @Composable () -> Unit,
     fullscreenVideo: Boolean,
+    lyricsTranslation: LyricsTranslationResult? = null,
+    lyricsTranslating: Boolean = false,
+    onRetryTranslation: () -> Unit = {},
     setFullscreen: (Boolean) -> Unit,
 ) {
     val p = O
@@ -565,12 +568,18 @@ private fun TwinHarmonicBar(
     val s = actions.saved
     val fontScale = LocalDensity.current.fontScale
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    val showTranslation = (showLyrics || s.inlineLyrics) && !fullscreenVideo
+    DisposableEffect(showTranslation) {
+        actions.showTranslation(showTranslation)
+        onDispose { actions.showTranslation(false) }
+    }
     val latestStage by rememberUpdatedState(videoStage)
     val sharedStage = remember { movableContentOf { latestStage() } }
     var tools by remember { mutableStateOf(false) }
     var pickSpeed by remember { mutableStateOf(false) }
     var pickSleep by remember { mutableStateOf(false) }
     var showSignal by remember { mutableStateOf(false) }
+    var pickLyricsTranslation by remember { mutableStateOf(false) }
     var previewMs by remember(track.id, track.provider) { mutableStateOf<Long?>(null) }
     val displayTime = previewMs ?: state.elapsed
     LaunchedEffect(showLyrics, state.seekable, state.duration) { previewMs = null }
@@ -588,8 +597,11 @@ private fun TwinHarmonicBar(
 
     val activeIndex = timedLine(lyrics, displayTime, s.playbackSpeed,
         state.playing && !state.buffering && previewMs == null && (showLyrics || s.inlineLyrics))
-    val activeLyricLine = lyrics?.lines?.getOrNull(activeIndex)?.text
-    val shareableLyric = activeLyricLine?.takeIf { it.isNotBlank() }
+    val activeSourceLyric = lyrics?.lines?.getOrNull(activeIndex)?.text
+    val activeTranslatedLyric = (lyricsTranslation as? LyricsTranslationResult.Translated)
+        ?.lines?.getOrNull(activeIndex)?.takeIf { it.isNotBlank() && it != activeSourceLyric }
+    val activeLyricLine = activeTranslatedLyric ?: activeSourceLyric
+    val shareableLyric = activeSourceLyric?.takeIf { it.isNotBlank() }
         ?: lyrics?.lines?.firstOrNull { it.text.isNotBlank() }?.text
 
     if (tools) {
@@ -650,6 +662,14 @@ private fun TwinHarmonicBar(
     }
     if (showSignal) {
         SignalSheet(track, state.signal) { showSignal = false }
+    }
+    if (pickLyricsTranslation) {
+        LyricsLanguageSheet(
+            current = s.lyricsTranslationLanguage,
+            defaultLanguage = actions.defaultLyricsLanguage,
+            onSelect = actions.chooseTranslation,
+            onDismiss = { pickLyricsTranslation = false },
+        )
     }
 
     Box(
@@ -714,14 +734,21 @@ private fun TwinHarmonicBar(
                         }
                         Tool(Glyph.More, "Track options") { actions.options(track, null) }
                     }
-                    LyricsPanel(lyrics, lyricsLoading, activeIndex, previewMs != null,
+                    LyricsPanel(
+                        lyrics, lyricsLoading, activeIndex, previewMs != null,
                         state.seekable && state.duration > 0, state.playing && !state.buffering, s.lyricsSize,
                         accent = animatedAccent,
-                        Modifier.weight(1f).fillMaxWidth(), { time ->
+                        translation = lyricsTranslation,
+                        translating = lyricsTranslating,
+                        translationLanguage = s.lyricsTranslationLanguage,
+                        onChooseTranslation = { pickLyricsTranslation = true },
+                        onRetryTranslation = onRetryTranslation,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        onSeekLine = { time ->
                             if (state.seekable && state.duration > 0) engine.seek(time)
-                        }) { line ->
-                        actions.shareLyricCard(track, line)
-                    }
+                        },
+                        onShareLine = { line -> actions.shareLyricCard(track, line) },
+                    )
                     if (state.duration > 0) OrphicSeekBar(
                         displayTime, state.duration, state.playing && !state.buffering, state.seekable,
                         engine::seek, { previewMs = it }, accent = animatedAccent,
@@ -1176,11 +1203,18 @@ private fun LyricsPanel(
     playing: Boolean,
     size: LyricsSize,
     accent: Color,
+    translation: LyricsTranslationResult?,
+    translating: Boolean,
+    translationLanguage: String?,
+    onChooseTranslation: () -> Unit,
+    onRetryTranslation: () -> Unit,
     modifier: Modifier,
     onSeekLine: (Long) -> Unit,
     onShareLine: (String) -> Unit,
 ) {
     val p = O
+    val translatedLines = (translation as? LyricsTranslationResult.Translated)?.lines
+    val statusText = lyricsTranslationStatus(translationLanguage, translating, translation)
     Column(modifier) {
         when {
             lyrics != null && lyrics.synced && lyrics.lines.any { it.timeMs != null } -> {
@@ -1233,13 +1267,9 @@ private fun LyricsPanel(
                                 if (active || !motion || !following) 1f
                                 else (.955f - (dist * .014f).coerceAtMost(.06f)),
                                 tween(if (motion) 240 else 0), label = "lyricScale")
-                            Text(
-                                line.text,
-                                color = tint,
-                                fontSize = (size.activeSp + 7).sp,
-                                lineHeight = (size.activeSp + 14).sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                                modifier = Modifier
+                            val translated = translatedLines?.getOrNull(index)?.takeIf { it.isNotBlank() && it != line.text }
+                            Column(
+                                Modifier
                                     .fillMaxWidth()
                                     .graphicsLayer {
                                         scaleX = scale
@@ -1263,62 +1293,118 @@ private fun LyricsPanel(
                                         },
                                     )
                                     .padding(vertical = 5.dp, horizontal = 6.dp),
-                            )
-                        }
-                    }
-                    Row(
-                        Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.animation.AnimatedVisibility(!following,
-                            enter = if (motion) fadeIn() + slideInVertically { it / 3 } else EnterTransition.None,
-                            exit = if (motion) fadeOut() else ExitTransition.None) {
-                            Row(Modifier
-                                .clip(EdgePill).background(p.lime).clickable { following = true }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Text("Follow", color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            ) {
+                                Text(
+                                    line.text,
+                                    color = tint,
+                                    fontSize = (size.activeSp + 7).sp,
+                                    lineHeight = (size.activeSp + 14).sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                )
+                                if (translated != null) {
+                                    Text(
+                                        translated,
+                                        color = tint.copy(alpha = (tint.alpha * 0.78f).coerceAtLeast(0.28f)),
+                                        fontSize = (if (active) size.activeSp + 1 else size.inactiveSp + 1).sp,
+                                        lineHeight = (if (active) size.activeSp + 6 else size.inactiveSp + 7).sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(top = 3.dp),
+                                    )
+                                }
                             }
                         }
-                        if (!shareableLine.isNullOrBlank()) {
-                            Row(Modifier
-                                .clip(EdgePill)
-                                .background(p.lime.copy(alpha = if (p.dark) 0.16f else 0.24f))
-                                .border(0.8.dp, p.limeInk.copy(alpha = 0.36f), EdgePill)
-                                .clickable { onShareLine(shareableLine) }
-                                .padding(horizontal = 15.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Symbol(Glyph.Share, tint = p.limeInk, size = 15.dp)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Share card", color = p.limeInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                    Column(
+                        Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        LyricsTranslationStatus(
+                            statusText,
+                            translation is LyricsTranslationResult.Unavailable,
+                            onRetryTranslation,
+                        )
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.animation.AnimatedVisibility(!following,
+                                enter = if (motion) fadeIn() + slideInVertically { it / 3 } else EnterTransition.None,
+                                exit = if (motion) fadeOut() else ExitTransition.None) {
+                                Row(Modifier
+                                    .clip(EdgePill).background(p.lime).clickable { following = true }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Follow", color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                }
+                            }
+                            LyricsTranslateChip(translationLanguage, translating) { onChooseTranslation() }
+                            if (!shareableLine.isNullOrBlank()) {
+                                Row(Modifier
+                                    .clip(EdgePill)
+                                    .background(p.lime.copy(alpha = if (p.dark) 0.16f else 0.24f))
+                                    .border(0.8.dp, p.limeInk.copy(alpha = 0.36f), EdgePill)
+                                    .clickable { onShareLine(shareableLine) }
+                                    .padding(horizontal = 15.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Symbol(Glyph.Share, tint = p.limeInk, size = 15.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Share card", color = p.limeInk, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                }
                             }
                         }
                     }
                 }
             }
-            lyrics != null && lyrics.lines.isNotEmpty() -> LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(lyrics.lines) { line ->
-                    Text(
-                        line.text,
-                        color = p.ink.copy(alpha = 0.86f),
-                        fontSize = (size.inactiveSp + 5).sp,
-                        lineHeight = (size.inactiveSp + 12).sp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .combinedClickable(
-                                onClickLabel = "Share lyric card",
-                                onLongClickLabel = "Share lyric card",
-                                onClick = { onShareLine(line.text) },
-                                onLongClick = { onShareLine(line.text) },
+            lyrics != null && lyrics.lines.isNotEmpty() -> Column(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(lyrics.lines) { index, line ->
+                        val translated = translatedLines?.getOrNull(index)?.takeIf { it.isNotBlank() && it != line.text }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .combinedClickable(
+                                    onClickLabel = "Share lyric card",
+                                    onLongClickLabel = "Share lyric card",
+                                    onClick = { onShareLine(line.text) },
+                                    onLongClick = { onShareLine(line.text) },
+                                )
+                                .padding(vertical = 4.dp, horizontal = 4.dp),
+                        ) {
+                            Text(
+                                line.text,
+                                color = p.ink.copy(alpha = 0.86f),
+                                fontSize = (size.inactiveSp + 5).sp,
+                                lineHeight = (size.inactiveSp + 12).sp,
                             )
-                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                            if (translated != null) {
+                                Text(
+                                    translated,
+                                    color = p.sub,
+                                    fontSize = (size.inactiveSp + 1).sp,
+                                    lineHeight = (size.inactiveSp + 7).sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    LyricsTranslationStatus(
+                        statusText,
+                        translation is LyricsTranslationResult.Unavailable,
+                        onRetryTranslation,
                     )
+                    LyricsTranslateChip(translationLanguage, translating) { onChooseTranslation() }
                 }
             }
             loading -> Column(

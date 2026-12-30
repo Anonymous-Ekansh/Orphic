@@ -223,4 +223,38 @@ class ListeningTest {
             restored.countFields("0.7.0", 123L))
         assertFailsWith<IllegalStateException> { restored.copy(countEnabled = false).countFields("0.7.0", 456L) }
     }
+
+    @Test fun lyricsTranslationLanguageRoundTripsAndOldBackupsStayCompatible() {
+        val folder = Files.createTempDirectory("orphic-lyrics-backup").toFile()
+        try {
+            val store = ListeningStore(folder.resolve("user.json"))
+            val song = Track("v1", "YouTube", "Track One", Artist("Artist"), durationMs = 200_000L, availability = Availability.Stream)
+            val withTranslation = Listening(
+                favourites = listOf(song),
+                lyricsTranslationLanguage = "hi",
+            )
+            val encoded = store.encodeBackup(withTranslation, exportedAtMs = 1_700_000_000L)
+            val restored = store.decodeBackup(encoded).getOrThrow()
+            assertEquals(withTranslation, restored.library)
+            assertNull(Listening().lyricsTranslationLanguage)
+
+            val invalid = store.encodeBackup(
+                withTranslation.copy(lyricsTranslationLanguage = "not-a-language"),
+                exportedAtMs = 1_700_000_000L,
+            )
+            assertTrue(store.decodeBackup(invalid).isFailure)
+
+            // An older v1 backup has no lyricsTranslationLanguage field.
+            val root = kotlinx.serialization.json.Json.parseToJsonElement(encoded) as kotlinx.serialization.json.JsonObject
+            val library = root["library"] as kotlinx.serialization.json.JsonObject
+            val oldLibrary = kotlinx.serialization.json.JsonObject(library.filterKeys { it != "lyricsTranslationLanguage" })
+            val oldRoot = kotlinx.serialization.json.JsonObject(root.toMutableMap().also { it["library"] = oldLibrary })
+            val oldPreview = store.decodeBackup(oldRoot.toString()).getOrThrow()
+            assertFalse(oldPreview.legacy)
+            assertNull(oldPreview.library.lyricsTranslationLanguage)
+            assertEquals(listOf(song), oldPreview.library.favourites)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
 }

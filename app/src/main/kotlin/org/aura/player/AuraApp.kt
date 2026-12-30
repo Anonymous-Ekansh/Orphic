@@ -111,6 +111,8 @@ class AuraApp : Application() {
                 single { spotifyProvider }
                 single { LyricsDiskCache(app.cacheDir.resolve("lyrics_cache.json")) }
                 single { LyricsClient(get(), System::currentTimeMillis, get<LyricsDiskCache>()) }
+                single { LyricsTranslationDiskCache(app.cacheDir.resolve("lyrics_translation_cache.json")) }
+                single { LyricsTranslator(get(), get<LyricsTranslationDiskCache>()) }
                 single { HomeFeedCache(app.filesDir.resolve("home_cache.json")) }
                 single { RecommendationTasteStore(app.filesDir.resolve("recommendation_state.json")) }
                 single { ForYouCache(app.filesDir.resolve("for_you_cache.json")) }

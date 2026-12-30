@@ -97,6 +97,8 @@ data class Listening(
     val glassBlur: Boolean = true,
     val inlineLyrics: Boolean = true,
     val lyricsSize: LyricsSize = LyricsSize.Medium,
+    // Null keeps translation off; otherwise a supported target language code.
+    val lyricsTranslationLanguage: String? = null,
     val skipSilence: Boolean = false,
     val loudnessNormalization: Boolean = false,
     val playbackSpeed: Float = 1.0f,

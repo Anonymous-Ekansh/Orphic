@@ -42,6 +42,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -135,6 +137,8 @@ class MainActivity : ComponentActivity() {
             val message by model.message.collectAsStateWithLifecycle()
             val lyrics by model.lyrics.collectAsStateWithLifecycle()
             val lyricsLoading by model.lyricsLoading.collectAsStateWithLifecycle()
+            val lyricsTranslation by model.lyricsTranslation.collectAsStateWithLifecycle()
+            val lyricsTranslating by model.lyricsTranslating.collectAsStateWithLifecycle()
             val related by model.related.collectAsStateWithLifecycle()
             val profileReady by model.profileReady.collectAsStateWithLifecycle()
             val picks by model.picks.collectAsStateWithLifecycle()
@@ -149,6 +153,9 @@ class MainActivity : ComponentActivity() {
             val listening by model.listening.collectAsStateWithLifecycle()
             val pending by model.pendingBackup.collectAsStateWithLifecycle()
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
+            val defaultLyricsLanguage = remember {
+                defaultLyricsTranslationLanguage(resources.configuration.locales[0].toLanguageTag())
+            }
             val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val darkTheme = when (listening.themeMode) {
                 ThemeMode.Dark, ThemeMode.Amoled -> true
@@ -331,6 +338,12 @@ class MainActivity : ComponentActivity() {
                         model.message.value = "Install a browser to open the update."
                     }
                 },
+                lyricsTranslation = lyricsTranslation,
+                lyricsTranslating = lyricsTranslating,
+                onRetryLyricsTranslation = model::retryLyricsTranslation,
+                defaultLyricsLanguage = defaultLyricsLanguage,
+                chooseTranslation = model::chooseTranslation,
+                showTranslation = model::showTranslation,
             )
             // One-shot launch intro honors explicit Off / OS animator scale == 0,
             // while still playing cleanly when Battery Saver is enabled.
@@ -396,6 +409,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val catalogue by inject<Catalogue>()
     private val lyricsClient by inject<LyricsClient>()
     private val lyricsCache by inject<LyricsDiskCache>()
+    private val lyricsTranslator by inject<LyricsTranslator>()
     private val youtube by inject<YouTubeProvider>()
     private val spotify by inject<SpotifyProvider>()
     private val homeCache by inject<HomeFeedCache>()
@@ -620,6 +634,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun enterForeground() {
         if (foreground) return
         foreground = true
+        translationForeground.value = true
         if (sessionSeed != null) updateSession()
         if (profileReady.value) {
             countVisit()
@@ -632,6 +647,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun leaveForeground() {
         foreground = false
+        translationForeground.value = false
         sessionJob?.cancel()
     }
 
@@ -1152,6 +1168,23 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val pendingBackup = MutableStateFlow<BackupPreview?>(null)
     val lyrics = MutableStateFlow<Lyrics?>(null)
     val lyricsLoading = MutableStateFlow(false)
+    val lyricsTranslation = MutableStateFlow<LyricsTranslationResult?>(null)
+    val lyricsTranslating = MutableStateFlow(false)
+    private val lyricsTranslationAttempt = MutableStateFlow(0)
+    private val translationForeground = MutableStateFlow(false)
+    private val translationVisible = MutableStateFlow(false)
+    // Consent is local to this installation. A restored language alone never enables uploads.
+    private val translationPrefs = app.getSharedPreferences("translation_consent", Context.MODE_PRIVATE)
+    private val allowedTarget = MutableStateFlow(translationPrefs.getString("language", null))
+
+    fun showTranslation(visible: Boolean) { translationVisible.value = visible }
+
+    fun chooseTranslation(language: String?) {
+        change(edit = { it.copy(lyricsTranslationLanguage = language) }, onSaved = {
+            translationPrefs.edit().putString("language", language).apply()
+            allowedTarget.value = language
+        })
+    }
     val related = MutableStateFlow<List<Track>>(emptyList())
     private var loading: Job? = null
     private var lyricJob: Job? = null
@@ -2131,8 +2164,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun clearLyricsCache() {
         viewModelScope.launch(Dispatchers.IO) {
-            lyricsCache.clear()
-            message.value = "Cleared offline lyrics cache."
+            try {
+                lyricsCache.clear()
+                lyricsTranslator.clearCache()
+                message.value = "Cleared lyrics and translation cache."
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                message.value = "Couldn’t clear all cached lyrics. Please retry."
+            }
         }
     }
 
@@ -2397,6 +2437,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         discovery.search("")
         observeNowPlaying()
+        observeLyricsTranslation()
         observeAutoplay()
         reloadAuth()
     }
@@ -2535,6 +2576,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 .collect {
                     lyricJob?.cancel()
                     relatedJob?.cancel()
+                    lyricsTranslation.value = null
                     lyrics.value = null
                     related.value = emptyList()
                     lyricsLoading.value = false
@@ -2570,6 +2612,50 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         }
                     }
                 }
+        }
+    }
+
+    fun retryLyricsTranslation() {
+        lyricsTranslationAttempt.value++
+    }
+
+    private fun observeLyricsTranslation() {
+        viewModelScope.launch {
+            val visible = combine(translationForeground, translationVisible) { active, requested ->
+                active && requested
+            }.distinctUntilChanged()
+            val target = combine(listening.map { it.lyricsTranslationLanguage }.distinctUntilChanged(),
+                allowedTarget) { language, grant -> language to (language == grant) }
+            combine(target, lyrics, visible, lyricsTranslationAttempt) { selected, lines, shown, attempt ->
+                Triple(selected, lines.takeIf { shown }, attempt)
+            }.collectLatest { (selected, currentLyrics, _) ->
+                val (language, approved) = selected
+                if (language == null || currentLyrics == null || currentLyrics.lines.isEmpty()) {
+                    lyricsTranslation.value = null
+                    lyricsTranslating.value = false
+                    return@collectLatest
+                }
+                if (!approved) {
+                    lyricsTranslation.value = LyricsTranslationResult.PermissionRequired
+                    lyricsTranslating.value = false
+                    return@collectLatest
+                }
+                val lineTexts = currentLyrics.lines.map { it.text }
+                lyricsTranslation.value = null
+                lyricsTranslating.value = true
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        lyricsTranslator.translate(lineTexts, language)
+                    }
+                    lyricsTranslation.value = result
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    lyricsTranslation.value = LyricsTranslationResult.Unavailable
+                } finally {
+                    if (coroutineContext.isActive) lyricsTranslating.value = false
+                }
+            }
         }
     }
 

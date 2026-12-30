@@ -84,13 +84,14 @@ class ListeningStore(private val file: File) {
                 require(backup.exportedAtMs > 0)
                 // V1 always writes every field. Missing defaults, wrong types and unknown keys
                 // must not silently turn a damaged document into an empty library.
-                // Newer releases added recommendation fields; older exports may omit only those.
+                // Newer releases added recommendation and lyrics translation fields;
+                // older exports may omit only those.
                 val rootLibrary = root["library"] as? JsonObject
                 require(rootLibrary != null)
                 val encodedRoot = backupJson.encodeToJsonElement(BackupEnvelope.serializer(), backup) as JsonObject
                 val encodedLibrary = encodedRoot["library"] as JsonObject
                 val compatibleLibrary = JsonObject(
-                    encodedLibrary.filterKeys { key -> key !in RECOMMENDATION_FIELDS || key in rootLibrary.keys }
+                    encodedLibrary.filterKeys { key -> key !in OPTIONAL_FIELDS || key in rootLibrary.keys }
                 )
                 require(compatibleLibrary == rootLibrary)
                 BackupPreview(backup.library, version, false, backup.exportedAtMs)
@@ -123,6 +124,11 @@ class ListeningStore(private val file: File) {
         }
         if (lib.preferredGenres.any { MusicGenre.fromKey(it) == null }) {
             return "Backup contains invalid genre preferences."
+        }
+        if (lib.lyricsTranslationLanguage != null &&
+            LyricsTranslationLanguages.find(lib.lyricsTranslationLanguage) == null
+        ) {
+            return "Backup contains an invalid lyrics translation language."
         }
         fun validateTrack(track: Track): String? {
             if (track.id.isBlank() || track.provider.isBlank() || track.title.isBlank()) {
@@ -165,7 +171,9 @@ class ListeningStore(private val file: File) {
         const val MAX_BACKUP_BYTES = 10 * 1024 * 1024
         private val writeLock = Any()
         private val backupJson = Json { encodeDefaults = true }
-        private val RECOMMENDATION_FIELDS = setOf("adventure", "preferredLanguages", "preferredGenres")
+        private val OPTIONAL_FIELDS = setOf(
+            "adventure", "preferredLanguages", "preferredGenres", "lyricsTranslationLanguage",
+        )
         private val legacyKeys by lazy {
             backupJson.encodeToJsonElement(Listening.serializer(), Listening()).let {
                 (it as JsonObject).keys + setOf("snow", "playerStyle")

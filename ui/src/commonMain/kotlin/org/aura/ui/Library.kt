@@ -1355,6 +1355,7 @@ private class QueuePreview(tracks: List<Track>) {
     var pickPitch by remember { mutableStateOf(false) }
     var pickQuality by remember { mutableStateOf(false) }
     var pickLyricsSize by remember { mutableStateOf(false) }
+    var pickLyricsTranslation by remember { mutableStateOf(false) }
     var pickSleep by remember { mutableStateOf(false) }
     var showSignal by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
@@ -1433,6 +1434,14 @@ private class QueuePreview(tracks: List<Track>) {
             selected = s.lyricsSize,
             onSelect = { sz -> a.change { it.copy(lyricsSize = sz) } },
             onDismiss = { pickLyricsSize = false },
+        )
+    }
+    if (pickLyricsTranslation) {
+        LyricsLanguageSheet(
+            current = s.lyricsTranslationLanguage,
+            defaultLanguage = a.defaultLyricsLanguage,
+            onSelect = a.chooseTranslation,
+            onDismiss = { pickLyricsTranslation = false },
         )
     }
     if (pickSleep) {
@@ -1536,6 +1545,14 @@ private class QueuePreview(tracks: List<Track>) {
                         checked = s.inlineLyrics,
                         pos = SegmentPos.First,
                         onChange = { v -> a.change { it.copy(inlineLyrics = v) } },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Lyrics,
+                        title = "Translate lyrics",
+                        subtitle = "Translate with Google when lyrics are visible.",
+                        value = lyricsTranslationLanguageLabel(s.lyricsTranslationLanguage),
+                        pos = SegmentPos.Middle,
+                        onClick = { pickLyricsTranslation = true },
                     )
                     SettingsValueRow(
                         icon = Glyph.Lyrics,
@@ -1708,7 +1725,7 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsValueRow(
                         icon = Glyph.Lyrics,
                         title = "Clear lyrics cache",
-                        subtitle = "Free offline synced lyrics stored on device.",
+                        subtitle = "Free offline lyrics and translations stored on device.",
                         pos = SegmentPos.Middle,
                         onClick = a.clearLyricsCache,
                     )
