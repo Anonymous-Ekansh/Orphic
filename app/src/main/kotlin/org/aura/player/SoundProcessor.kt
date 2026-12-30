@@ -13,16 +13,17 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import org.aura.core.SoundProfile
+import org.aura.core.StereoLeveler
 import org.aura.core.ToneFilter
 import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
-internal class SoundRenderers(context: Context, private val sound: SoundOutputs) : DefaultRenderersFactory(context) {
+internal class SoundRenderers(context: Context, private val sound: SoundOutputs, private val level: TrackLevel) : DefaultRenderersFactory(context) {
     private val main = Handler(Looper.getMainLooper())
 
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context)
-            .setAudioProcessors(arrayOf(SoundProcessor { sound.state.value.profile }))
+            .setAudioProcessors(arrayOf(SoundProcessor(level) { sound.state.value.profile }))
             .setAudioTrackProvider { config, attributes, session ->
                 DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, session).also { audio ->
                     audio.addOnRoutingChangedListener(AudioRouting.OnRoutingChangedListener { routing ->
@@ -34,11 +35,12 @@ internal class SoundRenderers(context: Context, private val sound: SoundOutputs)
 
 /** Runs before Sonic. Cross-ramp new filter state over 10 ms to soften live edits. */
 @OptIn(UnstableApi::class)
-internal class SoundProcessor(private val current: () -> SoundProfile) : BaseAudioProcessor() {
+internal class SoundProcessor(private val level: TrackLevel = TrackLevel(), private val current: () -> SoundProfile) : BaseAudioProcessor() {
     private var last: SoundProfile? = null
     private var filter: ToneFilter? = null
     private var previous: ToneFilter? = null
     private var remaining = 0
+    private var leveler: StereoLeveler? = null
 
     override fun onConfigure(input: AudioFormat): AudioFormat =
         if (input.encoding == C.ENCODING_PCM_16BIT && input.channelCount in 1..2)
@@ -49,6 +51,7 @@ internal class SoundProcessor(private val current: () -> SoundProfile) : BaseAud
         filter = null
         previous = null
         remaining = 0
+        leveler = null
     }
 
     override fun queueInput(input: java.nio.ByteBuffer) {
@@ -66,9 +69,12 @@ internal class SoundProcessor(private val current: () -> SoundProfile) : BaseAud
             last = profile
         }
         val out = replaceOutputBuffer(input.remaining() * if (stereo) 1 else 2)
-        if (stereo && remaining == 0 && !profile.enabled && profile.balance == 0 && !profile.mono) {
+        val measure = level.measure
+        if (stereo && !measure && remaining == 0 && !profile.enabled && profile.balance == 0 && !profile.mono) {
+            leveler = null
             out.put(input)
         } else {
+            val levels = leveler ?: StereoLeveler(rate).also { leveler = it }
             val active = checkNotNull(filter)
             while (input.hasRemaining()) {
                 val l = input.short.toDouble()
@@ -83,8 +89,9 @@ internal class SoundProcessor(private val current: () -> SoundProfile) : BaseAud
                     right += (it.right - right) * weight
                     if (--remaining == 0) previous = null
                 }
-                out.putShort(left.pcm())
-                out.putShort(right.pcm())
+                val gain = levels.scale(left, right, measure)
+                out.putShort((left * gain).pcm())
+                out.putShort((right * gain).pcm())
             }
         }
         out.flip()

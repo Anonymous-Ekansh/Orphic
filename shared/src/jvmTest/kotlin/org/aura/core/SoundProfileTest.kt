@@ -28,4 +28,31 @@ class SoundProfileTest {
         assertEquals("Unknown", AudioSignal(mimeType = "audio/wav").qualityClass)
         assertNull(AudioSignal(mimeType = "audio/mp4").badge())
     }
+
+    @Test fun savedHeadphoneCurvesPreserveTheCurrentRoute() {
+        val wired = SoundProfile(balance = 40, fadeSeconds = 8, mono = true)
+        val imported = AutoEq.import("Preamp: -4 dB\nFilter 1: ON PK Fc 450 Hz Gain 3 dB Q 1", "Studio", SoundProfile())
+        val applied = wired.withHeadphone(imported)
+        assertEquals(40, applied.balance)
+        assertEquals(8, applied.fadeSeconds)
+        assertTrue(applied.mono && applied.enabled)
+        assertEquals(imported.bands, applied.bands)
+        assertEquals("Studio", applied.headphone)
+    }
+
+    @Test fun untaggedAudioAttenuatesWithoutBoostingQuietPassagesOrClippingEq() {
+        assertEquals(-5.5f, replayGainDb("-5.50 dB"))
+        assertNull(replayGainDb("NaN"))
+        assertNull(replayGainDb("6 dB gain"))
+        val levels = StereoLeveler(8000)
+        // Three full 400 ms windows. Avoid mixing the quiet and loud test signals in one block.
+        repeat(9600) { assertEquals(1.0, levels.scale(100.0, 100.0, true)) }
+        repeat(24000) { levels.scale(16500.0, -16500.0, true) }
+        val gain = levels.scale(16500.0, -16500.0, true)
+        assertEquals(0.25, gain, 0.002)
+        repeat(16000) { levels.scale(0.0, 0.0, true) }
+        assertEquals(gain, levels.scale(0.0, 0.0, true), 0.002)
+        val limiter = StereoLeveler(48000)
+        assertTrue(limiter.scale(70000.0, -140000.0, false) * 140000.0 <= 32767.01)
+    }
 }

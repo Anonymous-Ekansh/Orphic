@@ -15,45 +15,59 @@ import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import org.aura.core.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
 
 @OptIn(UnstableApi::class)
-internal class MusicBuffer : DefaultLoadControl(
+internal class MusicBuffer(private val localCopies: Set<String>, private val dataSaver: () -> Boolean) : DefaultLoadControl(
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE), 12_000, 45_000, 450, 2500,
     C.LENGTH_UNSET, true, 5_000, false,
 ) {
     @Volatile var constrained = true
     @Volatile var preload = false
-    @Volatile var dataSaver = false
+    @Volatile private var recoveringUntil = 0L
+    private fun unstable() = SystemClock.elapsedRealtime() < recoveringUntil
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
         val p = parameters
-        val local = p.timeline.getWindowByPeriod(p.mediaPeriodId.periodUid)?.scheme != "aura"
+        val local = p.timeline.local(p.mediaPeriodId.periodUid)
+        if (!local && p.rebuffering) recoveringUntil = SystemClock.elapsedRealtime() + 60_000L
         val targetMs = when {
             local -> 80
             p.rebuffering && constrained -> 4000
             p.rebuffering -> 2500
-            constrained -> 1000
+            constrained || unstable() -> 1000
             else -> 400
         }
         return p.bufferedDurationUs >= targetMs * 1000L * p.playbackSpeed
     }
 
-    private fun Timeline.getWindowByPeriod(uid: Any): android.net.Uri? {
+    private val period = Timeline.Period()
+    private val window = Timeline.Window()
+
+    private fun Timeline.local(uid: Any): Boolean {
         val index = getIndexOfPeriod(uid)
-        if (index == C.INDEX_UNSET) return null
-        val window = getPeriod(index, Timeline.Period()).windowIndex
-        return getWindow(window, Timeline.Window()).mediaItem.requestMetadata.mediaUri
+        if (index == C.INDEX_UNSET) return false
+        val item = getWindow(getPeriod(index, period).windowIndex, window).mediaItem
+        return item.requestMetadata.mediaUri?.scheme in localSchemes || item.mediaId in localCopies
     }
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
-        val target = if (constrained || parameters.rebuffering) 42_000_000L else 25_000_000L
-        return parameters.bufferedDurationUs < target && super.shouldContinueLoading(parameters)
+        val target = when {
+            parameters.timeline.local(parameters.mediaPeriodId.periodUid) -> 12_000_000L
+            constrained || parameters.rebuffering || unstable() -> 42_000_000L
+            else -> 25_000_000L
+        }
+        // Keep Media3's internal loading state up to date even at our own limit.
+        return super.shouldContinueLoading(parameters) &&
+            parameters.bufferedDurationUs < target * parameters.playbackSpeed.coerceAtLeast(1f)
     }
 
     override fun shouldContinuePreloading(timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId,
                                          bufferedDurationUs: Long): Boolean =
-        preload && ((!constrained && !dataSaver) ||
-            timeline.getWindowByPeriod(mediaPeriodId.periodUid)?.scheme in localSchemes) &&
+        preload && (timeline.local(mediaPeriodId.periodUid) ||
+            (!constrained && !dataSaver() && !unstable())) &&
             super.shouldContinuePreloading(timeline, mediaPeriodId, bufferedDurationUs)
 
     private val localSchemes = setOf("file", "content")
@@ -64,14 +78,22 @@ internal class PlaybackContinuity(
     private val app: AuraApp,
     private val player: ExoPlayer,
     private val buffer: MusicBuffer,
+    scope: CoroutineScope,
 ) : Player.Listener {
     private val handler = Handler(Looper.getMainLooper())
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private var network: Network? = null
     private var online = false
-    private var attempted = false
+    private var attempts = 0
+    private var lastRetryMs = 0L
+    val recovering get() = waiting != null
+    private val settings = scope.launch {
+        combine(app.sound.state, app.sleepTimer, app.videoActive) { _, _, _ -> Unit }
+            .collect { updatePreloading() }
+    }
     private var waiting: PlaybackException? = null
     private var deadline = 0L
+    private val expire = Runnable { cancelRetry() }
     private val retry = Runnable {
         val error = waiting ?: return@Runnable
         if (SystemClock.elapsedRealtime() >= deadline || player.playerError !== error ||
@@ -79,6 +101,7 @@ internal class PlaybackContinuity(
             cancelRetry()
         } else if (online) {
             cancelRetry()
+            lastRetryMs = SystemClock.elapsedRealtime()
             // Rebuild the media period at the current time. A fresh rendition can have
             // a different byte layout, so never splice it onto the old byte offset.
             player.seekTo(player.currentMediaItemIndex, player.currentPosition.coerceAtLeast(0))
@@ -102,51 +125,70 @@ internal class PlaybackContinuity(
             online = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             buffer.constrained = !online || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
                 capabilities.linkDownstreamBandwidthKbps in 1..1024
-            if (online && !previouslyOnline && waiting != null) handler.post(retry)
+            if (online && !previouslyOnline && waiting != null) {
+                handler.removeCallbacks(retry)
+                handler.postDelayed(retry, 250L)
+            }
         }
     }
 
     init {
         player.addListener(this)
         player.preloadConfiguration = ExoPlayer.PreloadConfiguration(4_000_000L)
+        updatePreloading()
         runCatching { connectivity.registerDefaultNetworkCallback(callback, handler) }
             .onFailure { online = true }
     }
 
     override fun onPlayerError(error: PlaybackException) {
         val item = player.currentMediaItem ?: return
-        if (item.requestMetadata.mediaUri?.scheme != "aura" || !player.playWhenReady || attempted) return
+        if (item.requestMetadata.mediaUri?.scheme != "aura" || !player.playWhenReady) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRetryMs > 60_000L) attempts = 0
+        if (attempts >= 2) return
         val http = error.failedHttpInfo(System.currentTimeMillis())
         val expired = http?.urlExpired == true && http.status in listOf(403, 410)
         val connectionError = http == null && (error.providerFailure()?.retryOnce == true ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
-        if (!expired && !connectionError) return
-        attempted = true
+        val renew = expired || error.changedRendition()
+        if (!connectionError && (!renew || attempts != 0)) return
+        cancelRetry()
+        attempts++
         waiting = error
-        deadline = SystemClock.elapsedRealtime() + 60_000
-        handler.postDelayed(retry, if (expired) 100L else 1800L)
+        deadline = now + 60_000L
+        handler.postDelayed(expire, 60_000L)
+        handler.postDelayed(retry, when {
+            renew -> 100L
+            attempts == 1 -> 1_800L
+            else -> 5_000L
+        })
     }
 
     private fun cancelRetry() {
         waiting = null
+        handler.removeCallbacks(expire)
         handler.removeCallbacks(retry)
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         cancelRetry()
-        attempted = false
+        attempts = 0
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
         if (!player.playWhenReady || player.playerError == null) cancelRetry()
-        if (player.playbackState == Player.STATE_READY) attempted = false
-        buffer.dataSaver = app.youtube.audioQuality == AudioQuality.DataSaver
-        buffer.preload = app.sound.state.value.profile.fadeSeconds == 0 && player.isPlaying &&
+        updatePreloading()
+    }
+
+    fun updatePreloading() {
+        buffer.preload = (app.sound.state.value.profile.fadeSeconds == 0 || app.videoActive.value) &&
+            player.isPlaying && player.hasNextMediaItem() &&
             player.repeatMode != Player.REPEAT_MODE_ONE && app.sleepTimer.value != SleepTimer.EndOfTrack
     }
 
     fun close() {
+        settings.cancel()
         player.removeListener(this)
         runCatching { connectivity.unregisterNetworkCallback(callback) }
         handler.removeCallbacksAndMessages(null)

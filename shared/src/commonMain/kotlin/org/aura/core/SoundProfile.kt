@@ -38,6 +38,12 @@ data class SoundProfile(
         return copy(bands = curve, preset = preset, enabled = true, preamp = 0f, headphone = null)
     }
 
+    /** Apply a saved headphone correction without changing this route's playback controls. */
+    fun withHeadphone(curve: SoundProfile) = copy(
+        enabled = true, bands = curve.bands, preamp = curve.preamp, bass = curve.bass,
+        preset = EqPreset.Custom, headphone = curve.headphone,
+    )
+
     fun encode(): String = Json.encodeToString(this)
 
     companion object {
@@ -48,7 +54,11 @@ data class SoundProfile(
     }
 }
 
-data class OutputSound(val output: String, val profile: SoundProfile)
+data class OutputSound(
+    val output: String,
+    val profile: SoundProfile,
+    val headphones: List<SoundProfile> = emptyList(),
+)
 
 /** Import a single headphone's AutoEq ParametricEQ text. Never partially apply a curve. */
 object AutoEq {
