@@ -170,6 +170,7 @@ data class Playback(
     val videoError: String? = null,
     val videoAspectRatio: Float = 4f / 3f,
     val order: List<Int> = emptyList(),
+    val queueGeneration: Long = 0L,
 ) {
     val current get() = queue.getOrNull(index)
     val hasNext get() = (order.lastOrNull() ?: queue.lastIndex) != index || repeat == Repeat.All

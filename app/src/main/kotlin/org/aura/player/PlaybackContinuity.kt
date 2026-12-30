@@ -92,11 +92,14 @@ internal class PlaybackContinuity(
             .collect { updatePreloading() }
     }
     private var waiting: PlaybackException? = null
+    private var waitingIndex: Int = C.INDEX_UNSET
+    private var waitingMediaId: String? = null
     private var deadline = 0L
     private val expire = Runnable { cancelRetry() }
     private val retry = Runnable {
         val error = waiting ?: return@Runnable
         if (SystemClock.elapsedRealtime() >= deadline || player.playerError !== error ||
+            player.currentMediaItemIndex != waitingIndex || player.currentMediaItem?.mediaId != waitingMediaId ||
             !player.playWhenReady || player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
             cancelRetry()
         } else if (online) {
@@ -156,6 +159,8 @@ internal class PlaybackContinuity(
         cancelRetry()
         attempts++
         waiting = error
+        waitingIndex = player.currentMediaItemIndex
+        waitingMediaId = item.mediaId
         deadline = now + 60_000L
         handler.postDelayed(expire, 60_000L)
         handler.postDelayed(retry, when {
@@ -167,6 +172,8 @@ internal class PlaybackContinuity(
 
     private fun cancelRetry() {
         waiting = null
+        waitingIndex = C.INDEX_UNSET
+        waitingMediaId = null
         handler.removeCallbacks(expire)
         handler.removeCallbacks(retry)
     }

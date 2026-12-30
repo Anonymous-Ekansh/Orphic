@@ -208,6 +208,21 @@ class PlaybackService : MediaLibraryService() {
         // accurate even when the UI activity is stopped or backgrounded.
         val listener = object : Player.Listener {
             private var lastShuffle: String? = null
+            private var requestStartMs = 0L
+            private var readyLogged = true
+            private var firstAudioLogged = true
+            private var rebufferStartMs = 0L
+            private var autoTransition = false
+
+            private fun bucket(item: MediaItem?): String {
+                val scheme = item?.requestMetadata?.mediaUri?.scheme
+                val id = item?.mediaId
+                return when {
+                    scheme in setOf("file", "content") -> "local"
+                    id != null && id in localCopies -> "cached"
+                    else -> "online"
+                }
+            }
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
                 if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED || player.mediaItemCount == 0) return
@@ -223,10 +238,30 @@ class PlaybackService : MediaLibraryService() {
                 publishWidget(player)
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                requestStartMs = now
+                autoTransition = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                rebufferStartMs = 0L
+                val alreadyReady = autoTransition && player.playbackState == Player.STATE_READY
+                val alreadyPlaying = alreadyReady && player.isPlaying
+                readyLogged = alreadyReady
+                firstAudioLogged = alreadyPlaying
+                if (alreadyReady) {
+                    app.recordDiagnostic("stage=timing bucket=${bucket(mediaItem)} ready_ms=0")
+                }
+                if (alreadyPlaying) {
+                    app.recordDiagnostic("stage=timing bucket=${bucket(mediaItem)} transition_gap_proxy_ms=0")
+                }
                 publishSignal(player)
                 publishWidget(player)
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && !firstAudioLogged && requestStartMs > 0L) {
+                    firstAudioLogged = true
+                    val ms = android.os.SystemClock.elapsedRealtime() - requestStartMs
+                    val kind = if (autoTransition) "transition_gap_proxy_ms" else "first_audio_proxy_ms"
+                    app.recordDiagnostic("stage=timing bucket=${bucket(player.currentMediaItem)} $kind=$ms")
+                }
                 publishWidget(player)
                 publishSignal(player)
             }
@@ -241,6 +276,19 @@ class PlaybackService : MediaLibraryService() {
                 publishSignal(player)
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (playbackState == Player.STATE_BUFFERING && readyLogged && player.playWhenReady) {
+                    rebufferStartMs = now
+                } else if (playbackState == Player.STATE_READY) {
+                    if (!readyLogged && requestStartMs > 0L) {
+                        readyLogged = true
+                        app.recordDiagnostic("stage=timing bucket=${bucket(player.currentMediaItem)} ready_ms=${now - requestStartMs}")
+                    }
+                    if (rebufferStartMs > 0L) {
+                        app.recordDiagnostic("stage=timing bucket=${bucket(player.currentMediaItem)} rebuffer_ms=${now - rebufferStartMs}")
+                        rebufferStartMs = 0L
+                    }
+                }
                 publishSignal(player)
                 if (playbackState == Player.STATE_ENDED && app.sleepTimer.value == SleepTimer.EndOfTrack)
                     app.sleepTimer.value = SleepTimer.Off

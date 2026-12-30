@@ -35,6 +35,7 @@ class AndroidEngine(
     private var connection: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private var closed = false
     private var reconnect: Job? = null
+    private var queueGeneration = 0L
 
     init {
         scope.launch {
@@ -120,15 +121,17 @@ class AndroidEngine(
         connection = null
     }
 
+    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) queueGeneration++
+    }
+
     override fun onEvents(player: Player, events: Player.Events) =
         sync(events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED))
 
-    // StreamPolicy owns automatic recovery. Never restart an item on an HTTP refusal.
+    // PlaybackService owns HTTP stream invalidation atomically with its exact MediaItem.
+    // Never invalidate from the Binder-delayed controller callback (could hit a newer track).
     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
         sync()
-        if (error.httpStatus() in listOf(401, 403, 410, 451)) {
-            playback.value.current?.let { sources[it.provider]?.invalidate(it) }
-        }
     }
 
     private fun sync(refreshQueue: Boolean = true) {
@@ -155,6 +158,7 @@ class AndroidEngine(
             error = p.playerError?.userMessage(),
             signal = PlaybackService.activeSignal.value,
             videoMode = desiredVideoMode,
+            queueGeneration = queueGeneration,
         )
         if (!p.isPlaying) ticker?.cancel()
         else if (ticker?.isActive != true) ticker = scope.launch {

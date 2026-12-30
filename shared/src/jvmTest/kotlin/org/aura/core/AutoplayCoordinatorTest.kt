@@ -90,4 +90,29 @@ class AutoplayCoordinatorTest {
         val another = assertNotNull(coord.maybeRequest(queue("c"), saved))
         assertEquals("y", accept(another, "c").single().id)
     }
+
+    @Test fun rejectsStaleAutoplayWhenHeadAndTailMatchButMiddleOrGenerationChanged() {
+        val coord = AutoplayCoordinator(batchSize = 2, triggerRemaining = 1)
+        val saved = Listening(autoplayEnabled = true)
+        val candidates = listOf(song("r1"), song("r2"))
+
+        // Same head ("a") and same tail ("a"), middle track replaced via edit or new queue.
+        val q1 = Playback(queue = listOf(song("a"), song("b"), song("a")), index = 2, queueGeneration = 1L)
+        val req1 = assertNotNull(coord.maybeRequest(q1, saved))
+        val q2MiddleChanged = Playback(queue = listOf(song("a"), song("c"), song("a")), index = 2, queueGeneration = 1L)
+        assertFalse(coord.isCurrent(req1, q2MiddleChanged))
+        assertTrue(coord.acceptResults(req1, q2MiddleChanged, candidates, saved, emptyList(), 1_000_000L).isEmpty())
+
+        // Play-next edit keeps head ("a") and tail ("a") while inserting "x".
+        val q3Inserted = Playback(queue = listOf(song("a"), song("x"), song("c"), song("a")), index = 3, queueGeneration = 2L)
+        val req2 = assertNotNull(coord.maybeRequest(q3Inserted, saved))
+        // Restarting the exact same track list bumps queueGeneration -> stale request rejected.
+        val q4Restarted = q3Inserted.copy(queueGeneration = 3L)
+        assertFalse(coord.isCurrent(req2, q4Restarted))
+        assertTrue(coord.acceptResults(req2, q4Restarted, candidates, saved, emptyList(), 1_000_000L).isEmpty())
+
+        // Fresh request for the restarted queue succeeds cleanly.
+        val req3 = assertNotNull(coord.maybeRequest(q4Restarted, saved))
+        assertEquals(listOf("r1", "r2"), coord.acceptResults(req3, q4Restarted, candidates, saved, emptyList(), 1_000_000L).map { it.id })
+    }
 }
