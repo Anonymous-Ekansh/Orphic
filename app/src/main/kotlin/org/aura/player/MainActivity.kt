@@ -746,6 +746,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     track = track,
                     lyricLine = line,
                     accentArgb = accent,
+                    artworkLoader = getApplication<AuraApp>().artworkLoader,
                 )
             }.onFailure {
                 message.value = "Could not create lyric card. Shared text instead."

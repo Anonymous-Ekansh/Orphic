@@ -44,9 +44,12 @@ object LyricCardExporter {
         track: Track,
         lyricLine: String,
         accentArgb: Int?,
+        artworkLoader: ArtworkLoader? = null,
     ) {
         val file = withContext(Dispatchers.IO) {
-            val art = fetchArtwork(client, track.artwork)
+            val loaded = artworkLoader?.loadBlocking(track.artwork, 512)
+            val owned = loaded == null
+            val art = loaded ?: fetchArtwork(client, track.artwork)?.let { ArtworkLoader.trimLetterbox(it) }
             val bitmap = renderCard(context, track, lyricLine.trim(), art, accentArgb)
             val dir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
             val out = File(dir, "orphic-lyric.png")
@@ -54,7 +57,7 @@ object LyricCardExporter {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 95, stream)
             }
             bitmap.recycle()
-            art?.recycle()
+            if (owned) art?.recycle()
             out
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)

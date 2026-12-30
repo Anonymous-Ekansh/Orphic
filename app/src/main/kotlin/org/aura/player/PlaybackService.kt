@@ -155,6 +155,9 @@ class PlaybackService : MediaLibraryService() {
                 meta != null && meta.bitrateBps > 0 -> (meta.bitrateBps / 1000L).toInt()
                 else -> null
             }
+            app.sound.syncBitPerfect(exo.audioSessionId, exo.isPlaying && fmt != null &&
+                !normalizeLoudness && !exo.skipSilenceEnabled && exo.volume == 1f &&
+                exo.playbackParameters == PlaybackParameters.DEFAULT)
             mutableSignal.value = AudioSignal(
                 codec = fmt?.codecs,
                 mimeType = fmt?.sampleMimeType,
@@ -167,6 +170,8 @@ class PlaybackService : MediaLibraryService() {
                 normalization = levels[exo]?.mode,
                 replayGainDb = levels[exo]?.replayGain?.takeIf { fmt != null },
                 localCopy = mediaId != null && mediaId in localCopies,
+                outputDevice = app.sound.routeLabel,
+                bitPerfect = app.sound.bitPerfectActive,
             )
         }
         fun publishWidget(exo: ExoPlayer) {
@@ -217,7 +222,12 @@ class PlaybackService : MediaLibraryService() {
                 publishSignal(player)
                 publishWidget(player)
             }
-            override fun onIsPlayingChanged(isPlaying: Boolean) = publishWidget(player)
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                publishWidget(player)
+                publishSignal(player)
+            }
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) = publishSignal(player)
+            override fun onSkipSilenceEnabledChanged(skipSilenceEnabled: Boolean) = publishSignal(player)
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
                     app.sleepTimer.value == SleepTimer.EndOfTrack) app.sleepTimer.value = SleepTimer.Off
@@ -266,6 +276,10 @@ class PlaybackService : MediaLibraryService() {
         }, ::gain)
         bind(initial)
         fade.start()
+        app.sound.onRouteChanged = { publishSignal(player) }
+        serviceScope.launch {
+            app.sound.state.collectLatest { publishSignal(player) }
+        }
         serviceScope.launch {
             app.sleepTimer.collectLatest { timer ->
                 player.pauseAtEndOfMediaItems = timer == SleepTimer.EndOfTrack
@@ -385,6 +399,8 @@ class PlaybackService : MediaLibraryService() {
         synchronized(streamMeta) { streamMeta.clear() }
         fade.close()
         bluetooth.close()
+        (application as AuraApp).sound.onRouteChanged = null
+        (application as AuraApp).sound.clearBitPerfect()
         mutableSignal.value = AudioSignal()
         continuity.close()
         resume.close()

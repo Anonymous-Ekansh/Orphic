@@ -26,8 +26,8 @@ internal class SoundRenderers(context: Context, private val sound: SoundOutputs,
             .setAudioProcessors(arrayOf(SoundProcessor(level) { sound.state.value.profile }))
             .setAudioTrackProvider { config, attributes, session ->
                 DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, session).also { audio ->
-                    audio.addOnRoutingChangedListener(AudioRouting.OnRoutingChangedListener { routing ->
-                        routing.routedDevice?.let(sound::routed)
+                    audio.addOnRoutingChangedListener(AudioRouting.OnRoutingChangedListener {
+                        if (audio.state != android.media.AudioTrack.STATE_UNINITIALIZED) sound.trackRouted(audio)
                     }, main)
                 }
             }.build()

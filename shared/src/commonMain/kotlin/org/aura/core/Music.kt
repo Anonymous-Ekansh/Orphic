@@ -122,6 +122,8 @@ data class AudioSignal(
     val normalization: String? = null,
     val replayGainDb: Float? = null,
     val localCopy: Boolean = false,
+    val outputDevice: String? = null,
+    val bitPerfect: Boolean = false,
 ) {
     val qualityClass: String get() = when (mimeType?.substringBefore(';')?.lowercase()) {
         "audio/flac", "audio/x-flac", "audio/alac" -> "Lossless source"

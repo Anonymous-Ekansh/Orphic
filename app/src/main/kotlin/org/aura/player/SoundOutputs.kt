@@ -1,8 +1,10 @@
 package org.aura.player
 
 import android.content.Context
+import android.media.AudioAttributes as PlatformAudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioMixerAttributes
 import android.os.Build
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,6 +15,7 @@ import java.security.MessageDigest
 
 /** Settings are confined to this installation. Device addresses never leave memory. */
 internal class SoundOutputs(context: Context) {
+    private val audioManager = context.getSystemService(AudioManager::class.java)
     private val prefs = context.getSharedPreferences("output_audio", Context.MODE_PRIVATE)
     private val curves = context.getSharedPreferences("headphone_curves", Context.MODE_PRIVATE)
     private fun savedCurves() = curves.all.values.mapNotNull { raw ->
@@ -25,6 +28,12 @@ internal class SoundOutputs(context: Context) {
     val state = active.asStateFlow()
     private var confirmedBluetooth: String? = null
     private var disconnectedAt = 0L
+    @Volatile var bitPerfectActive: Boolean = false
+        private set
+    @Volatile var routeLabel: String = "Speaker"
+        private set
+    @Volatile private var lastBitPerfectDevice: AudioDeviceInfo? = null
+    @Volatile private var lastBitPerfectAttrs: PlatformAudioAttributes? = null
 
     // Android can report the speaker route just before becoming-noisy pauses the player.
     fun reconnectTarget(): String? = confirmedBluetooth?.takeIf {
@@ -33,9 +42,60 @@ internal class SoundOutputs(context: Context) {
     var routeListener: ((AudioDeviceInfo) -> Unit)? = null
 
     init {
-        val devices = context.getSystemService(AudioManager::class.java)
-            .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         devices.singleOrNull { it.type in headphoneTypes }?.let(::selectProfile)
+    }
+
+    // The platform preference concerns mixer output only. It cannot certify source fidelity.
+    private var routedTrack = java.lang.ref.WeakReference<android.media.AudioTrack>(null)
+    var onRouteChanged: (() -> Unit)? = null
+
+    fun trackRouted(track: android.media.AudioTrack) {
+        routedTrack = java.lang.ref.WeakReference(track)
+        track.routedDevice?.let(::routed)
+        onRouteChanged?.invoke()
+    }
+
+    fun syncBitPerfect(session: Int, eligible: Boolean) {
+        if (Build.VERSION.SDK_INT < 34) return
+        val track = routedTrack.get()
+        val profile = active.value.profile
+        val usb = track?.routedDevice?.takeIf { it.type in usbTypes }
+        if (!eligible || track == null || usb == null || track.audioSessionId != session ||
+            profile.enabled || profile.balance != 0 || profile.mono || profile.fadeSeconds > 0) {
+            clearBitPerfect()
+            return
+        }
+        val attributes = track.audioAttributes
+        val format = track.format
+        val applied = runCatching {
+            val match = audioManager.getSupportedMixerAttributes(usb).firstOrNull {
+                it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
+                    it.format.sampleRate == format.sampleRate && it.format.encoding == format.encoding &&
+                    it.format.channelMask == format.channelMask
+            } ?: return@runCatching false
+            if (lastBitPerfectDevice?.id == usb.id && lastBitPerfectAttrs == attributes &&
+                audioManager.getPreferredMixerAttributes(attributes, usb) == match) return@runCatching true
+            clearBitPerfect()
+            if (!audioManager.setPreferredMixerAttributes(attributes, usb, match)) return@runCatching false
+            lastBitPerfectDevice = usb
+            lastBitPerfectAttrs = attributes
+            audioManager.getPreferredMixerAttributes(attributes, usb) == match
+        }.getOrDefault(false)
+        if (!applied) clearBitPerfect() else bitPerfectActive = true
+    }
+
+    fun clearBitPerfect() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            val prevDevice = lastBitPerfectDevice
+            val prevAttrs = lastBitPerfectAttrs
+            if (prevDevice != null && prevAttrs != null) {
+                runCatching { audioManager.clearPreferredMixerAttributes(prevAttrs, prevDevice) }
+            }
+        }
+        lastBitPerfectDevice = null
+        lastBitPerfectAttrs = null
+        bitPerfectActive = false
     }
 
     private fun read() = prefs.getString(key, null)?.let { runCatching { SoundProfile.decode(it) }.getOrNull() } ?: fallback
@@ -47,6 +107,7 @@ internal class SoundOutputs(context: Context) {
 
     fun routed(device: AudioDeviceInfo) {
         routedBluetooth = device.routeAddress()?.takeIf { device.type in bluetoothTypes }
+        if (device.type !in usbTypes) clearBitPerfect()
         selectProfile(device)
         if (device.type in bluetoothTypes) {
             confirmedBluetooth = device.routeAddress()?.takeIf { active.value.profile.resumeBluetooth }
@@ -60,14 +121,17 @@ internal class SoundOutputs(context: Context) {
     private var routedBluetooth: String? = null
 
     private fun selectProfile(device: AudioDeviceInfo) {
+        val label = when (device.type) {
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Speaker"
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Wired headphones"
+            in usbTypes -> device.productName.toString().takeIf { it.isNotBlank() }?.let { "USB DAC · $it" } ?: "USB DAC"
+            in bluetoothTypes -> device.productName.toString().takeIf { it.isNotBlank() }?.let { "Bluetooth · $it" } ?: "Bluetooth"
+            else -> device.productName.toString().ifBlank { "Audio output" }
+        }
+        routeLabel = label
         val next = device.profileKey()
-        if (next != key) {
+        if (next != key || active.value.output != label) {
             key = next
-            val label = when (device.type) {
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Speaker"
-                AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Wired headphones"
-                else -> device.productName.toString().ifBlank { "Audio output" }
-            }
             active.value = OutputSound(label, read(), active.value.headphones)
         }
     }
@@ -99,13 +163,16 @@ internal class SoundOutputs(context: Context) {
         if (routedBluetooth != null) confirmedBluetooth = routedBluetooth?.takeIf { value.resumeBluetooth }
         active.value = active.value.copy(profile = value)
         prefs.edit().putString(key, value.encode()).apply()
+        if (value.enabled || value.balance != 0 || value.mono) clearBitPerfect()
     }
 
     companion object {
         val bluetoothTypes = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
             AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID)
-        private val headphoneTypes = bluetoothTypes + setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE)
+        val usbTypes = setOf(AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_USB_ACCESSORY)
+        private val headphoneTypes = bluetoothTypes + usbTypes + setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET)
     }
 }
 
