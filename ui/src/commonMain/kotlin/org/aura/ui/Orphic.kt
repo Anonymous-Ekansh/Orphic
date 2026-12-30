@@ -21,13 +21,19 @@ import androidx.compose.ui.*
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import org.aura.core.*
 
-private enum class Tab(val icon: Glyph) { Home(Glyph.Home), Search(Glyph.Search), Library(Glyph.Library) }
+private enum class Tab(val icon: Glyph, val label: String) {
+    Home(Glyph.Home, "Home"),
+    ForYou(Glyph.Spark, "For you"),
+    Search(Glyph.Search, "Search"),
+    Library(Glyph.Library, "Library"),
+}
 
 private data class Destination(val settings: Boolean, val mood: Mood?, val tab: Tab, val forYou: Boolean)
 
@@ -244,6 +250,9 @@ fun Orphic(
         showForYou = false
         tab = target
     }
+    LaunchedEffect(tab) {
+        if (tab == Tab.ForYou) openForYou()
+    }
     val activePage = if (tab == Tab.Home) home else results
     val full = expanded && state.current != null
     val immersive = full && fullscreenVideo && state.videoMode && state.current?.availability == Availability.Stream
@@ -272,12 +281,22 @@ fun Orphic(
         motion = effectiveMotion,
         amoled = listening.themeMode == ThemeMode.Amoled,
         marquee = listening.marqueeEnabled,
+        accent = listening.accent,
+        customAccentHex = listening.customAccentHex,
+        glass = listening.glassBlur,
+        haptics = listening.hapticsEnabled,
     ) {
         val p = O
+        val haptics = LocalHapticFeedback.current
+        val visibleTabs = remember(listening.hiddenNavTabs) {
+            Tab.entries.filter { it == Tab.Home || it.name !in listening.hiddenNavTabs }.takeIf { it.size >= 2 } ?: listOf(Tab.Home, Tab.Library)
+        }
+        LaunchedEffect(visibleTabs) {
+            if (tab !in visibleTabs) tab = visibleTabs.first()
+        }
         CompositionLocalProvider(
             LocalActions provides actions,
             LocalBottomPadding provides bottomClearance,
-            LocalMarquee provides listening.marqueeEnabled,
         ) {
             if (listener == null) {
                 ListenerWelcome(countAvailable, savingListener, listenerError, saveListener)
@@ -313,8 +332,9 @@ fun Orphic(
                 ) { editingStep = null }
                 return@CompositionLocalProvider
             }
-            Box(Modifier.fillMaxSize().background(p.bg)) {
-                val bounds = if (immersive) Modifier else Modifier.safeDrawingPadding().imePadding().widthIn(max = 760.dp)
+            BoxWithConstraints(Modifier.fillMaxSize().background(p.bg)) {
+                val tablet = maxWidth >= 720.dp && !immersive
+                val bounds = if (immersive) Modifier else Modifier.safeDrawingPadding().imePadding().widthIn(max = if (tablet) 1180.dp else 760.dp)
                 SharedTransitionLayout(bounds.fillMaxSize().align(Alignment.TopCenter)) {
                     AnimatedContent(
                         targetState = full,
@@ -334,11 +354,26 @@ fun Orphic(
                             boundsTransform = { _, _ -> androidx.compose.animation.core.spring(.9f, 410f) },
                         ) else Modifier
                         if (isFull) {
-                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover, dynamicAccent, videoStage, immersive,
+                            NowPlaying(state, engine, { expanded = false }, { queue = true }, lyrics, lyricsLoading, related, cover,
+                                if (listening.dynamicColors) dynamicAccent else null, videoStage, immersive,
                                 lyricsTranslation = lyricsTranslation, lyricsTranslating = lyricsTranslating,
                                 onRetryTranslation = onRetryLyricsTranslation) { fullscreenVideo = it }
                         } else {
-                            Box(Modifier.fillMaxSize()) {
+                            Row(Modifier.fillMaxSize()) {
+                                if (tablet && !settings) {
+                                    SideNavRail(
+                                        tabs = visibleTabs,
+                                        selected = tab,
+                                        onSelect = { target ->
+                                            if (listening.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (target == tab) reselect++
+                                            if ((target == Tab.Home || target == Tab.Search) && tab == target && activePage.feed.heading != null) {
+                                                activePage.back()
+                                            } else navigate(target)
+                                        },
+                                    )
+                                }
+                                Box(Modifier.weight(1f).fillMaxHeight()) {
                                 AnimatedContent(
                                     targetState = Destination(settings, selectedMood, tab, showForYou),
                                     transitionSpec = {
@@ -441,11 +476,28 @@ fun Orphic(
                                                     onPlayRecommendation = onPlayRecommendation,
                                                     onOpenForYou = {
                                                         focus.clearFocus()
-                                                        openForYou()
-                                                        showForYou = true
+                                                        if (Tab.ForYou in visibleTabs) navigate(Tab.ForYou)
+                                                        else {
+                                                            openForYou()
+                                                            showForYou = true
+                                                        }
                                                     },
                                                 )
                                             }
+                                            Tab.ForYou -> ForYouScreen(
+                                                sections = forYouSections,
+                                                loading = forYouLoading,
+                                                notice = forYouNotice,
+                                                adventure = listening.adventure,
+                                                quality = recommendationQuality,
+                                                current = state.current,
+                                                onAdventure = { level -> change { it.copy(adventure = level) } },
+                                                onRefresh = refreshForYou,
+                                                onBack = { navigate(Tab.Home) },
+                                                onVisible = { if (!full) onVisibleRecommendations(it) },
+                                                onPlay = onPlayRecommendation,
+                                                onNotForMe = onNotForMe,
+                                            )
                                             Tab.Library -> Library(
                                                 library, state.current, add, more, { settings = true }, { queue = true },
                                                 openImport = { onClearImportError(); showImport = true },
@@ -474,12 +526,14 @@ fun Orphic(
                                                 if (message != null) dismiss else engine::toggle,
                                             )
                                             MiniPlayer(state, engine, cover, { queue = true }) { expanded = true }
-                                            if (hasMini && !settings) Spacer(Modifier.height(8.dp))
-                                            if (!settings) NavigationStrip(
+                                            if (hasMini && !settings && !tablet) Spacer(Modifier.height(8.dp))
+                                            if (!settings && !tablet) NavigationStrip(
+                                                tabs = visibleTabs,
                                                 selected = tab,
                                                 onSelect = { target ->
+                                                    if (listening.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     if (target == tab) reselect++
-                                                    if (target != Tab.Library && tab == target && activePage.feed.heading != null) {
+                                                    if ((target == Tab.Home || target == Tab.Search) && tab == target && activePage.feed.heading != null) {
                                                         activePage.back()
                                                     } else navigate(target)
                                                 },
@@ -487,6 +541,7 @@ fun Orphic(
                                         }
                                     }
                                 }
+                            }
                             }
                         }
                     }
@@ -602,25 +657,72 @@ fun Orphic(
 }
 
 @Composable
-private fun NavigationStrip(selected: Tab, onSelect: (Tab) -> Unit) {
+private fun SideNavRail(tabs: List<Tab>, selected: Tab, onSelect: (Tab) -> Unit) {
+    val p = O
+    Column(
+        Modifier
+            .width(88.dp)
+            .fillMaxHeight()
+            .padding(start = 12.dp, top = 18.dp, bottom = 18.dp)
+            .dockSurface(RoundedCornerShape(26.dp), elevation = 6.dp)
+            .padding(vertical = 12.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+    ) {
+        tabs.forEach { item ->
+            val isSelected = selected == item
+            val tint by animateColorAsState(
+                targetValue = if (isSelected) p.limeInk else p.sub,
+                animationSpec = tween(if (LocalMotion.current) 180 else 0),
+                label = "railTint",
+            )
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (isSelected) p.lime.copy(alpha = if (p.dark) 0.14f else 0.22f) else Color.Transparent)
+                    .selectable(isSelected, role = Role.Tab) { onSelect(item) }
+                    .padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Symbol(item.icon, tint = tint, size = 22.dp)
+                Text(
+                    item.label,
+                    color = tint,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    modifier = Modifier.padding(top = 3.dp),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavigationStrip(tabs: List<Tab>, selected: Tab, onSelect: (Tab) -> Unit) {
     val p = O
     val motion = LocalMotion.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var preview by remember { mutableStateOf<Tab?>(null) }
     val target = preview ?: selected
+    val targetIdx = tabs.indexOf(target).coerceAtLeast(0)
     val position by animateFloatAsState(
-        (if (rtl) Tab.entries.lastIndex - target.ordinal else target.ordinal).toFloat(),
+        (if (rtl) tabs.lastIndex - targetIdx else targetIdx).toFloat(),
         tween(if (motion) 190 else 0), label = "tabPosition",
     )
     val navigate by rememberUpdatedState(onSelect)
     Row(
         Modifier
-            .padding(horizontal = 22.dp)
-            .widthIn(max = 380.dp).fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .widthIn(max = 420.dp).fillMaxWidth()
             .dockSurface(elevation = 12.dp)
             .padding(5.dp)
             .drawBehind {
-                val width = size.width / Tab.entries.size
+                val width = size.width / tabs.size.coerceAtLeast(1)
                 val radius = CornerRadius(size.height / 2)
                 val left = position * width
                 drawRoundRect(p.lime.copy(alpha = if (p.dark) .14f else .22f),
@@ -631,7 +733,7 @@ private fun NavigationStrip(selected: Tab, onSelect: (Tab) -> Unit) {
                     style = androidx.compose.ui.graphics.drawscope.Stroke(1f),
                 )
             }
-            .pointerInput(rtl) {
+            .pointerInput(rtl, tabs) {
                 detectHorizontalDragGestures(
                     onDragCancel = { preview = null },
                     onDragEnd = {
@@ -640,13 +742,13 @@ private fun NavigationStrip(selected: Tab, onSelect: (Tab) -> Unit) {
                     },
                 ) { change, _ ->
                     change.consume()
-                    val index = (change.position.x / size.width * Tab.entries.size).toInt().coerceIn(0, Tab.entries.lastIndex)
-                    preview = Tab.entries[if (rtl) Tab.entries.lastIndex - index else index]
+                    val index = (change.position.x / size.width * tabs.size).toInt().coerceIn(0, tabs.lastIndex)
+                    preview = tabs[if (rtl) tabs.lastIndex - index else index]
                 }
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Tab.entries.forEach { item ->
+        tabs.forEach { item ->
             val isSelected = selected == item
             val tint by animateColorAsState(
                 targetValue = if (item == target) p.limeInk else p.sub,
@@ -656,14 +758,16 @@ private fun NavigationStrip(selected: Tab, onSelect: (Tab) -> Unit) {
             Column(
                 Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .selectable(isSelected, role = Role.Tab) { onSelect(item) }
                     .padding(vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
                 Symbol(item.icon, tint = tint, size = 22.dp)
                 Text(
-                    item.name,
+                    item.label,
                     color = tint,
                     fontSize = 12.sp,
                     lineHeight = 14.sp,
