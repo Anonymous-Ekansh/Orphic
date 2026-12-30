@@ -97,18 +97,56 @@ private val LightPalette = OrphicPalette(
 
 private val AmoledPalette = DarkPalette.copy(
     bg = Color(0xff000000),
-    panel = Color(0xff08080b),
-    raised = Color(0xff14141a),
-    panelFill = Color(0xff09090d).copy(alpha = 0.94f),
-    dock = Color(0xff0c0c12),
-    sheetBg = Color(0xff0b0b10),
-    hairline = Color(0xfffafaf9).copy(alpha = 0.07f),
-    hairlineStrong = Color(0xfffafaf9).copy(alpha = 0.12f),
+    panel = Color(0xff050507),
+    raised = Color(0xff111116),
+    panelFill = Color(0xff07070b).copy(alpha = 0.96f),
+    dock = Color(0xff09090e),
+    sheetBg = Color(0xff07070b),
+    hairline = Color(0xfffafaf9).copy(alpha = 0.08f),
+    hairlineStrong = Color(0xfffafaf9).copy(alpha = 0.14f),
 )
+
+private fun Color.relLuminance(): Double {
+    fun chan(v: Float): Double {
+        val d = v.toDouble()
+        return if (d <= 0.03928) d / 12.92 else ((d + 0.055) / 1.055).pow(2.4)
+    }
+    return 0.2126 * chan(red) + 0.7152 * chan(green) + 0.0722 * chan(blue)
+}
+
+private fun contrastRatio(a: Color, b: Color): Double {
+    val la = a.relLuminance()
+    val lb = b.relLuminance()
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+}
+
+private fun pickOnAccent(accent: Color): Color =
+    if (contrastRatio(accent, OnLime) >= contrastRatio(accent, Color.White)) OnLime else Color(0xFFFAFAFA)
+
+private fun ensureReadableAccent(accent: Color, bg: Color, dark: Boolean): Color {
+    if (contrastRatio(accent, bg) >= 4.5) return accent
+    val pole = if (dark) Color.White else Color(0xFF0C0D12)
+    var t = 0.12f
+    while (t <= 0.92f) {
+        val candidate = lerp(accent, pole, t)
+        if (contrastRatio(candidate, bg) >= 4.6) return candidate
+        t += 0.08f
+    }
+    return lerp(accent, pole, 0.75f)
+}
+
+internal fun paletteWithAccent(base: OrphicPalette, accent: Color): OrphicPalette =
+    base.copy(
+        lime = accent,
+        limeInk = ensureReadableAccent(accent, base.panel, base.dark),
+        onLime = pickOnAccent(accent),
+    )
 
 internal val LocalPalette = staticCompositionLocalOf { DarkPalette }
 internal val LocalMotion = staticCompositionLocalOf { true }
 internal val LocalMarquee = staticCompositionLocalOf { true }
+internal val LocalHaptics = staticCompositionLocalOf { true }
+internal val LocalGlass = staticCompositionLocalOf { true }
 
 internal val O: OrphicPalette
     @Composable @ReadOnlyComposable get() = LocalPalette.current
@@ -190,7 +228,9 @@ internal fun Modifier.surfacePanel(
     bordered: Boolean = true,
 ): Modifier {
     val p = O
-    val baseFill = fill ?: if (active) p.lime.copy(alpha = if (p.dark) 0.13f else 0.22f) else p.panelFill
+    val glass = LocalGlass.current
+    val fallbackFill = if (glass) p.panelFill else p.panel
+    val baseFill = fill ?: if (active) p.lime.copy(alpha = if (p.dark) 0.13f else 0.22f) else fallbackFill
     val base = clip(shape).background(baseFill)
     if (!bordered) return base
     val (topA, botA) = segmentAlphas(pos, p.dark)
@@ -205,13 +245,17 @@ internal fun Modifier.surfacePanel(
 @Composable
 internal fun Modifier.dockSurface(shape: Shape = EdgePill, elevation: Dp = 8.dp): Modifier {
     val p = O
+    val glass = LocalGlass.current
+    val surfaceAlpha = if (!glass) 1f else if (p.dark) .985f else .99f
+    val sheenTop = if (!glass) 0f else if (p.dark) .09f else .52f
+    val sheenBot = if (!glass) 0f else if (p.dark) .16f else .03f
     return shadow(elevation, shape, ambientColor = p.shadowColor, spotColor = p.shadowColor)
-        .clip(shape).background(p.dock.copy(alpha = if (p.dark) .94f else .96f))
+        .clip(shape).background(p.dock.copy(alpha = surfaceAlpha))
         .background(
             Brush.verticalGradient(
-                0f to Color.White.copy(alpha = if (p.dark) .075f else .46f),
+                0f to Color.White.copy(alpha = sheenTop),
                 0.5f to Color.Transparent,
-                1f to Color.Black.copy(alpha = if (p.dark) .14f else .025f),
+                1f to Color.Black.copy(alpha = sheenBot),
             )
         )
         .border(
@@ -265,12 +309,20 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
     motion: Boolean,
     amoled: Boolean = false,
     marquee: Boolean = true,
+    accent: AccentPreset = AccentPreset.Lime,
+    customAccentHex: String? = null,
+    glass: Boolean = true,
+    haptics: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val palette = when {
-        dark && amoled -> AmoledPalette
-        dark -> DarkPalette
-        else -> LightPalette
+    val accentColor = remember(accent, customAccentHex) { Color(resolveAccentArgb(accent, customAccentHex)) }
+    val palette = remember(dark, amoled, accentColor) {
+        val base = when {
+            dark && amoled -> AmoledPalette
+            dark -> DarkPalette
+            else -> LightPalette
+        }
+        paletteWithAccent(base, accentColor)
     }
     val scheme = if (dark) {
         darkColorScheme(
@@ -299,6 +351,9 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
     CompositionLocalProvider(
         LocalPalette provides palette,
         LocalMotion provides motion,
+        LocalMarquee provides marquee,
+        LocalHaptics provides haptics,
+        LocalGlass provides glass,
         LocalContentColor provides palette.ink,
     ) {
         MaterialTheme(
@@ -669,9 +724,9 @@ internal enum class Glyph {
     val p = O
     Box(modifier.clip(shape).background(p.raised).border(0.8.dp, p.hairline, shape)) {
         var failed by remember(url) { mutableStateOf(false) }
-        if (url.isNullOrBlank() || failed) {
-            CoverPrint(key.hashCode().ushr(1), Modifier.matchParentSize())
-        } else {
+        // Draw CoverPrint behind AsyncImage so loading or slow thumbnails never look like blank grey boxes.
+        CoverPrint(key.hashCode().ushr(1), Modifier.matchParentSize())
+        if (!url.isNullOrBlank() && !failed) {
             AsyncImage(url, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop,
                 onError = { failed = true })
         }
