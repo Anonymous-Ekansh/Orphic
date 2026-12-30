@@ -505,29 +505,37 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             message.value = "“${playlist.name}” is empty."
             return
         }
-        val providers = catalogue.providers.associateBy { it.name }
-        val plan = playlist.downloadPlan(providers) { track -> downloader.isDownloaded(track) }
-        if (plan.candidates.isEmpty()) {
-            message.value = when {
-                plan.unavailable == 0 && plan.alreadyOffline > 0 ->
-                    "All tracks in “${playlist.name}” are already available offline."
-                plan.unavailable > 0 && plan.alreadyOffline > 0 ->
-                    "Some tracks in “${playlist.name}” are already offline. Downloads aren’t available for the rest."
-                plan.unavailable > 0 ->
-                    "Downloads aren’t available for “${playlist.name}”. Current streaming providers don’t allow offline downloads."
-                else -> "No tracks in “${playlist.name}” can be downloaded."
-            }
-            return
-        }
-        val total = plan.candidates.size
-        val skipped = plan.alreadyOffline + plan.unavailable
-        playlistDownloads.update { it + (key to PlaylistDownloadProgress(total = total)) }
-        message.value = "Downloading $total track${if (total == 1) "" else "s"} from “${playlist.name}”…"
-        val job = viewModelScope.launch {
-            var completed = 0
-            var failed = 0
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
+                val providers = catalogue.providers.associateBy { it.name }
+                val plan = withContext(Dispatchers.IO) {
+                    val grants = applicationState.contentResolver.persistedUriPermissions
+                        .filter { it.isReadPermission }.mapTo(hashSetOf()) { it.uri.toString() }
+                    playlist.downloadPlan(providers, localAvailable = { track ->
+                        track.provider == local.library.name && (track.id in grants ||
+                            track.isDownloadedLocal() && downloader.isDownloaded(track))
+                    }, isOffline = downloader::isDownloaded)
+                }
+                if (plan.candidates.isEmpty()) {
+                    message.value = when {
+                        plan.unavailable == 0 && plan.alreadyOffline > 0 ->
+                            "All tracks in “${playlist.name}” are already available offline."
+                        plan.unavailable > 0 && plan.alreadyOffline > 0 ->
+                            "Some tracks in “${playlist.name}” are already offline. Downloads aren’t available for the rest."
+                        plan.unavailable > 0 ->
+                            "No eligible downloads in “${playlist.name}”. Check file access and provider availability."
+                        else -> "No tracks in “${playlist.name}” can be downloaded."
+                    }
+                    return@launch
+                }
+                val total = plan.candidates.size
+                val skipped = plan.alreadyOffline + plan.unavailable
+                playlistDownloads.update { it + (key to PlaylistDownloadProgress(total = total)) }
+                message.value = "Downloading $total track${if (total == 1) "" else "s"} from “${playlist.name}”…"
+                var completed = 0
+                var failed = 0
                 plan.candidates.forEach { track ->
+                    ensureActive()
                     playlistDownloads.update {
                         it + (key to PlaylistDownloadProgress(
                             total = total,
@@ -538,19 +546,24 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     }
                     if (downloader.download(track).isSuccess) completed++ else failed++
                 }
+                refresh()
+                refreshDownloadsLabel()
+                message.value = buildString {
+                    append("Downloaded $completed of $total track${if (total == 1) "" else "s"} from “${playlist.name}”.")
+                    if (failed > 0) append(" $failed failed.")
+                    if (skipped > 0) append(" $skipped skipped.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                message.value = "Couldn’t finish the playlist download. Already saved tracks are still available."
             } finally {
                 playlistDownloadJobs.remove(key)
                 playlistDownloads.update { it - key }
             }
-            refresh()
-            refreshDownloadsLabel()
-            message.value = buildString {
-                append("Downloaded $completed of $total track${if (total == 1) "" else "s"} from “${playlist.name}”.")
-                if (failed > 0) append(" $failed failed.")
-                if (skipped > 0) append(" $skipped skipped.")
-            }
         }
         playlistDownloadJobs[key] = job
+        job.start()
     }
 
     fun removeDownload(track: Track) {

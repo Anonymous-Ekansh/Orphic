@@ -198,6 +198,17 @@ class PlaybackService : MediaLibraryService() {
         // Handle HTTP stream failures inside the service so caches and client cooldowns stay
         // accurate even when the UI activity is stopped or backgrounded.
         val listener = object : Player.Listener {
+            private var lastShuffle: String? = null
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED || player.mediaItemCount == 0) return
+                val request = player.getMediaItemAt(0).mediaMetadata.extras?.getString(SHUFFLE_REQUEST) ?: return
+                if (lastShuffle == request) return
+                lastShuffle = request
+                val order = org.aura.core.initialShuffle(player.mediaItemCount, player.currentMediaItemIndex)
+                player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()))
+            }
+
             override fun onTracksChanged(tracks: Tracks) {
                 publishSignal(player)
                 publishWidget(player)

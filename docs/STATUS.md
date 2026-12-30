@@ -3,6 +3,7 @@
 The playback service owns network recovery, queue checkpoints and the sleep timer.
 Queue restoration starts paused. The cursor commits one of two queue files, so a failed replacement leaves the old revision readable. Invalid rows and missing owned files are omitted on restore. If the selected row disappeared, restoration selects the next surviving row in play order at zero. A revoked content URI may still fail at open.
 Connection failures allow at most two service retries per minute for the current item. A verified expired URL or changed rendition can trigger one time-based recovery. Refusals stay terminal. Local copies have the local startup threshold and network preloading backs off after rebuffering. Pause History disables checkpoints and removes the saved queue.
+Playlist shuffle starts at the front of a random permutation of playable occurrences. It preserves the original playlist. Download planning runs off the UI thread and counts duplicate provider IDs once. The current streaming providers do not grant new downloads.
 Only exact provider IDs can use completed downloads. Provider playback and disk cache permissions remain separate.
 
 The release targets for startup time, playback success, crash rate and background requests still require device testing.

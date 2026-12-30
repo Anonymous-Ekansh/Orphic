@@ -17,6 +17,7 @@ data class PlaylistDownloadPlan(
  */
 fun Playlist.downloadPlan(
     providers: Map<String, MusicProvider>,
+    localAvailable: (Track) -> Boolean = { true },
     isOffline: (Track) -> Boolean = { false },
 ): PlaylistDownloadPlan {
     val candidates = mutableListOf<Track>()
@@ -25,7 +26,11 @@ fun Playlist.downloadPlan(
     val seen = mutableSetOf<Pair<String, String>>()
     for (track in tracks) {
         if (!seen.add(track.provider to track.id)) continue
-        if (track.availability == Availability.Local || isOffline(track)) {
+        if (track.availability == Availability.Local) {
+            if (localAvailable(track)) alreadyOffline++ else unavailable++
+            continue
+        }
+        if (isOffline(track)) {
             alreadyOffline++
             continue
         }

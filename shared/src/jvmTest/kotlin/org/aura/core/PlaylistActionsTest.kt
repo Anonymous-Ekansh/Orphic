@@ -127,4 +127,21 @@ class PlaylistActionsTest {
         assertTrue(emptyPlan.candidates.isEmpty())
         assertEquals(0, emptyPlan.uniqueTracks)
     }
+
+    @Test fun shuffleStartsAtTheSelectedOccurrenceAndVisitsEveryIndex() {
+        for (start in 0..99) {
+            val order = initialShuffle(100, start, Random(start))
+            assertEquals(start, order.first())
+            assertEquals((0..99).toList(), order.sorted())
+        }
+    }
+
+    @Test fun unavailableLocalFilesAreNotReportedAsCompleted() {
+        val missing = local("gone")
+        val plan = Playlist("Test", listOf(missing, missing))
+            .downloadPlan(emptyMap(), localAvailable = { false })
+        assertEquals(1, plan.unavailable)
+        assertEquals(0, plan.alreadyOffline)
+        assertTrue(plan.candidates.isEmpty())
+    }
 }

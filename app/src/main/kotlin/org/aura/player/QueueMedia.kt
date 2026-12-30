@@ -11,9 +11,14 @@ private fun streamUri(track: Track): Uri = when (track.provider) {
     else -> Uri.parse(track.id)
 }
 
-internal fun item(track: Track): MediaItem {
+internal const val SHUFFLE_REQUEST = "org.aura.player.shuffleRequest"
+
+internal fun item(track: Track): MediaItem = item(track, null)
+
+internal fun item(track: Track, shuffleRequest: String?): MediaItem {
     val uri = streamUri(track)
     val extras = Bundle().apply {
+        if (shuffleRequest != null) putString(SHUFFLE_REQUEST, shuffleRequest)
         putString("trackId", track.id)
         putString("provider", track.provider)
         putString("availability", track.availability.name)

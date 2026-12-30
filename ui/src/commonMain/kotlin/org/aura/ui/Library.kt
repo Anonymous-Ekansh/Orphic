@@ -425,7 +425,7 @@ private fun PlaylistActionButton(
     val p = O
     Box(
         Modifier
-            .size(40.dp)
+            .size(48.dp)
             .clip(EdgePill)
             .background(if (active) p.lime.copy(alpha = if (p.dark) 0.16f else 0.24f) else p.raised)
             .border(0.8.dp, if (active) p.limeInk.copy(alpha = 0.36f) else p.hairlineStrong, EdgePill)
@@ -813,7 +813,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                                 PlaylistActionButton(
                                     description = "Shuffle " + playlist.name,
                                     content = { Symbol(Glyph.Shuffle, tint = p.ink, size = 18.dp) },
-                                    onClick = { a.engine.playShuffled(playlist) },
+                                    onClick = { a.engine.playShuffled(playlist.copy(tracks = tracks)) },
                                 )
                             }
                             if (playlist != null) {

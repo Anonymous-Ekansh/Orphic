@@ -189,25 +189,25 @@ class AndroidEngine(
     }
 
     override fun playShuffled(playlist: Playlist) {
-        val start = playlist.randomPlayableStart(sources) ?: return
-        startShuffled(playlist, start)
-    }
-
-    private fun startShuffled(playlist: Playlist, start: Track) {
-        if (player == null) {
+        val controller = player
+        if (controller == null) {
             pending.clear()
-            pending.addLast { startShuffled(playlist, start) }
+            pending.addLast { playShuffled(playlist) }
+            connect()
             return
         }
-        val position = playlist.tracks.indexOf(start)
-        if (position < 0) return
-        val queue = playlist.resolveQueue(sources, start, position) ?: return
-        player?.apply {
-            setMediaItems(queue.items.map(::item), queue.startIndex, 0)
-            shuffleModeEnabled = true
-            prepare()
-            play()
+        val tracks = playlist.tracks.filter { it.isPlayableWith(sources) }
+        if (tracks.isEmpty()) return
+        val start = tracks.indices.random()
+        val request = java.util.UUID.randomUUID().toString()
+        val items = tracks.mapIndexed { index, track ->
+            if (index == 0) item(track, shuffleRequest = request) else item(track)
         }
+        controller.setMediaItems(items, start, 0)
+        if (controller.repeatMode == Player.REPEAT_MODE_ONE) controller.repeatMode = Player.REPEAT_MODE_OFF
+        controller.shuffleModeEnabled = true
+        controller.prepare()
+        controller.play()
     }
 
     override fun append(track: Track) {
