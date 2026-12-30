@@ -226,7 +226,7 @@ data class PlaylistDownloadProgress(
 fun downloadKey(track: Track): String = "${track.provider}:${track.id}"
 fun Track.isDownloadedLocal(): Boolean = provider == "Device" && id.startsWith("file://")
 
-/** Persisted availability is a hint, never authority. Neither remote provider grants offline storage. */
+/** Technical eligibility only. The user must separately confirm permission before starting a download. */
 fun Track.canDownloadOffline(source: MusicProvider): Boolean =
     availability == Availability.Stream && provider == source.name && Capability.Download in source.capabilities
 

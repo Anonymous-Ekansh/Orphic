@@ -221,6 +221,7 @@ fun Orphic(
     var showListenBrainz by rememberSaveable { mutableStateOf(false) }
     var replay by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var pendingDownload by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var options by remember { mutableStateOf<Track?>(null) }
     var origin by remember { mutableStateOf<Pair<Playlist, Int>?>(null) }
     val screens = rememberSaveableStateHolder()
@@ -239,8 +240,8 @@ fun Orphic(
             },
             downloadStates = downloadStates,
             playlistDownloads = playlistDownloads,
-            downloadTrack = onDownloadTrack,
-            downloadPlaylist = onDownloadPlaylist,
+            downloadTrack = { track -> pendingDownload = track.title to { onDownloadTrack(track) } },
+            downloadPlaylist = { playlist -> pendingDownload = playlist.name to { onDownloadPlaylist(playlist) } },
             removeDownload = onRemoveDownload,
             clearDownloadError = onClearDownloadError,
             defaultLyricsLanguage = defaultLyricsLanguage,
@@ -310,6 +311,20 @@ fun Orphic(
             if (listener == null) {
                 ListenerWelcome(countAvailable, savingListener, listenerError, saveListener)
                 return@CompositionLocalProvider
+            }
+            pendingDownload?.let { (title, save) ->
+                AlertDialog(
+                    onDismissRequest = { pendingDownload = null },
+                    containerColor = p.sheetBg,
+                    title = { Text("Save “$title” offline?", color = p.ink) },
+                    text = { Text("Only save tracks you have permission to download from the provider and rights holder. Streaming access alone doesn’t grant download permission.", color = p.sub) },
+                    confirmButton = {
+                        TextButton(onClick = { pendingDownload = null; save() }) {
+                            Text("I have permission", color = p.limeInk)
+                        }
+                    },
+                    dismissButton = { TextButton(onClick = { pendingDownload = null }) { Text("Cancel", color = p.sub) } },
+                )
             }
             if (pendingBackupTitle != null && pendingBackupSummary != null) {
                 AlertDialog(

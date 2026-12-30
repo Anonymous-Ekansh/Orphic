@@ -3,12 +3,12 @@
 The playback service owns network recovery, queue checkpoints and the sleep timer.
 Queue restoration starts paused. The cursor commits one of two queue files, so a failed replacement leaves the old revision readable. Invalid rows and missing owned files are omitted on restore. If the selected row disappeared, restoration selects the next surviving row in play order at zero. A revoked content URI may still fail at open.
 Connection failures allow at most two service retries per minute for the current item. A verified expired URL or changed rendition can trigger one time-based recovery. Refusals stay terminal. Local copies have the local startup threshold and network preloading backs off after rebuffering. Pause History disables checkpoints and removes the saved queue.
-Playlist shuffle starts at the front of a random permutation of playable occurrences. It preserves the original playlist. Download planning runs off the UI thread and counts duplicate provider IDs once. The current streaming providers do not grant new downloads.
+Playlist shuffle starts at the front of a random permutation of playable occurrences. It preserves the original playlist. Download planning runs off the UI thread and counts duplicate provider IDs once. YouTube downloads require explicit confirmation of permission. Persistent caching is separately opt-in. Spotify listings remain metadata only.
 Only exact provider IDs can use completed downloads. Provider playback and disk cache permissions remain separate.
 
 The release targets for startup time, playback success, crash rate and background requests still require device testing.
 
-Sound settings follow the Android output. Profiles remain local to the installation and are separate from library backups.
+On Android 14 or later a matching USB mixer preference is requested only with flat processing and a compatible output format. This does not certify end-to-end fidelity. Sound settings follow the Android output. Profiles remain local to the installation and are separate from library backups.
 Import headphone corrections from an AutoEq ParametricEQ text file with a preamp and up to ten peak or shelf filters.
 The processor supports mono and stereo PCM16. Normalization prefers source loudness, then ReplayGain track tags. Untagged audio uses a gated, attenuation-only stereo RMS estimate. This is neither an integrated LUFS reading nor a guarantee of uniform song loudness. EQ boosts use linked sample limiting. Imported headphone curves can be recalled on other outputs without changing balance, Bluetooth resume, mono or crossfade.
 Crossfade is off by default. Compatible tracks use Media3 gapless playback. Overlap requires a ready second decoder and is disabled for video, repeat-one and end-of-track sleep.
@@ -37,4 +37,4 @@ Radio checks up to four pages within eight seconds when a full fresh batch is un
 
 # Lyrics translation
 
-Translation requires a local opt-in and a visible lyrics view in the foreground. Requests are bounded and cancelled when the view closes. Translation uses a Google web endpoint with no availability guarantee. Provider failures preserve the original lines and timing. Clearing the cache also invalidates pending writes.
+LyricsPlus and lyrics.ovh back up LRCLIB when no usable match is available. Translation requires a local opt-in and a visible lyrics view in the foreground. Requests are bounded and cancelled when the view closes. Translation uses a Google web endpoint with no availability guarantee. Provider failures preserve the original lines and timing. Clearing the cache also invalidates pending writes.

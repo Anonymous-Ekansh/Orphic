@@ -61,7 +61,7 @@ class PlaybackService : MediaLibraryService() {
     }
     private fun getStreamMeta(key: String): ResolvedStream? = synchronized(streamMeta) { streamMeta[key] }
     @Volatile private var normalizeLoudness: Boolean = false
-    @Volatile private var mediaCacheEnabled: Boolean = true
+    @Volatile private var mediaCacheEnabled: Boolean = false
     private lateinit var fade: Crossfade
     private lateinit var bluetooth: BluetoothResume
     private val widgetHandler = Handler(Looper.getMainLooper())
@@ -108,8 +108,12 @@ class PlaybackService : MediaLibraryService() {
                     if (spec.position != 0L && (wasLocal || (previous != null &&
                             (previous.itag != stream.itag || previous.mimeType != stream.mimeType ||
                                 previous.bitrateBps != stream.bitrateBps)))) throw RenditionChanged()
+                    val remote = Uri.parse(stream.url)
+                    // Keep signed URLs out of the cache index and separate encoder revisions.
+                    val revision = remote.getQueryParameter("lmt")?.toLongOrNull() ?: stream.expiresAtMs
                     spec.buildUpon()
-                        .setUri(Uri.parse(stream.url))
+                        .setKey(listOf(key, stream.itag, stream.bitrateBps, revision).joinToString(":"))
+                        .setUri(remote)
                         .setHttpRequestHeaders(stream.headers)
                         .build()
                 }
@@ -323,7 +327,7 @@ class PlaybackService : MediaLibraryService() {
                 publishSignal(player)
                 Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             } else if (own(controller) && customCommand.customAction == CMD_CACHE_ENABLED) {
-                mediaCacheEnabled = args.getBoolean(ARG_ENABLED, true)
+                mediaCacheEnabled = args.getBoolean(ARG_ENABLED, false)
                 Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             } else {
                 super.onCustomCommand(session, controller, customCommand, args)
@@ -343,7 +347,7 @@ class PlaybackService : MediaLibraryService() {
             app.pauseHistory.value = saved.pauseHistory
             app.sound.legacy(saved)
             youtube.audioQuality = saved.audioQuality
-            mediaCacheEnabled = saved.mediaCacheEnabled
+            mediaCacheEnabled = saved.mediaCacheEnabled && saved.cachePermissionConfirmed
             normalizeLoudness = saved.loudnessNormalization
             player.skipSilenceEnabled = saved.skipSilence
             player.playbackParameters = PlaybackParameters(saved.playbackSpeed.coerceIn(.5f, 2.5f),

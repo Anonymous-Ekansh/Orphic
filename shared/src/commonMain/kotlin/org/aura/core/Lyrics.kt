@@ -6,6 +6,7 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
@@ -22,7 +23,7 @@ interface LyricsCache {
 }
 
 object LrcParser {
-    private val stamp = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?]")
+    private val stamp = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
 
     fun parse(lrc: String): List<LyricLine> {
         val timed = mutableListOf<Pair<Long, String>>()
@@ -140,24 +141,87 @@ class LyricsClient(
     private suspend fun fetch(track: Track): Lyrics? {
         val title = cleanTitle(track.title)
         val artist = cleanArtist(track.artist.name)
+        if (title.isBlank()) return null
         val candidates = mutableListOf<LyricCandidate>()
-        candidates += search(title, artist)
-        if (candidates.none { it.usable && !it.synced.isNullOrBlank() }) {
-            candidates += search(track.title.trim(), artist)
+        withTimeoutOrNull(6_000) {
+            try {
+                candidates += search(title, artist)
+                if (title != track.title.trim() && candidates.none { it.usable && !it.synced.isNullOrBlank() }) {
+                    candidates += search(track.title.trim(), artist)
+                }
+                if (candidates.none { it.usable }) {
+                    candidates += query("q" to listOf(title, artist).filter(String::isNotBlank).joinToString(" "))
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // Keep earlier results and continue to the next source.
+            }
         }
-        if (candidates.none { it.usable }) {
-            candidates += query("q" to listOfNotNull(title, artist).filter(String::isNotBlank).joinToString(" "))
+        val best = pickLyrics(candidates, track.durationMs, title, artist)
+        if (best != null) {
+            if (best.instrumental && best.synced.isNullOrBlank() && best.plain.isNullOrBlank()) {
+                return Lyrics(listOf(LyricLine(null, "Instrumental")), synced = false, plain = "Instrumental")
+            }
+            val synced = best.synced?.takeIf { it.isNotBlank() }
+            if (synced != null) {
+                val lines = LrcParser.parse(synced)
+                if (lines.isNotEmpty()) return Lyrics(lines, synced = true, plain = best.plain.orEmpty())
+            }
+            val plain = best.plain?.takeIf { it.isNotBlank() }
+            if (plain != null) return Lyrics(plain.lines().map { LyricLine(null, it) }, synced = false, plain = plain)
         }
-        val best = pickLyrics(candidates, track.durationMs, title, artist) ?: return null
-        if (best.instrumental && best.synced.isNullOrBlank() && best.plain.isNullOrBlank()) {
-            return Lyrics(listOf(LyricLine(null, "Instrumental")), synced = false, plain = "Instrumental")
+        return withTimeoutOrNull(4_000) { fetchLyricsPlus(title, artist, track.durationMs) }
+            ?: withTimeoutOrNull(4_000) { fetchLyricsOvh(title, artist) }
+    }
+
+    private inline fun <T> attempt(block: () -> T): T? = try {
+        block()
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) { null }
+
+    private suspend fun fetchLyricsPlus(title: String, artist: String, durationMs: Long): Lyrics? {
+        if (title.isBlank()) return null
+        val response = attempt {
+            client.get("https://lyricsplus.binimum.org/v2/lyrics/get") {
+                parameter("title", title)
+                if (artist.isNotBlank()) parameter("artist", artist)
+                if (durationMs > 0L) parameter("duration", (durationMs / 1000L).toString())
+                header(HttpHeaders.UserAgent, "Orphic/0.7 (Android music player)")
+                timeout { connectTimeoutMillis = 5_000; requestTimeoutMillis = 8_000 }
+            }
+        } ?: return null
+        if (response.status.value != 200) return null
+        val root = attempt { Json.parseToJsonElement(response.bodyAsText()).jsonObject } ?: return null
+        val rows = root["lyrics"] as? JsonArray ?: return null
+        val lines = rows.mapNotNull { el ->
+            val obj = el as? JsonObject ?: return@mapNotNull null
+            val text = (obj["text"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (text.isEmpty()) return@mapNotNull null
+            val time = (obj["time"] as? JsonPrimitive)?.longOrNull
+            LyricLine(time, text)
         }
-        val synced = best.synced?.takeIf { it.isNotBlank() }
-        if (synced != null) {
-            val lines = LrcParser.parse(synced)
-            if (lines.isNotEmpty()) return Lyrics(lines, synced = true, plain = best.plain.orEmpty())
-        }
-        val plain = best.plain?.takeIf { it.isNotBlank() } ?: return null
+        if (lines.isEmpty()) return null
+        val plain = lines.joinToString("\n") { it.text }
+        val synced = lines.all { it.timeMs != null && it.timeMs >= 0L &&
+            (durationMs <= 0L || it.timeMs <= durationMs + 5000) } && lines.map { it.timeMs }.distinct().size > 1
+        val ordered = if (synced) lines.sortedBy { it.timeMs } else lines.map { it.copy(timeMs = null) }
+        return Lyrics(ordered, synced = synced, plain = plain)
+    }
+
+    private suspend fun fetchLyricsOvh(title: String, artist: String): Lyrics? {
+        if (title.isBlank() || artist.isBlank()) return null
+        val response = attempt {
+            client.get("https://api.lyrics.ovh/v1/${artist.encodeURLPathPart()}/${title.encodeURLPathPart()}") {
+                header(HttpHeaders.UserAgent, "Orphic/0.7 (Android music player)")
+                timeout { connectTimeoutMillis = 5_000; requestTimeoutMillis = 8_000 }
+            }
+        } ?: return null
+        if (response.status.value != 200) return null
+        val plain = attempt {
+            (Json.parseToJsonElement(response.bodyAsText()).jsonObject["lyrics"] as? JsonPrimitive)?.contentOrNull
+        }?.trim()?.takeIf { it.isNotBlank() } ?: return null
         return Lyrics(plain.lines().map { LyricLine(null, it) }, synced = false, plain = plain)
     }
 
@@ -177,7 +241,7 @@ class LyricsClient(
         }
         if (response.status.value != 200) return emptyList()
         val body = response.bodyAsText()
-        val rows = runCatching { Json.parseToJsonElement(body).jsonArray }.getOrNull() ?: return emptyList()
+        val rows = attempt { Json.parseToJsonElement(body).jsonArray } ?: return emptyList()
         return rows.mapNotNull { row ->
             val item = row as? JsonObject ?: return@mapNotNull null
             fun text(key: String) = (item[key] as? JsonPrimitive)?.contentOrNull

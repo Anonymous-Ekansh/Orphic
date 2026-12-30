@@ -2220,8 +2220,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (updated.eqEnabled != previous.eqEnabled || updated.eqBands != previous.eqBands || updated.bassBoost != previous.bassBoost) {
             applicationState.sound.legacy(updated)
         }
-        if (updated.mediaCacheEnabled != previous.mediaCacheEnabled) {
-            engine.setMediaCacheEnabled(updated.mediaCacheEnabled)
+        if (updated.mediaCacheEnabled != previous.mediaCacheEnabled ||
+            updated.cachePermissionConfirmed != previous.cachePermissionConfirmed) {
+            engine.setMediaCacheEnabled(updated.mediaCacheEnabled && updated.cachePermissionConfirmed)
         }
     }
 
@@ -2287,7 +2288,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun confirmRestoreBackup(preview: BackupPreview, expected: Listening) {
         if (!pendingBackup.compareAndSet(preview, null)) return
         // An imported preference must never enable submissions with this device’s credentials.
-        val restored = preview.library.copy(listenBrainzEnabled = expected.listenBrainzEnabled)
+        val restored = preview.library.copy(listenBrainzEnabled = expected.listenBrainzEnabled,
+            cachePermissionConfirmed = expected.cachePermissionConfirmed)
         change(
             edit = { if (it == expected) restored else throw StaleLibrary() },
             onSaved = {
@@ -2342,7 +2344,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     engine.setSkipSilence(loaded.skipSilence)
                     engine.setLoudnessNormalization(loaded.loudnessNormalization)
                     applicationState.sound.legacy(loaded)
-                    engine.setMediaCacheEnabled(loaded.mediaCacheEnabled)
+                    engine.setMediaCacheEnabled(loaded.mediaCacheEnabled && loaded.cachePermissionConfirmed)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {

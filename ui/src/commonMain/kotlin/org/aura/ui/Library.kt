@@ -340,7 +340,18 @@ internal fun displayLicense(raw: String?): String? {
                                 a.removeDownload(track)
                                 close()
                             })
-                            is DownloadState.Failed, DownloadState.Idle -> Unit
+                            is DownloadState.Failed -> if (track.provider == "YouTube") {
+                                add(Triple(Glyph.Download, "Retry offline download") {
+                                    a.downloadTrack(track)
+                                    close()
+                                })
+                            }
+                            DownloadState.Idle -> if (track.provider == "YouTube") {
+                                add(Triple(Glyph.Download, "Download for offline") {
+                                    a.downloadTrack(track)
+                                    close()
+                                })
+                            }
                         }
                     }
                     if (track.availability == Availability.Stream && origin == null) {
@@ -1740,6 +1751,14 @@ private class QueuePreview(tracks: List<Track>) {
                         value = if (listenBrainzUser != null) (if (s.listenBrainzEnabled) "On" else "Paused") else "Off",
                         pos = SegmentPos.Middle,
                         onClick = openListenBrainz,
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Download,
+                        title = "Cache streamed audio",
+                        subtitle = "Use up to 256 MB. Enable only for streams you have permission to store.",
+                        checked = s.mediaCacheEnabled && s.cachePermissionConfirmed,
+                        pos = SegmentPos.Middle,
+                        onChange = { value -> a.change { it.copy(mediaCacheEnabled = value, cachePermissionConfirmed = value) } },
                     )
                     SettingsValueRow(
                         icon = Glyph.Trash,

@@ -50,9 +50,9 @@ class AuraApp : Application() {
     @OptIn(UnstableApi::class)
     fun clearMediaCache() {
         synchronized(cacheLock) {
-            runCatching { cachedMediaCache?.release() }
-            cachedMediaCache = null
-            runCatching { cacheDir.resolve("media_cache").deleteRecursively() }
+            val cache = cachedMediaCache
+            if (cache == null) runCatching { cacheDir.resolve("media_cache").deleteRecursively() }
+            else cache.keys.toList().forEach { key -> runCatching { cache.removeResource(key) } }
         }
     }
     private val logLock = Any()

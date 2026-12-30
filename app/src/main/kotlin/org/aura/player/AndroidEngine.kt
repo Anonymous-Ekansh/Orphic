@@ -30,7 +30,7 @@ class AndroidEngine(
     private var desiredSkipSilence: Boolean = false
     private var desiredLoudnessNorm: Boolean = false
     private val app = context.applicationContext as AuraApp
-    private var desiredCacheEnabled: Boolean = true
+    private var desiredCacheEnabled: Boolean = false
     private var desiredVideoMode: Boolean = false
     private var connection: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private var closed = false
