@@ -337,6 +337,8 @@ class MainActivity : ComponentActivity() {
                 lyricsTranslating = lyricsTranslating,
                 onRetryLyricsTranslation = model::retryLyricsTranslation,
                 defaultLyricsLanguage = defaultLyricsLanguage,
+                chooseTranslation = model::chooseTranslation,
+                showTranslation = model::showTranslation,
             )
             // One-shot launch intro honors explicit Off / OS animator scale == 0,
             // while still playing cleanly when Battery Saver is enabled.
@@ -554,6 +556,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun enterForeground() {
         if (foreground) return
         foreground = true
+        translationForeground.value = true
         if (sessionSeed != null) updateSession()
         if (profileReady.value) {
             countVisit()
@@ -566,6 +569,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun leaveForeground() {
         foreground = false
+        translationForeground.value = false
         sessionJob?.cancel()
     }
 
@@ -1089,6 +1093,20 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val lyricsTranslation = MutableStateFlow<LyricsTranslationResult?>(null)
     val lyricsTranslating = MutableStateFlow(false)
     private val lyricsTranslationAttempt = MutableStateFlow(0)
+    private val translationForeground = MutableStateFlow(false)
+    private val translationVisible = MutableStateFlow(false)
+    // Consent is local to this installation. A restored language alone never enables uploads.
+    private val translationPrefs = app.getSharedPreferences("translation_consent", Context.MODE_PRIVATE)
+    private val allowedTarget = MutableStateFlow(translationPrefs.getString("language", null))
+
+    fun showTranslation(visible: Boolean) { translationVisible.value = visible }
+
+    fun chooseTranslation(language: String?) {
+        change(edit = { it.copy(lyricsTranslationLanguage = language) }, onSaved = {
+            translationPrefs.edit().putString("language", language).apply()
+            allowedTarget.value = language
+        })
+    }
     val related = MutableStateFlow<List<Track>>(emptyList())
     private var loading: Job? = null
     private var lyricJob: Job? = null
@@ -2068,9 +2086,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun clearLyricsCache() {
         viewModelScope.launch(Dispatchers.IO) {
-            lyricsCache.clear()
-            lyricsTranslator.clearCache()
-            message.value = "Cleared lyrics and translation cache."
+            try {
+                lyricsCache.clear()
+                lyricsTranslator.clearCache()
+                message.value = "Cleared lyrics and translation cache."
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                message.value = "Couldn’t clear all cached lyrics. Please retry."
+            }
         }
     }
 
@@ -2474,6 +2498,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 .collect {
                     lyricJob?.cancel()
                     relatedJob?.cancel()
+                    lyricsTranslation.value = null
                     lyrics.value = null
                     related.value = emptyList()
                     lyricsLoading.value = false
@@ -2518,33 +2543,41 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     private fun observeLyricsTranslation() {
         viewModelScope.launch {
-            combine(
-                listening.map { it.lyricsTranslationLanguage }.distinctUntilChanged(),
-                lyrics,
-                lyricsTranslationAttempt,
-            ) { language, currentLyrics, attempt -> Triple(language, currentLyrics, attempt) }
-                .collectLatest { (language, currentLyrics, _) ->
-                    if (language == null || currentLyrics == null || currentLyrics.lines.isEmpty()) {
-                        lyricsTranslation.value = null
-                        lyricsTranslating.value = false
-                        return@collectLatest
-                    }
-                    val lineTexts = currentLyrics.lines.map { it.text }
+            val visible = combine(translationForeground, translationVisible) { active, requested ->
+                active && requested
+            }.distinctUntilChanged()
+            val target = combine(listening.map { it.lyricsTranslationLanguage }.distinctUntilChanged(),
+                allowedTarget) { language, grant -> language to (language == grant) }
+            combine(target, lyrics, visible, lyricsTranslationAttempt) { selected, lines, shown, attempt ->
+                Triple(selected, lines.takeIf { shown }, attempt)
+            }.collectLatest { (selected, currentLyrics, _) ->
+                val (language, approved) = selected
+                if (language == null || currentLyrics == null || currentLyrics.lines.isEmpty()) {
                     lyricsTranslation.value = null
-                    lyricsTranslating.value = true
-                    try {
-                        val result = withContext(Dispatchers.IO) {
-                            lyricsTranslator.translate(lineTexts, language)
-                        }
-                        lyricsTranslation.value = result
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        lyricsTranslation.value = LyricsTranslationResult.Unavailable
-                    } finally {
-                        if (coroutineContext.isActive) lyricsTranslating.value = false
-                    }
+                    lyricsTranslating.value = false
+                    return@collectLatest
                 }
+                if (!approved) {
+                    lyricsTranslation.value = LyricsTranslationResult.PermissionRequired
+                    lyricsTranslating.value = false
+                    return@collectLatest
+                }
+                val lineTexts = currentLyrics.lines.map { it.text }
+                lyricsTranslation.value = null
+                lyricsTranslating.value = true
+                try {
+                    val result = withContext(Dispatchers.IO) {
+                        lyricsTranslator.translate(lineTexts, language)
+                    }
+                    lyricsTranslation.value = result
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    lyricsTranslation.value = LyricsTranslationResult.Unavailable
+                } finally {
+                    if (coroutineContext.isActive) lyricsTranslating.value = false
+                }
+            }
         }
     }
 

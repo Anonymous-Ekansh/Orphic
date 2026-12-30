@@ -30,3 +30,7 @@ One recommended play has one terminal outcome. The play tracker can insert a row
 Radio prefers fresh tracks across the last 200 suggestions in memory. A thin pool can use one additional continuation page and then fall back to older picks. Recommendation play counters start on playback, including subsequent queued tracks. No device or listener study has established a retention or quality advantage.
 
 `SmartRecommendationEvalTest` is a deterministic offline evaluation on a fixed sample history. It ranks the same candidate pool with a generic cold snapshot and with the learned snapshot, passes the outcomes through the real outcome tracker and quality counters, and writes skip rate, completion rate and artist diversity to `shared/build/reports/recommendation-eval.txt`. Outcomes are simulated (liked tracks complete, off-taste tracks early-skip), so the numbers show ranking quality on that sample, not real-listener results.
+
+# Lyrics translation
+
+Translation requires a local opt-in and a visible lyrics view in the foreground. Requests are bounded and cancelled when the view closes. Translation uses a Google web endpoint with no availability guarantee. Provider failures preserve the original lines and timing. Clearing the cache also invalidates pending writes.

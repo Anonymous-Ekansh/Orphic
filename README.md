@@ -94,6 +94,8 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 
 ## Privacy
 
+- **Lyrics translation** is off by default. After you allow it on this device, viewing full or inline lyrics can send lyric text and the target language to Google Translate. Google also receives your IP address. Translations are cached locally. Select **Original only** to stop future requests, or clear the lyrics cache to remove saved translations. A restored language preference alone does not grant permission.
+
 - No ads, no required account, and no paid backend.
 - Names, nicknames, play events and ranking stay on your device. **Include me in listener counts** is optional and off by default, including on upgrades. Configured builds offer it during setup and under **Settings → Library & privacy**.
 - When enabled, Orphic signs in anonymously with Firebase and updates one Firestore record per anonymous ID on foreground visits. It sends the app version and a server timestamp. The required name field is always the literal “Listener”. No nickname, music data or search history is sent to Firebase. Turning it off stops new reports. It does not erase previous records or cancel a write already submitted. Pause history controls listening activity separately.

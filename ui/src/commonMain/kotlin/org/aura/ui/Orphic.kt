@@ -50,6 +50,8 @@ internal class Actions(
     val removeDownload: (Track) -> Unit = {},
     val clearDownloadError: (String) -> Unit = {},
     val defaultLyricsLanguage: String = "en",
+    val chooseTranslation: (String?) -> Unit = {},
+    val showTranslation: (Boolean) -> Unit = {},
     val options: (Track, Pair<Playlist, Int>?) -> Unit,
 )
 
@@ -182,6 +184,8 @@ fun Orphic(
     lyricsTranslating: Boolean = false,
     onRetryLyricsTranslation: () -> Unit = {},
     defaultLyricsLanguage: String = "en",
+    chooseTranslation: (String?) -> Unit = {},
+    showTranslation: (Boolean) -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var showForYou by rememberSaveable { mutableStateOf(false) }
@@ -201,7 +205,7 @@ fun Orphic(
     val screens = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard, downloadStates, onDownloadTrack, onRemoveDownload, defaultLyricsLanguage) {
+    val actions = remember(listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard, downloadStates, onDownloadTrack, onRemoveDownload, defaultLyricsLanguage, chooseTranslation, showTranslation) {
         Actions(
             listening, change, engine, sleepTimer, setSleepTimer,
             openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard,
@@ -213,6 +217,8 @@ fun Orphic(
             removeDownload = onRemoveDownload,
             clearDownloadError = onClearDownloadError,
             defaultLyricsLanguage = defaultLyricsLanguage,
+            chooseTranslation = chooseTranslation,
+            showTranslation = showTranslation,
         ) { track, from ->
             origin = from
             options = track

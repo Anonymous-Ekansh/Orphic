@@ -8,6 +8,8 @@ import io.ktor.http.*
 import io.ktor.http.content.OutgoingContent
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.*
 import java.net.URLDecoder
 import java.nio.file.Files
@@ -60,7 +62,7 @@ class LyricsTranslationTest {
 
     @Test fun translatesBatchesPreservesTimestampsAndUsesMemoryAndDiskCache() = runBlocking {
         val calls = AtomicInteger()
-        val requests = mutableListOf<String>()
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String>())
         val engine = MockEngine { request ->
             calls.incrementAndGet()
             val form = formBody(request)
@@ -337,5 +339,42 @@ class LyricsTranslationTest {
         assertEquals("Chinese (Traditional)", LyricsTranslationLanguages.find("zh-Hant")?.name)
         assertEquals("Hindi", LyricsTranslationLanguages.find("HI")?.name)
         assertEquals("Translate", LyricsTranslationLanguages.label(null))
+    }
+
+    @Test fun clearingDuringAnInFlightRequestCannotRepopulateTheCache() = runBlocking<Unit> {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val client = HttpClient(MockEngine {
+            calls.incrementAndGet()
+            started.complete(Unit)
+            release.await()
+            respond(googleResponse("Bonjour"), HttpStatusCode.OK, jsonHeaders())
+        }) { install(HttpTimeout) }
+        try {
+            val translator = LyricsTranslator(client)
+            val inFlight = async { translator.translate(listOf("Hello"), "fr") }
+            kotlinx.coroutines.withTimeout(5_000L) { started.await() }
+            translator.clearCache()
+            release.complete(Unit)
+            inFlight.await()
+            assertIs<LyricsTranslationResult.Translated>(translator.translate(listOf("Hello"), "fr"))
+            assertEquals(2, calls.get())
+        } finally { client.close() }
+    }
+
+    @Test fun rejectOversizedLinesAndBoundMalformedBatchFallback() = runBlocking<Unit> {
+        val calls = AtomicInteger()
+        val client = HttpClient(MockEngine {
+            calls.incrementAndGet()
+            respond(googleResponse("broken markers"), HttpStatusCode.OK, jsonHeaders())
+        }) { install(HttpTimeout) }
+        try {
+            val translator = LyricsTranslator(client)
+            assertEquals(LyricsTranslationResult.Unavailable, translator.translate(listOf("a".repeat(3501)), "hi"))
+            assertEquals(0, calls.get())
+            assertEquals(LyricsTranslationResult.Unavailable, translator.translate(List(40) { "Line $it" }, "hi"))
+            assertEquals(1, calls.get())
+        } finally { client.close() }
     }
 }

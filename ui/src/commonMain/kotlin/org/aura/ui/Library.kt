@@ -1362,7 +1362,7 @@ private class QueuePreview(tracks: List<Track>) {
         LyricsLanguageSheet(
             current = s.lyricsTranslationLanguage,
             defaultLanguage = a.defaultLyricsLanguage,
-            onSelect = { code -> a.change { it.copy(lyricsTranslationLanguage = code) } },
+            onSelect = a.chooseTranslation,
             onDismiss = { pickLyricsTranslation = false },
         )
     }
@@ -1471,7 +1471,7 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsValueRow(
                         icon = Glyph.Lyrics,
                         title = "Translate lyrics",
-                        subtitle = "Show translated lines under the original.",
+                        subtitle = "Translate with Google when lyrics are visible.",
                         value = lyricsTranslationLanguageLabel(s.lyricsTranslationLanguage),
                         pos = SegmentPos.Middle,
                         onClick = { pickLyricsTranslation = true },

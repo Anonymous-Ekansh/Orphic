@@ -21,10 +21,10 @@ class LyricsTranslationDiskCache(
     private fun loadLocked(): LinkedHashMap<String, CachedLyricsTranslation> {
         entries?.let { return it }
         val loaded = LinkedHashMap<String, CachedLyricsTranslation>()
-        if (file.exists()) {
+        if (file.isFile && file.length() <= maxBytes) {
             runCatching {
                 json.decodeFromString<Map<String, CachedLyricsTranslation>>(file.readText()).forEach { (key, value) ->
-                    if (value.version == LYRICS_TRANSLATION_CACHE_VERSION && key.matches(HASH_PATTERN)) {
+                    if (loaded.size < maxEntries && value.version == LYRICS_TRANSLATION_CACHE_VERSION && key.matches(HASH_PATTERN)) {
                         loaded[key] = value
                     }
                 }
@@ -63,8 +63,7 @@ class LyricsTranslationDiskCache(
 
     override fun clear() = synchronized(lock) {
         entries = LinkedHashMap()
-        runCatching { file.delete() }
-        Unit
+        check(!file.exists() || file.delete())
     }
 
     fun count(): Int = synchronized(lock) { loadLocked().size }

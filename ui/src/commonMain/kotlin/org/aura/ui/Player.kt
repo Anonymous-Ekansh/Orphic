@@ -568,6 +568,11 @@ private fun TwinHarmonicBar(
     val s = actions.saved
     val fontScale = LocalDensity.current.fontScale
     var showLyrics by rememberSaveable { mutableStateOf(false) }
+    val showTranslation = (showLyrics || s.inlineLyrics) && !fullscreenVideo
+    DisposableEffect(showTranslation) {
+        actions.showTranslation(showTranslation)
+        onDispose { actions.showTranslation(false) }
+    }
     val latestStage by rememberUpdatedState(videoStage)
     val sharedStage = remember { movableContentOf { latestStage() } }
     var tools by remember { mutableStateOf(false) }
@@ -662,7 +667,7 @@ private fun TwinHarmonicBar(
         LyricsLanguageSheet(
             current = s.lyricsTranslationLanguage,
             defaultLanguage = actions.defaultLyricsLanguage,
-            onSelect = { code -> actions.change { it.copy(lyricsTranslationLanguage = code) } },
+            onSelect = actions.chooseTranslation,
             onDismiss = { pickLyricsTranslation = false },
         )
     }

@@ -11,6 +11,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
@@ -143,6 +148,7 @@ sealed interface LyricsTranslationResult {
     ) : LyricsTranslationResult
 
     data class SameLanguage(val language: String) : LyricsTranslationResult
+    data object PermissionRequired : LyricsTranslationResult
     data object Unavailable : LyricsTranslationResult
 }
 
@@ -165,11 +171,16 @@ class LyricsTranslator(
     private data class RawAnswer(val text: String, val sourceLanguage: String)
 
     private val memoryLock = Mutex()
+    private val requests = Semaphore(MAX_PARALLEL_REQUESTS)
+    private var generation = 0L
     private val memory = linkedMapOf<String, CachedLyricsTranslation>()
 
     suspend fun translate(lines: List<String>, targetLanguage: String): LyricsTranslationResult {
         val target = targetLanguage.trim()
-        if (!validTarget(target) || lines.isEmpty()) return LyricsTranslationResult.Unavailable
+        if (!validTarget(target) || lines.isEmpty() || lines.size > 1500 ||
+            lines.any { it.length > MAX_BATCH_CHARS || '\u0000' in it } ||
+            lines.sumOf { it.length } > 64_000) return LyricsTranslationResult.Unavailable
+        val before = memoryLock.withLock { generation }
         val slots = buildList {
             lines.forEachIndexed { index, text ->
                 if (text.isNotBlank() && text.any { it.isLetterOrDigit() }) {
@@ -183,7 +194,10 @@ class LyricsTranslator(
         }
 
         val key = cacheKey(target, lines)
-        val cached = memoryGet(key) ?: diskGet(key)?.also { memoryPut(key, it) }
+        val cached = memoryLock.withLock {
+            val hit = memory.remove(key) ?: diskGet(key)
+            hit?.also { remember(key, it) }
+        }
         if (cached != null &&
             cached.version == LYRICS_TRANSLATION_CACHE_VERSION &&
             cached.targetLanguage.equals(target, ignoreCase = true)
@@ -200,18 +214,20 @@ class LyricsTranslator(
         }
 
         val batches = batches(slots)
-        val answers = coroutineScope {
-            batches.chunked(MAX_PARALLEL_REQUESTS).flatMap { group ->
-                group.map { batch -> async { requestBatch(batch, target) } }.awaitAll()
+        val complete = withTimeoutOrNull(30_000L) {
+            val results = mutableListOf<BatchAnswer>()
+            for (group in batches.chunked(MAX_PARALLEL_REQUESTS)) {
+                val answers = group.map { batch -> async { requestBatch(batch, target) } }.awaitAll()
+                if (answers.any { it == null }) return@withTimeoutOrNull null
+                results += answers.filterNotNull()
             }
-        }
-        if (answers.any { it == null }) return LyricsTranslationResult.Unavailable
-        val complete = answers.filterNotNull()
+            results
+        } ?: return LyricsTranslationResult.Unavailable
         val source = dominantSource(complete) ?: return LyricsTranslationResult.Unavailable
 
         if (sameLanguage(source, target)) {
             store(
-                key,
+                before, key,
                 CachedLyricsTranslation(
                     sourceLanguage = source,
                     targetLanguage = target,
@@ -233,7 +249,7 @@ class LyricsTranslator(
             targetLanguage = target,
             lines = output,
         )
-        store(key, record)
+        store(before, key, record)
         return LyricsTranslationResult.Translated(
             lines = output,
             sourceLanguage = source,
@@ -243,8 +259,11 @@ class LyricsTranslator(
     }
 
     suspend fun clearCache() {
-        memoryLock.withLock { memory.clear() }
-        runCatching { diskCache?.clear() }
+        memoryLock.withLock {
+            generation++
+            memory.clear()
+            diskCache?.clear()
+        }
     }
 
     private fun validTarget(target: String): Boolean =
@@ -287,12 +306,18 @@ class LyricsTranslator(
     private suspend fun requestBatch(batch: Batch, target: String): BatchAnswer? {
         val answer = requestText(batch.payload, target) ?: return null
         val parts = splitTranslatedMarkers(answer.text)
-        if (parts.size == batch.slots.size && parts.none { it.isBlank() }) {
+        val ordered = MARKER_REGEX.findAll(answer.text).map {
+            it.value.drop(1).dropLast(1).trim().toIntOrNull()
+        }.toList()
+        if (parts.size == batch.slots.size && parts.none { it.isBlank() } &&
+            ordered == (1 until batch.slots.size).toList()) {
             return BatchAnswer(parts, answer.sourceLanguage, batch.payload.length)
         }
 
         // The delimiters were lost or changed. Translate each line separately
         // instead of guessing how the returned text maps to timestamps.
+        // Never fan a malformed long response out into dozens of individual uploads.
+        if (batch.slots.size !in 2..8) return null
         val single = coroutineScope {
             batch.slots.chunked(MAX_PARALLEL_REQUESTS).flatMap { group ->
                 group.map { slot ->
@@ -311,7 +336,10 @@ class LyricsTranslator(
         return BatchAnswer(complete.flatMap { it.translations }, source, batch.payload.length)
     }
 
-    private suspend fun requestText(text: String, target: String): RawAnswer? {
+    private suspend fun requestText(text: String, target: String): RawAnswer? =
+        requests.withPermit { sendRequest(text, target) }
+
+    private suspend fun sendRequest(text: String, target: String): RawAnswer? {
         val form = Parameters.build {
             append("client", "dict-chrome-ex")
             append("sl", "auto")
@@ -342,6 +370,7 @@ class LyricsTranslator(
         } catch (_: Exception) {
             return null
         }
+        if (body.length > 256_000) return null
         return parseResponse(body)
     }
 
@@ -350,12 +379,14 @@ class LyricsTranslator(
         val segments = root.getOrNull(0) as? JsonArray ?: return@runCatching null
         val translated = buildString {
             for (segment in segments) {
-                val row = segment as? JsonArray ?: continue
-                append((row.getOrNull(0) as? JsonPrimitive)?.contentOrNull.orEmpty())
+                val row = segment as? JsonArray ?: return@runCatching null
+                val part = row.getOrNull(0) as? JsonPrimitive ?: return@runCatching null
+                if (!part.isString) return@runCatching null
+                append(part.content)
             }
         }
         val source = (root.getOrNull(2) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
-        if (source.isBlank()) null else RawAnswer(translated, source)
+        if (!validTarget(source) || translated.isBlank()) null else RawAnswer(translated, source)
     }.getOrNull()
 
     private fun dominantSource(answers: List<BatchAnswer>): String? =
@@ -393,11 +424,7 @@ class LyricsTranslator(
         return a.isNotBlank() && a == b
     }
 
-    private suspend fun memoryGet(key: String): CachedLyricsTranslation? = memoryLock.withLock {
-        memory.remove(key)?.also { memory[key] = it }
-    }
-
-    private suspend fun memoryPut(key: String, value: CachedLyricsTranslation) = memoryLock.withLock {
+    private fun remember(key: String, value: CachedLyricsTranslation) {
         memory.remove(key)
         memory[key] = value
         while (memory.size > MEMORY_ENTRIES) {
@@ -409,9 +436,13 @@ class LyricsTranslator(
     private fun diskGet(key: String): CachedLyricsTranslation? =
         runCatching { diskCache?.get(key) }.getOrNull()
 
-    private suspend fun store(key: String, value: CachedLyricsTranslation) {
-        memoryPut(key, value)
-        runCatching { diskCache?.put(key, value) }
+    private suspend fun store(before: Long, key: String, value: CachedLyricsTranslation) {
+        memoryLock.withLock {
+            currentCoroutineContext().ensureActive()
+            if (generation != before) return
+            remember(key, value)
+            runCatching { diskCache?.put(key, value) }
+        }
     }
 
     companion object {

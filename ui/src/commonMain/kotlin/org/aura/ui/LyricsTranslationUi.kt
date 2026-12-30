@@ -33,6 +33,7 @@ internal fun lyricsTranslationStatus(
     translation: LyricsTranslationResult?,
 ): String? = when {
     language == null -> null
+    translation is LyricsTranslationResult.PermissionRequired -> "Select a language to allow online translation on this device."
     translating -> "Translating lyrics…"
     translation is LyricsTranslationResult.SameLanguage ->
         "Lyrics are already in " +
@@ -127,6 +128,17 @@ internal fun LyricsLanguageSheet(
 ) {
     val p = O
     var query by remember { mutableStateOf("") }
+    var pending by remember { mutableStateOf<String?>(null) }
+    pending?.let { code ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Heading("Translate into " + LyricsTranslationLanguages.label(code) + "?", 21) },
+            text = { Text("When you view lyrics, including inline lyrics, Orphic sends the words and target language to Google Translate. Translations are cached on this device. Choose Original only to stop.") },
+            containerColor = p.sheetBg,
+            dismissButton = { TextButton({ pending = null }) { Text("Cancel") } },
+            confirmButton = { TextButton({ pending = null; onSelect(code); onDismiss() }) { Text("Allow translation") } },
+        )
+    }
     val languages = remember(defaultLanguage) {
         val all = LyricsTranslationLanguages.all
         val preferred = all.firstOrNull { it.code.equals(defaultLanguage, ignoreCase = true) }
@@ -161,7 +173,7 @@ internal fun LyricsLanguageSheet(
             Column(Modifier.fillMaxWidth().padding(horizontal = Gut).padding(bottom = 26.dp)) {
                 Heading("Translate lyrics", 22, Modifier.padding(top = 10.dp, bottom = 4.dp))
                 Text(
-                    "Choose a language. Translated lines appear under the original.",
+                    "Online translation uses Google Translate. Saved translations work offline.",
                     color = p.sub,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
@@ -209,7 +221,7 @@ internal fun LyricsLanguageSheet(
                             subtitle = language.nativeName.takeIf { !it.equals(language.name, ignoreCase = true) },
                             selected = current != null && language.code.equals(current, ignoreCase = true),
                             pos = pos,
-                            onClick = { onSelect(language.code); onDismiss() },
+                            onClick = { pending = language.code },
                         )
                     }
                     if (filtered.isEmpty()) {
