@@ -120,7 +120,7 @@ private fun contrastRatio(a: Color, b: Color): Double {
     return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 }
 
-private fun pickOnAccent(accent: Color): Color =
+internal fun pickOnAccent(accent: Color): Color =
     if (contrastRatio(accent, OnLime) >= contrastRatio(accent, Color.White)) OnLime else Color(0xFFFAFAFA)
 
 private fun ensureReadableAccent(accent: Color, bg: Color, dark: Boolean): Color {

@@ -19,6 +19,11 @@ enum class AccentPreset(val label: String, val argb: Long) {
     Amber("Solar Amber", 0xFFFFC84BL),
     Rose("Neon Rose", 0xFFFF66A8L),
     Mint("Sea Mint", 0xFF45E8B3L),
+    Red("Cherry Red", 0xFFFF455DL),
+    Blue("Cobalt Blue", 0xFF5083FFL),
+    Yellow("Lemon Yellow", 0xFFFFE549L),
+    Green("Emerald", 0xFF16C881L),
+    Orange("Tangerine", 0xFFFF8A32L),
 }
 
 /** Validates `#RRGGBB` or `RRGGBB` hex strings into opaque `0xFFRRGGBB` ARGB, else null. */

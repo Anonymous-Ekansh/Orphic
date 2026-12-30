@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -1733,15 +1735,15 @@ private class QueuePreview(tracks: List<Track>) {
                             subtitle = "Send an anonymous ID, app version and last visit to Firebase.",
                             checked = listener.countEnabled,
                             pos = SegmentPos.Middle,
-                            onChange = { onCountChange(it, false) },
+                            onChange = { onCountChange(it, listener.shareProfile) },
                         )
-                        if (listener.countEnabled) SettingsSwitchRow(
+                        SettingsSwitchRow(
                             icon = Glyph.History,
                             title = "Share profile with listener count",
-                            subtitle = "Include your name and nickname in the Firebase record.",
+                            subtitle = "Include your name and nickname in Firebase when listener counts are enabled.",
                             checked = listener.shareProfile,
                             pos = SegmentPos.Middle,
-                            onChange = { onCountChange(true, it) },
+                            onChange = { onCountChange(listener.countEnabled, it) },
                         )
                     }
                     SettingsValueRow(
@@ -1951,26 +1953,39 @@ private fun AccentColorSheet(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Gut).padding(bottom = 26.dp),
         ) {
             Heading("Accent colour", 22, Modifier.padding(vertical = 10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-                AccentPreset.entries.forEachIndexed { idx, item ->
-                    val isSelected = customHex == null && item == preset
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .pressScale(target = 0.97f) { onSelectPreset(item); onDismiss() }
-                            .surfacePanel(segmentPos(idx, AccentPreset.entries.size), active = isSelected)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            Modifier.size(22.dp).clip(EdgePill)
-                                .background(Color(item.argb))
-                                .border(1.dp, p.ink.copy(alpha = 0.2f), EdgePill),
-                        )
-                        Spacer(Modifier.width(14.dp))
-                        Text(item.label, Modifier.weight(1f), color = p.ink, fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal)
-                        if (isSelected) Symbol(Glyph.Check, "Selected", p.limeInk, 19.dp)
+            val palette = remember {
+                listOf(AccentPreset.Lime, AccentPreset.Green, AccentPreset.Mint, AccentPreset.Cyan,
+                    AccentPreset.Blue, AccentPreset.Violet, AccentPreset.Rose, AccentPreset.Red,
+                    AccentPreset.Coral, AccentPreset.Orange, AccentPreset.Amber, AccentPreset.Yellow)
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columns = if (maxWidth < 320.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f) 3 else 4
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    palette.chunked(columns).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { item ->
+                                val selected = customHex == null && item == preset
+                                val tint = Color(item.argb)
+                                val shape = RoundedCornerShape(15.dp)
+                                Column(
+                                    Modifier.weight(1f).clip(shape)
+                                        .background(if (selected) tint.copy(alpha = 0.14f) else p.panel)
+                                        .border(if (selected) 2.dp else 1.dp, if (selected) p.limeInk else p.hairline, shape)
+                                        .selectable(selected, role = Role.RadioButton) { onSelectPreset(item); onDismiss() }
+                                        .padding(vertical = 9.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(Modifier.size(34.dp).background(tint, EdgePill)
+                                        .border(1.dp, p.ink.copy(alpha = 0.14f), EdgePill),
+                                        contentAlignment = Alignment.Center) {
+                                        if (selected) Symbol(Glyph.Check, tint = pickOnAccent(tint), size = 19.dp)
+                                    }
+                                    Text(item.label, Modifier.padding(top = 5.dp), color = p.ink, fontSize = 11.sp,
+                                        lineHeight = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1985,8 +2000,10 @@ private fun AccentColorSheet(
                 )
                 OutlinedTextField(
                     value = hexInput,
-                    onValueChange = { raw -> hexInput = raw.filter { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == '#' }.take(7) },
+                    onValueChange = { raw -> hexInput = raw.trim().removePrefix("#").uppercase().take(6) },
                     singleLine = true,
+                    label = { Text("Hex colour") },
+                    isError = hexInput.length == 6 && parsed == null,
                     placeholder = { Text("FF6B9D", color = p.sub) },
                     prefix = { Text("#", color = p.sub) },
                     modifier = Modifier.weight(1f),

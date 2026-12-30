@@ -37,6 +37,14 @@ Radio checks up to four pages within eight seconds when a full fresh batch is un
 
 `SmartRecommendationEvalTest` is a deterministic offline evaluation on a fixed sample history. It ranks the same candidate pool with a generic cold snapshot and with the learned snapshot, passes the outcomes through the real outcome tracker and quality counters, and writes skip rate, completion rate and artist diversity to `shared/build/reports/recommendation-eval.txt`. Outcomes are simulated (liked tracks complete, off-taste tracks early-skip), so the numbers show ranking quality on that sample, not real-listener results.
 
+For you keeps its shelves, Adventure level and feedback controls. The section shortcut chips, repetitive captions and in-feed quality panel are hidden. Recommendation quality remains available in listening stats.
+
+# Appearance and sharing
+
+Accent colour offers twelve swatches and custom six-digit hex input. The lyrics card editor previews one to eight nonblank source lines from a selected position. PNG export fits wrapped text to the available area.
+
+Listener counts remain optional. Profile sharing starts checked for new profiles and can be switched off independently before enabling counts. Existing profiles already reporting anonymously keep that setting.
+
 # Lyrics translation
 
 LyricsPlus and lyrics.ovh back up LRCLIB when no usable match is available. Translation requires a local opt-in and a visible lyrics view in the foreground. Requests are bounded and cancelled when the view closes. Translation uses a Google web endpoint with no availability guarantee. Provider failures preserve the original lines and timing. Clearing the cache also invalidates pending writes.

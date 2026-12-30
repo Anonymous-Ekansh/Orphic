@@ -52,9 +52,13 @@ object LyricCardExporter {
             val art = loaded ?: fetchArtwork(client, track.artwork)?.let { ArtworkLoader.trimLetterbox(it) }
             val bitmap = renderCard(context, track, lyricLine.trim(), art, accentArgb)
             val dir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
-            val out = File(dir, "orphic-lyric.png")
+            // A later share must not overwrite a card that a receiver is still opening.
+            val cutoff = System.currentTimeMillis() - 24L * 60 * 60 * 1000
+            dir.listFiles()?.filter { it.name.startsWith("orphic-lyric") && it.lastModified() < cutoff }
+                ?.forEach { it.delete() }
+            val out = File.createTempFile("orphic-lyric-", ".png", dir)
             FileOutputStream(out).use { stream ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 95, stream)
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 95, stream))
             }
             bitmap.recycle()
             if (owned) art?.recycle()
@@ -210,16 +214,22 @@ object LyricCardExporter {
         }
         val quoteWidth = WIDTH - 244
         val displayQuote = if (quote.startsWith("“")) quote else "“$quote”"
-        val layout = StaticLayout.Builder.obtain(displayQuote, 0, displayQuote.length, quotePaint, quoteWidth)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setLineSpacing(14f, 1.0f)
-            .setMaxLines(7)
-            .setEllipsize(android.text.TextUtils.TruncateAt.END)
-            .build()
         val availableHeight = 680f
-        val topY = 472f + ((availableHeight - layout.height) * 0.42f).coerceAtLeast(0f)
+        fun measure() = StaticLayout.Builder.obtain(displayQuote, 0, displayQuote.length, quotePaint, quoteWidth)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(quotePaint.textSize * 0.18f, 1f)
+            .build()
+        // Measure wrapped text in the actual export font. Source lines can wrap onto multiple rows.
+        var layout = measure()
+        while (layout.height > availableHeight && quotePaint.textSize > 26f) {
+            quotePaint.textSize = maxOf(26f, quotePaint.textSize - 3f)
+            layout = measure()
+        }
+        val scale = minOf(1f, availableHeight / layout.height.coerceAtLeast(1))
+        val topY = 472f + (availableHeight - layout.height * scale) * 0.42f
         canvas.save()
         canvas.translate(122f, topY)
+        canvas.scale(scale, scale)
         layout.draw(canvas)
         canvas.restore()
 

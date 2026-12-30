@@ -121,7 +121,7 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
                         modifier = Modifier.padding(top = 1.dp),
                     )
                 } else {
-                    reasons[t.provider + ":" + t.id]?.takeIf { it.isNotBlank() }?.let { reason ->
+                    reasons[t.provider + ":" + t.id]?.takeIf { it.showRecommendationCaption() }?.let { reason ->
                         Text(
                             reason,
                             color = p.sub.copy(alpha = 0.78f),

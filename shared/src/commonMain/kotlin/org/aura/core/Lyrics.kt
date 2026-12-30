@@ -17,6 +17,15 @@ data class LyricLine(val timeMs: Long?, val text: String)
 @kotlinx.serialization.Serializable
 data class Lyrics(val lines: List<LyricLine>, val synced: Boolean, val plain: String = "")
 
+const val MAX_LYRIC_CARD_LINES = 8
+
+/** Use original indices so choosing a repeated line shares the correct verse. */
+fun Lyrics.cardLines(startIndex: Int, count: Int): List<String> {
+    if (startIndex !in lines.indices || count <= 0) return emptyList()
+    return lines.asSequence().drop(startIndex).map { it.text.trim() }
+        .filter { it.isNotBlank() }.take(count.coerceAtMost(MAX_LYRIC_CARD_LINES)).toList()
+}
+
 interface LyricsCache {
     fun get(key: String): Lyrics?
     fun put(key: String, lyrics: Lyrics)

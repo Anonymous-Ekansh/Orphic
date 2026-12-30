@@ -10,7 +10,8 @@ data class ListenerProfile(
     val nickname: String? = null,
     // Older releases defaulted sync to true. Only an explicit choice enables the new counter.
     val countEnabled: Boolean = false,
-    val shareProfile: Boolean = false,
+    // Old anonymous installations omitted this field. Never opt them into sending names on upgrade.
+    val shareProfile: Boolean = !countEnabled,
 ) {
     init {
         require(validName(name) && name == name.trim())

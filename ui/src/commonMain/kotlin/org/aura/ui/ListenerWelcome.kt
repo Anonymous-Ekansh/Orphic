@@ -31,10 +31,11 @@ internal fun ListenerWelcome(
     countAvailable: Boolean,
     saving: Boolean,
     error: String?,
-    onSave: (String, String?, Boolean) -> Unit,
+    onSave: (String, String?, Boolean, Boolean) -> Unit,
 ) {
     val p = O
     var countEnabled by rememberSaveable { mutableStateOf(false) }
+    var shareProfile by rememberSaveable { mutableStateOf(true) }
     var name by rememberSaveable { mutableStateOf("") }
     var nickname by rememberSaveable { mutableStateOf("") }
 
@@ -43,11 +44,11 @@ internal fun ListenerWelcome(
     val valid = ListenerProfile.validName(cleanName) && !saving
 
     fun submit() {
-        if (valid) onSave(cleanName, cleanNick, countEnabled)
+        if (valid) onSave(cleanName, cleanNick, countEnabled, shareProfile)
     }
 
     fun continueAsGuest() {
-        if (!saving) onSave("Listener", null, countEnabled)
+        if (!saving) onSave("Listener", null, countEnabled, shareProfile)
     }
 
     Box(
@@ -133,9 +134,18 @@ internal fun ListenerWelcome(
                     pos = SegmentPos.Single,
                     onChange = { if (!saving) countEnabled = it },
                 )
+                SettingsSwitchRow(
+                    icon = Glyph.History,
+                    title = "Share profile with listener count",
+                    subtitle = "Include your name and nickname when listener counts are enabled.",
+                    checked = shareProfile,
+                    pos = SegmentPos.Single,
+                    onChange = { if (!saving) shareProfile = it },
+                )
             }
             Text(
-                "Your name and nickname stay on this device.",
+                if (countAvailable && countEnabled && shareProfile) "Firebase will receive your profile when you continue. Guests appear as Listener."
+                else "Your name and nickname stay on this device.",
                 color = p.sub,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,

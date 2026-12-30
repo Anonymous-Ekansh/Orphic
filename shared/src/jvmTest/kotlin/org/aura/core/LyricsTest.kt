@@ -9,6 +9,15 @@ import java.nio.file.Files
 import kotlin.test.*
 
 class LyricsTest {
+    @Test fun cardUsesSelectedOccurrenceAndStopsAtLastNonBlankLine() {
+        val lyrics = Lyrics(listOf("A", "B", "A", " ", " C ", "D").map { LyricLine(null, it) }, false)
+        assertEquals(listOf("A", "C"), lyrics.cardLines(2, 2))
+        assertEquals(listOf("D"), lyrics.cardLines(5, 8))
+        assertTrue(lyrics.cardLines(-1, 1).isEmpty())
+        val synced = Lyrics(List(20) { LyricLine(it * 1000L, "row $it") }, true)
+        assertEquals((4..11).map { "row $it" }, synced.cardLines(4, 20))
+    }
+
     @Test fun parsesTimestampsMetadataAndRepeatedLines() {
         val lrc = """
             [ar:Arijit Singh]

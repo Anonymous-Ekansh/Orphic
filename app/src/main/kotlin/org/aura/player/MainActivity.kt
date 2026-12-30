@@ -657,15 +657,16 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         sessionJob?.cancel()
     }
 
-    fun saveListener(name: String, nickname: String?, countEnabled: Boolean) {
+    fun saveListener(name: String, nickname: String?, countEnabled: Boolean, shareProfile: Boolean) {
         if (listener.value != null || savingListener.value || !ListenerProfile.validName(name)) return
         val cleanNick = nickname?.filterNot(Char::isISOControl)?.trim()?.take(ListenerProfile.MAX_LENGTH)?.ifEmpty { null }
-        persistListener(ListenerProfile(name.trim(), nickname = cleanNick, countEnabled = countEnabled && countAvailable))
+        persistListener(ListenerProfile(name.trim(), nickname = cleanNick,
+            countEnabled = countEnabled && countAvailable, shareProfile = shareProfile))
     }
 
     fun setListenerCount(enabled: Boolean, shareProfile: Boolean) {
         val profile = listener.value ?: return
-        val updated = profile.copy(sync = false, countEnabled = enabled, shareProfile = enabled && shareProfile)
+        val updated = profile.copy(sync = false, countEnabled = enabled, shareProfile = shareProfile)
         if (!countAvailable || savingListener.value || profile == updated) return
         countJob?.cancel()
         countJob = null
