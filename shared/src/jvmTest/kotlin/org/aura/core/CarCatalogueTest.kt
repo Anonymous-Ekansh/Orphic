@@ -29,4 +29,13 @@ class CarCatalogueTest {
         val changed = saved.copy(playlists = listOf(Playlist("Long drive", listOf(a, a, b))))
         assertNull(CarCatalogue(changed, listOf(a, b), listOf(device)).queue(last.id, null))
     }
+
+    @Test fun voiceSearchRanksExactArtistAndTitleAboveEarlierVariants() {
+        val song = Track("content://audio/2", "Device", "Into Light", Artist("Nova"), availability = Availability.Local)
+        val live = song.copy(id = "content://audio/1", title = "Into Light (Live)")
+        val car = CarCatalogue(Listening(), listOf(live, song), listOf(device))
+        assertEquals(song, car.queue("", "Into Light by Nova")?.items?.first())
+        assertEquals(song, car.search("Into Light Nova", 0, 1).single().track)
+        assertEquals(live, car.search("Into Light Live").single().track)
+    }
 }

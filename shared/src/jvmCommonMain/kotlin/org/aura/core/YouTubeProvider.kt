@@ -458,7 +458,17 @@ class YouTubeProvider(
                 failures[id] = failure
                 return@withLock null
             }
-            if (generation == networkGeneration.get()) data[id] = TrackData(stream, now(), quality, generation)
+            // A signed URL resolved on the previous route may already be unusable.
+            // Let the bounded load retry acquire a fresh URL on the new route.
+            if (generation != networkGeneration.get()) {
+                failures[id] = StreamFailure.Network
+                return@withLock null
+            }
+            if (stream.expiresAtMs <= now() || isStreamUrlExpired(stream.url, now(), marginMs = 0L)) {
+                failures[id] = StreamFailure.Timeout
+                return@withLock null
+            }
+            data[id] = TrackData(stream, now(), quality, generation)
             failures.remove(id)
             trimData()
             stream

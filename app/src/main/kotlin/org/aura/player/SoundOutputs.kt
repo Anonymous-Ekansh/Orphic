@@ -14,18 +14,28 @@ import java.security.MessageDigest
 /** Settings are confined to this installation. Device addresses never leave memory. */
 internal class SoundOutputs(context: Context) {
     private val prefs = context.getSharedPreferences("output_audio", Context.MODE_PRIVATE)
+    private val curves = context.getSharedPreferences("headphone_curves", Context.MODE_PRIVATE)
+    private fun savedCurves() = curves.all.values.mapNotNull { raw ->
+        (raw as? String)?.let { runCatching { SoundProfile.decode(it) }.getOrNull() }
+    }.filter { it.headphone != null }.sortedBy { it.headphone?.lowercase() }
+
     private var fallback = SoundProfile()
     private var key = "speaker"
-    private val active = MutableStateFlow(OutputSound("Speaker", read()))
+    private val active = MutableStateFlow(OutputSound("Speaker", read(), savedCurves()))
     val state = active.asStateFlow()
-    var lastBluetooth: String? = null
-        private set
+    private var confirmedBluetooth: String? = null
+    private var disconnectedAt = 0L
+
+    // Android can report the speaker route just before becoming-noisy pauses the player.
+    fun reconnectTarget(): String? = confirmedBluetooth?.takeIf {
+        disconnectedAt == 0L || android.os.SystemClock.elapsedRealtime() - disconnectedAt <= 2_000L
+    }
     var routeListener: ((AudioDeviceInfo) -> Unit)? = null
 
     init {
         val devices = context.getSystemService(AudioManager::class.java)
             .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        devices.singleOrNull { it.type in headphoneTypes }?.let(::routed)
+        devices.singleOrNull { it.type in headphoneTypes }?.let(::selectProfile)
     }
 
     private fun read() = prefs.getString(key, null)?.let { runCatching { SoundProfile.decode(it) }.getOrNull() } ?: fallback
@@ -36,7 +46,20 @@ internal class SoundOutputs(context: Context) {
     }
 
     fun routed(device: AudioDeviceInfo) {
-        lastBluetooth = device.routeAddress()?.takeIf { device.type in bluetoothTypes }
+        routedBluetooth = device.routeAddress()?.takeIf { device.type in bluetoothTypes }
+        selectProfile(device)
+        if (device.type in bluetoothTypes) {
+            confirmedBluetooth = device.routeAddress()?.takeIf { active.value.profile.resumeBluetooth }
+            disconnectedAt = 0L
+        } else if (disconnectedAt == 0L) {
+            disconnectedAt = android.os.SystemClock.elapsedRealtime()
+        }
+        routeListener?.invoke(device)
+    }
+
+    private var routedBluetooth: String? = null
+
+    private fun selectProfile(device: AudioDeviceInfo) {
         val next = device.profileKey()
         if (next != key) {
             key = next
@@ -45,12 +68,35 @@ internal class SoundOutputs(context: Context) {
                 AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Wired headphones"
                 else -> device.productName.toString().ifBlank { "Audio output" }
             }
-            active.value = OutputSound(label, read())
+            active.value = OutputSound(label, read(), active.value.headphones)
         }
-        routeListener?.invoke(device)
+    }
+
+    fun importCurve(value: SoundProfile) {
+        val base = value.headphone?.trim()?.ifEmpty { "AutoEq" } ?: return
+        val existing = active.value.headphones.firstOrNull {
+            it.bands == value.bands && it.preamp == value.preamp && it.bass == value.bass
+        }
+        if (existing != null) {
+            update(value.withHeadphone(existing))
+            return
+        }
+        var name = base
+        var suffix = 2
+        while (curves.contains(name)) name = "$base (${suffix++})"
+        val curve = SoundProfile().withHeadphone(value.copy(headphone = name))
+        curves.edit().putString(name, curve.encode()).apply()
+        active.value = active.value.copy(headphones = savedCurves())
+        update(value.withHeadphone(curve))
+    }
+
+    fun removeCurve(name: String) {
+        curves.edit().remove(name).apply()
+        active.value = active.value.copy(headphones = savedCurves())
     }
 
     fun update(value: SoundProfile) {
+        if (routedBluetooth != null) confirmedBluetooth = routedBluetooth?.takeIf { value.resumeBluetooth }
         active.value = active.value.copy(profile = value)
         prefs.edit().putString(key, value.encode()).apply()
     }
