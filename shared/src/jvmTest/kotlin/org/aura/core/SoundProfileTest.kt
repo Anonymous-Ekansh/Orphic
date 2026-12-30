@@ -47,7 +47,8 @@ class SoundProfileTest {
         val levels = StereoLeveler(8000)
         // Three full 400 ms windows. Avoid mixing the quiet and loud test signals in one block.
         repeat(9600) { assertEquals(1.0, levels.scale(100.0, 100.0, true)) }
-        repeat(24000) { levels.scale(16500.0, -16500.0, true) }
+        // Include the measured sample in the eighth full loud window.
+        repeat(8 * 3200 - 1) { levels.scale(16500.0, -16500.0, true) }
         val gain = levels.scale(16500.0, -16500.0, true)
         assertEquals(0.25, gain, 0.002)
         repeat(16000) { levels.scale(0.0, 0.0, true) }

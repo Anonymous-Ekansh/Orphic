@@ -11,6 +11,10 @@ import java.nio.ByteOrder
 
 @OptIn(UnstableApi::class)
 class SoundProcessorTest {
+    @Test fun recommendationTitleMatchingWorksOnAndroidIcu() {
+        check(org.aura.core.SimilarQueueBuilder.songKey("Daylight {Live} [HD] (Official)") == "daylight")
+    }
+
     @Test fun emptyStereoPollsPreservePcmAcrossSongs() {
         val flat = SoundProfile()
         val processor = SoundProcessor { flat }

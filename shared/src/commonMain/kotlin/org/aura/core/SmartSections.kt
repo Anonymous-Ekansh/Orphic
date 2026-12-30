@@ -788,7 +788,7 @@ object SmartSectionPlanner {
 
     private fun normalizeSongKey(raw: String): String =
         raw.lowercase()
-            .replace(Regex("""\([^)]*\)|\[[^\]]*]"""), " ")
+            .replace(Regex("""\([^)]*\)|\[[^\]]*\]"""), " ")
             .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
             .trim()
             .replace(Regex("""\s+"""), " ")
