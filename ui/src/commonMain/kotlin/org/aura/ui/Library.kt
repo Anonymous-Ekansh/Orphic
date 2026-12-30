@@ -340,7 +340,18 @@ internal fun displayLicense(raw: String?): String? {
                                 a.removeDownload(track)
                                 close()
                             })
-                            is DownloadState.Failed, DownloadState.Idle -> Unit
+                            is DownloadState.Failed -> if (track.provider == "YouTube") {
+                                add(Triple(Glyph.Download, "Retry offline download") {
+                                    a.downloadTrack(track)
+                                    close()
+                                })
+                            }
+                            DownloadState.Idle -> if (track.provider == "YouTube") {
+                                add(Triple(Glyph.Download, "Download for offline") {
+                                    a.downloadTrack(track)
+                                    close()
+                                })
+                            }
                         }
                     }
                     if (track.availability == Availability.Stream && origin == null) {
