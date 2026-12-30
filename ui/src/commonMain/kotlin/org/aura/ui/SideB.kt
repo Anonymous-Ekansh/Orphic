@@ -1,5 +1,6 @@
 package org.aura.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +26,12 @@ data class SideBActions(
     val onSearch: (String) -> Unit = {},
     val onMoveIntermediate: (Int, Int) -> Unit = { _, _ -> },
     val onRemoveIntermediate: (Int) -> Unit = {},
+    val onSwap: (Int) -> Unit = {},
+    val onToggleKeep: (Int) -> Unit = {},
+    val onRefreshRemaining: () -> Unit = {},
+    val onUndo: () -> Unit = {},
+    val onToggleWhy: (Int) -> Unit = {},
+    val onDismissNotice: () -> Unit = {},
     val onPlay: () -> Unit = {},
     val onSave: (String) -> Unit = {},
     val onDismiss: () -> Unit = {},
@@ -310,9 +317,63 @@ internal fun SideBSheet(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(plan.note, color = p.sub, fontSize = 12.sp, lineHeight = 17.sp)
+                Spacer(Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val canRefresh = plan.intermediates.isNotEmpty() && !state.refreshing
+                    Box(
+                        Modifier
+                            .pressScale(enabled = canRefresh, target = 0.96f, onClick = actions.onRefreshRemaining)
+                            .surfacePanel(SegmentPos.Single, shape = EdgePill, fill = p.raised)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            if (state.refreshing) "Refreshing…" else "Refresh remaining",
+                            color = if (canRefresh) p.ink else p.sub.copy(alpha = 0.5f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (state.undo != null) {
+                        Box(
+                            Modifier
+                                .pressScale(target = 0.96f, onClick = actions.onUndo)
+                                .surfacePanel(SegmentPos.Single, shape = EdgePill, fill = p.raised)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
+                            Text("Undo", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                state.notice?.let { msg ->
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .surfacePanel(SegmentPos.Single, fill = p.raised)
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(msg, color = p.ink, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        if (state.undo != null) {
+                            TextButton(onClick = actions.onUndo) {
+                                Text("Undo", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else {
+                            Tool(Glyph.Remove, "Dismiss notice", tint = p.sub, size = 16.dp, action = actions.onDismissNotice)
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(10.dp))
 
                 val mids = plan.intermediates
+                val motion = LocalMotion.current
                 LazyColumn(
                     modifier = Modifier.weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(SegmentGap),
@@ -321,16 +382,28 @@ internal fun SideBSheet(
                         SideBTrackRow(index = 1, track = plan.opener, badge = "Start", pos = SegmentPos.First)
                     }
                     itemsIndexed(mids, key = { i, t -> "mid:$i:${t.provider}:${t.id}" }) { idx, track ->
+                        val recKey = DiscoveryRotation.recording(track)
+                        val kept = recKey in state.keptKeys
+                        val manual = recKey in state.manualKeys
+                        val whyOpen = state.expandedWhyKey == recKey
                         SideBTrackRow(
                             index = idx + 2,
                             track = track,
                             badge = null,
                             pos = SegmentPos.Middle,
+                            kept = kept,
+                            manual = manual,
+                            whyOpen = whyOpen,
+                            whyText = plan.reasonFor(track),
+                            motion = motion,
                             canMoveUp = idx > 0,
                             canMoveDown = idx < mids.lastIndex,
                             onMoveUp = { actions.onMoveIntermediate(idx, idx - 1) },
                             onMoveDown = { actions.onMoveIntermediate(idx, idx + 1) },
                             onRemove = { actions.onRemoveIntermediate(idx) },
+                            onSwap = { actions.onSwap(idx) },
+                            onToggleKeep = { actions.onToggleKeep(idx) },
+                            onToggleWhy = { actions.onToggleWhy(idx) },
                         )
                     }
                     item(key = "closer-locked") {
@@ -411,39 +484,108 @@ private fun SideBTrackRow(
     track: Track,
     badge: String?,
     pos: SegmentPos,
+    kept: Boolean = false,
+    manual: Boolean = false,
+    whyOpen: Boolean = false,
+    whyText: String = "",
+    motion: Boolean = true,
     canMoveUp: Boolean = false,
     canMoveDown: Boolean = false,
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
+    onSwap: (() -> Unit)? = null,
+    onToggleKeep: (() -> Unit)? = null,
+    onToggleWhy: (() -> Unit)? = null,
 ) {
     val p = O
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .surfacePanel(pos)
-            .padding(start = 10.dp, end = if (badge != null) 12.dp else 2.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(start = 10.dp, end = if (badge != null) 12.dp else 4.dp, top = 6.dp, bottom = 6.dp),
     ) {
-        Text(
-            index.toString().padStart(2, '0'),
-            color = if (badge != null) p.limeInk else p.sub,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.width(24.dp),
-        )
-        Cover(track, Modifier.size(38.dp), shape = RoundedCornerShape(8.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(track.title, color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val meta = if (track.durationMs > 0L) "${track.artist.name} · ${clock(track.durationMs)}" else track.artist.name
-            Text(meta, color = p.sub, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                index.toString().padStart(2, '0'),
+                color = if (badge != null || kept) p.limeInk else p.sub,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.width(24.dp),
+            )
+            Cover(track, Modifier.size(38.dp), shape = RoundedCornerShape(8.dp))
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Text(track.title, color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val status = when {
+                    kept && manual -> "Kept · moved"
+                    kept -> "Kept"
+                    manual -> "Moved"
+                    else -> null
+                }
+                val base = if (track.durationMs > 0L) "${track.artist.name} · ${clock(track.durationMs)}" else track.artist.name
+                val meta = if (status != null) "$base · $status" else base
+                Text(meta, color = if (kept) p.limeInk else p.sub, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (badge != null) {
+                Text(badge, color = p.limeInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            } else {
+                if (onMoveUp != null) Tool(Glyph.Up, "Move up", size = 16.dp, enabled = canMoveUp, action = onMoveUp)
+                if (onMoveDown != null) Tool(Glyph.Down, "Move down", size = 16.dp, enabled = canMoveDown, action = onMoveDown)
+                if (onRemove != null) Tool(Glyph.Remove, "Remove track", tint = p.sub, size = 16.dp, action = onRemove)
+            }
         }
-        if (badge != null) {
-            Text(badge, color = p.limeInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        } else {
-            if (onMoveUp != null) Tool(Glyph.Up, "Move up", size = 16.dp, enabled = canMoveUp, action = onMoveUp)
-            if (onMoveDown != null) Tool(Glyph.Down, "Move down", size = 16.dp, enabled = canMoveDown, action = onMoveDown)
-            if (onRemove != null) Tool(Glyph.Remove, "Remove track", tint = p.sub, size = 16.dp, action = onRemove)
+        if (badge == null && (onToggleKeep != null || onSwap != null || onToggleWhy != null)) {
+            Row(
+                Modifier.padding(start = 24.dp, top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onToggleKeep != null) {
+                    TextButton(onClick = onToggleKeep, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text(
+                            if (kept) "Kept" else "Keep",
+                            color = if (kept) p.limeInk else p.sub,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                if (onSwap != null) {
+                    TextButton(onClick = onSwap, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("Swap song", color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                if (onToggleWhy != null) {
+                    TextButton(onClick = onToggleWhy, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text(
+                            if (whyOpen) "Hide why" else "Why this song?",
+                            color = p.sub,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+        val showWhy = whyOpen && whyText.isNotBlank()
+        if (motion) {
+            AnimatedVisibility(visible = showWhy) {
+                Text(
+                    whyText,
+                    color = p.sub,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(start = 32.dp, end = 10.dp, bottom = 4.dp),
+                )
+            }
+        } else if (showWhy) {
+            Text(
+                whyText,
+                color = p.sub,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                modifier = Modifier.padding(start = 32.dp, end = 10.dp, bottom = 4.dp),
+            )
         }
     }
 }

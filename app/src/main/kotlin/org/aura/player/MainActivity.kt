@@ -166,6 +166,12 @@ class MainActivity : ComponentActivity() {
                     onSearch = model::searchSideB,
                     onMoveIntermediate = model::moveSideBIntermediate,
                     onRemoveIntermediate = model::removeSideBIntermediate,
+                    onSwap = model::swapSideBSong,
+                    onToggleKeep = model::toggleKeepSideBSong,
+                    onRefreshRemaining = model::refreshSideBRemaining,
+                    onUndo = model::undoSideB,
+                    onToggleWhy = model::toggleSideBWhy,
+                    onDismissNotice = model::dismissSideBNotice,
                     onPlay = model::playSideB,
                     onSave = model::saveSideBPlaylist,
                     onDismiss = model::closeSideB,
@@ -1247,7 +1253,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val sessionSection = MutableStateFlow<RecommendationSection?>(null)
     val sideB = MutableStateFlow(SideBState())
     private var sideBPlanJob: Job? = null
+    private var sideBRefreshJob: Job? = null
     private var sideBSearchJob: Job? = null
+    private var sideBCandidates: List<Track> = emptyList()
+    private var sideBSnapshot: TasteSnapshot? = null
+    private var sideBNowMs: Long = 0L
+    private var sideBArtistGenres: Map<String, Set<String>> = emptyMap()
+    private var sideBGraphEdges: Map<String, Set<String>> = emptyMap()
+    private var sideBSimilarEdges: Map<String, Set<String>> = emptyMap()
     private var pendingPlay: PlayRecord? = null
     private var sessionJob: Job? = null
     private var sessionSeed: Track? = null
@@ -1672,19 +1685,40 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             return
         }
         sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
         sideBSearchJob?.cancel()
-        sideB.value = SideBState(open = true, opener = opener)
+        sideBCandidates = emptyList()
+        sideBSnapshot = null
+        sideBArtistGenres = emptyMap()
+        sideBGraphEdges = emptyMap()
+        sideBSimilarEdges = emptyMap()
+        sideB.update { SideBState(open = true, opener = opener, revision = it.revision + 1) }
     }
 
     fun closeSideB() {
         sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
         sideBSearchJob?.cancel()
-        sideB.value = SideBState()
+        sideBCandidates = emptyList()
+        sideBSnapshot = null
+        sideBArtistGenres = emptyMap()
+        sideBGraphEdges = emptyMap()
+        sideBSimilarEdges = emptyMap()
+        sideB.update { SideBState(revision = it.revision + 1) }
     }
 
     fun changeSideBCloser() {
         sideBPlanJob?.cancel()
-        sideB.update { it.copy(closer = null, plan = null, error = null, planning = false, enriching = false) }
+        sideBRefreshJob?.cancel()
+        sideB.update {
+            it.copy(
+                closer = null, plan = null, error = null, notice = null,
+                planning = false, enriching = false, refreshing = false,
+                keptKeys = emptySet(), manualKeys = emptySet(),
+                excludedRecordings = emptySet(), undo = null, expandedWhyKey = null,
+                revision = it.revision + 1,
+            )
+        }
     }
 
     fun setSideBSourceTab(tab: SideBSourceTab) {
@@ -1719,7 +1753,18 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun selectSideBCloser(closer: Track) {
         val opener = sideB.value.opener ?: return
         sideBPlanJob?.cancel()
-        sideB.update { it.copy(closer = closer, plan = null, error = null, planning = true, enriching = false) }
+        sideBRefreshJob?.cancel()
+        var expectedRevision = 0L
+        sideB.update {
+            expectedRevision = it.revision + 1
+            it.copy(
+                closer = closer, plan = null, error = null, notice = null,
+                planning = true, enriching = false, refreshing = false,
+                keptKeys = emptySet(), manualKeys = emptySet(),
+                excludedRecordings = emptySet(), undo = null, expandedWhyKey = null,
+                revision = expectedRevision,
+            )
+        }
         sideBPlanJob = viewModelScope.launch {
             val saved = listening.value
             val nowMs = System.currentTimeMillis()
@@ -1771,6 +1816,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }
             ensureActive()
 
+            sideBCandidates = baseCandidates
+            sideBSnapshot = snapshot
+            sideBNowMs = nowMs
+            sideBArtistGenres = cachedGenres
+            sideBGraphEdges = emptyMap()
+            sideBSimilarEdges = cachedSimilar
+
             val firstOutcome = withContext(Dispatchers.Default) {
                 SideBPlanner.plan(
                     opener = opener,
@@ -1786,11 +1838,17 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             ensureActive()
             when (firstOutcome) {
                 is SideBOutcome.Rejected -> {
-                    sideB.update { it.copy(plan = null, error = firstOutcome.reason, planning = false, enriching = false) }
+                    sideB.update {
+                        if (it.revision != expectedRevision) it
+                        else it.copy(plan = null, error = firstOutcome.reason, planning = false, enriching = false)
+                    }
                     return@launch
                 }
                 is SideBOutcome.Ready -> {
-                    sideB.update { it.copy(plan = firstOutcome.plan, error = null, planning = false) }
+                    sideB.update {
+                        if (it.revision != expectedRevision) it
+                        else it.copy(plan = firstOutcome.plan, error = null, planning = false)
+                    }
                 }
             }
 
@@ -1802,7 +1860,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             val enrichCloser = closer.provider == youtube.name && closer.availability == Availability.Stream
             if (!needsEnrichment || (!enrichOpener && !enrichCloser)) return@launch
 
-            sideB.update { it.copy(enriching = true) }
+            sideB.update { if (it.revision != expectedRevision) it else it.copy(enriching = true) }
             val (openerRelated, closerRelated) = try {
                 withTimeoutOrNull(4_500L) {
                     coroutineScope {
@@ -1822,7 +1880,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }
             ensureActive()
             if (openerRelated.isEmpty() && closerRelated.isEmpty()) {
-                sideB.update { it.copy(enriching = false) }
+                sideB.update { if (it.revision != expectedRevision) it else it.copy(enriching = false) }
                 return@launch
             }
             val graphEdges = mutableMapOf<String, Set<String>>()
@@ -1832,11 +1890,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             if (closerRelated.isNotEmpty()) {
                 graphEdges[recTrackKey(closer)] = closerRelated.mapTo(HashSet(), ::recTrackKey)
             }
+            val mergedCandidates = openerRelated + closerRelated + baseCandidates
             val enrichedOutcome = withContext(Dispatchers.Default) {
                 SideBPlanner.plan(
                     opener = opener,
                     closer = closer,
-                    candidates = openerRelated + closerRelated + baseCandidates,
+                    candidates = mergedCandidates,
                     listening = listening.value,
                     snapshot = snapshot,
                     nowMs = nowMs,
@@ -1849,34 +1908,216 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             ensureActive()
             if (enrichedOutcome is SideBOutcome.Ready) {
                 sideB.update {
-                    if (it.opener != opener || it.closer != closer) it
-                    else it.copy(plan = enrichedOutcome.plan, enriching = false)
+                    if (it.revision != expectedRevision || it.opener != opener || it.closer != closer) it
+                    else {
+                        sideBCandidates = mergedCandidates
+                        sideBGraphEdges = graphEdges
+                        it.copy(plan = enrichedOutcome.plan, enriching = false)
+                    }
                 }
             } else {
-                sideB.update { it.copy(enriching = false) }
+                sideB.update { if (it.revision != expectedRevision) it else it.copy(enriching = false) }
             }
         }
     }
 
     fun moveSideBIntermediate(from: Int, to: Int) {
         sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
         sideB.update { current ->
             val plan = current.plan ?: return@update current
             val mids = plan.intermediates.toMutableList()
             if (from !in mids.indices || to !in mids.indices || from == to) return@update current
-            mids.add(to, mids.removeAt(from))
-            current.copy(plan = plan.withIntermediates(mids), enriching = false)
+            val undo = SideBUndo(plan, current.keptKeys, current.manualKeys, current.excludedRecordings)
+            val moved = mids.removeAt(from)
+            mids.add(to, moved)
+            current.copy(
+                plan = plan.withIntermediates(mids),
+                manualKeys = current.manualKeys + DiscoveryRotation.recording(moved),
+                undo = undo,
+                notice = null,
+                enriching = false,
+                refreshing = false,
+                revision = current.revision + 1,
+            )
         }
     }
 
     fun removeSideBIntermediate(index: Int) {
         sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
         sideB.update { current ->
             val plan = current.plan ?: return@update current
             val mids = plan.intermediates.toMutableList()
             if (index !in mids.indices) return@update current
-            mids.removeAt(index)
-            current.copy(plan = plan.withIntermediates(mids), enriching = false)
+            val undo = SideBUndo(plan, current.keptKeys, current.manualKeys, current.excludedRecordings)
+            val removed = mids.removeAt(index)
+            val removedKey = DiscoveryRotation.recording(removed)
+            current.copy(
+                plan = plan.withIntermediates(mids),
+                keptKeys = current.keptKeys - removedKey,
+                manualKeys = current.manualKeys - removedKey,
+                expandedWhyKey = if (current.expandedWhyKey == removedKey) null else current.expandedWhyKey,
+                undo = undo,
+                notice = "Removed ${removed.title}.",
+                enriching = false,
+                refreshing = false,
+                revision = current.revision + 1,
+            )
+        }
+    }
+
+    fun swapSideBSong(intermediateIndex: Int) {
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        sideB.update { current ->
+            val plan = current.plan ?: return@update current
+            val result = SideBPlanner.swapOne(
+                plan = plan,
+                intermediateIndex = intermediateIndex,
+                candidates = sideBCandidates,
+                listening = listening.value,
+                snapshot = sideBSnapshot,
+                nowMs = sideBNowMs,
+                artistGenres = sideBArtistGenres,
+                graphEdges = sideBGraphEdges,
+                similarArtistEdges = sideBSimilarEdges,
+                excludedRecordings = current.excludedRecordings,
+            )
+            when (result) {
+                is SideBSwapResult.Unavailable -> current.copy(notice = result.message, enriching = false, refreshing = false)
+                is SideBSwapResult.Replaced -> {
+                    val prevKey = DiscoveryRotation.recording(result.previous)
+                    val undo = SideBUndo(plan, current.keptKeys, current.manualKeys, current.excludedRecordings)
+                    current.copy(
+                        plan = result.plan,
+                        keptKeys = current.keptKeys - prevKey,
+                        manualKeys = current.manualKeys - prevKey,
+                        excludedRecordings = current.excludedRecordings + prevKey,
+                        expandedWhyKey = if (current.expandedWhyKey == prevKey) null else current.expandedWhyKey,
+                        undo = undo,
+                        notice = "Swapped ${result.previous.title} for ${result.replacement.title}.",
+                        enriching = false,
+                        refreshing = false,
+                        revision = current.revision + 1,
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleKeepSideBSong(intermediateIndex: Int) {
+        sideB.update { current ->
+            val plan = current.plan ?: return@update current
+            val track = plan.intermediates.getOrNull(intermediateIndex) ?: return@update current
+            val key = DiscoveryRotation.recording(track)
+            val next = if (key in current.keptKeys) current.keptKeys - key else current.keptKeys + key
+            current.copy(keptKeys = next, revision = current.revision + 1)
+        }
+    }
+
+    fun toggleSideBWhy(intermediateIndex: Int) {
+        sideB.update { current ->
+            val plan = current.plan ?: return@update current
+            val track = plan.intermediates.getOrNull(intermediateIndex) ?: return@update current
+            val key = DiscoveryRotation.recording(track)
+            current.copy(expandedWhyKey = if (current.expandedWhyKey == key) null else key)
+        }
+    }
+
+    fun dismissSideBNotice() {
+        sideB.update { it.copy(notice = null) }
+    }
+
+    fun undoSideB() {
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        sideB.update { current ->
+            val undo = current.undo ?: return@update current
+            current.copy(
+                plan = undo.plan,
+                keptKeys = undo.keptKeys,
+                manualKeys = undo.manualKeys,
+                excludedRecordings = undo.excludedRecordings,
+                undo = null,
+                notice = null,
+                expandedWhyKey = null,
+                enriching = false,
+                refreshing = false,
+                revision = current.revision + 1,
+            )
+        }
+    }
+
+    fun refreshSideBRemaining() {
+        val current = sideB.value
+        val plan = current.plan ?: return
+        if (current.refreshing) return
+        val expectedRevision = current.revision
+        val expectedOpener = current.opener
+        val expectedCloser = current.closer
+        val saved = listening.value
+        val playbackNow = engine.state.value
+        val sameQueue = playbackNow.queue.map(::recTrackKey) == plan.tracks.map(::recTrackKey)
+        val locked = HashSet<Int>()
+        plan.intermediates.forEachIndexed { idx, track ->
+            val recKey = DiscoveryRotation.recording(track)
+            val alreadyPlayedOrPlaying = sameQueue && (idx + 1) <= playbackNow.index
+            if (recKey in current.keptKeys || recKey in current.manualKeys || alreadyPlayedOrPlaying) {
+                locked += idx
+            }
+        }
+        val undoSnapshot = SideBUndo(plan, current.keptKeys, current.manualKeys, current.excludedRecordings)
+        val candidatesSnapshot = sideBCandidates
+        val snapSnapshot = sideBSnapshot
+        val nowSnapshot = sideBNowMs
+        val genresSnapshot = sideBArtistGenres
+        val graphSnapshot = sideBGraphEdges
+        val similarSnapshot = sideBSimilarEdges
+        val excludedSnapshot = current.excludedRecordings
+
+        sideBRefreshJob?.cancel()
+        sideB.update {
+            if (it.revision != expectedRevision) it else it.copy(refreshing = true, notice = null)
+        }
+        sideBRefreshJob = viewModelScope.launch {
+            val refreshed = withContext(Dispatchers.Default) {
+                SideBPlanner.refreshRemaining(
+                    plan = plan,
+                    lockedIntermediateIndices = locked,
+                    candidates = candidatesSnapshot,
+                    listening = saved,
+                    snapshot = snapSnapshot,
+                    nowMs = nowSnapshot,
+                    artistGenres = genresSnapshot,
+                    graphEdges = graphSnapshot,
+                    similarArtistEdges = similarSnapshot,
+                    excludedRecordings = excludedSnapshot,
+                )
+            }
+            ensureActive()
+            val latestPlayback = engine.state.value
+            val playbackAdvanced = sameQueue && (
+                latestPlayback.queue.map(::recTrackKey) != plan.tracks.map(::recTrackKey) ||
+                    latestPlayback.index != playbackNow.index
+                )
+            sideB.update { latest ->
+                // Discard stale results if the user edited, swapped, closed, changed destination, or the active Side B queue changed mid-refresh.
+                if (playbackAdvanced || latest.revision != expectedRevision || latest.opener != expectedOpener || latest.closer != expectedCloser) {
+                    if (latest.revision == expectedRevision && playbackAdvanced) latest.copy(refreshing = false) else latest
+                } else if (refreshed == plan) {
+                    latest.copy(refreshing = false, notice = "No newer matching tracks available right now.")
+                } else {
+                    latest.copy(
+                        plan = refreshed,
+                        undo = undoSnapshot,
+                        refreshing = false,
+                        expandedWhyKey = null,
+                        notice = "Refreshed unlocked songs.",
+                        revision = latest.revision + 1,
+                    )
+                }
+            }
         }
     }
 
