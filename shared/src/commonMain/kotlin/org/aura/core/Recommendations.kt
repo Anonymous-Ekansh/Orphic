@@ -460,9 +460,22 @@ object RecommendationEngine {
     ): List<String> {
         val style = listening.discoveryStyle?.takeIf { listening.setupComplete && it in DiscoveryStyles }
         val (_, tasteArtists) = buildProfile(listening, topArtists, topTracks, recentEvents = recentEvents)
+        val langHints = listening.preferredLanguages
+            .mapNotNull { MusicLanguage.fromKey(it) }
+            .filter { it != MusicLanguage.Other }
+            .map { "${it.label} remix mashup" }
+        val genreHints = listening.preferredGenres
+            .mapNotNull { MusicGenre.fromKey(it) }
+            .filter { it != MusicGenre.World }
+            .map { "${it.label} official remix" }
         return buildList {
-            tasteArtists.firstOrNull()?.let { add("$it official remix") }
+            if (tasteArtists.isNotEmpty()) {
+                tasteArtists.take(2).forEach { add("$it official remix") }
+                add("${tasteArtists.first()} mashup")
+            }
             if (style != null) add("$style official remix")
+            addAll(langHints.take(1))
+            addAll(genreHints.take(1))
             addAll(GLOBAL_REMIX_QUERIES)
         }.distinctBy { it.lowercase() }.take(4)
     }

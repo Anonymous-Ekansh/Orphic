@@ -1319,7 +1319,7 @@ private class QueuePreview(tracks: List<Track>) {
 @Composable internal fun Settings(
     listener: ListenerProfile,
     countAvailable: Boolean,
-    onCountChange: (Boolean) -> Unit,
+    onCountChange: (Boolean, Boolean) -> Unit,
     darkTheme: Boolean,
     motion: Boolean,
     current: Track?,
@@ -1722,7 +1722,15 @@ private class QueuePreview(tracks: List<Track>) {
                             subtitle = "Send an anonymous ID, app version and last visit to Firebase.",
                             checked = listener.countEnabled,
                             pos = SegmentPos.Middle,
-                            onChange = onCountChange,
+                            onChange = { onCountChange(it, false) },
+                        )
+                        if (listener.countEnabled) SettingsSwitchRow(
+                            icon = Glyph.History,
+                            title = "Share profile with listener count",
+                            subtitle = "Include your name and nickname in the Firebase record.",
+                            checked = listener.shareProfile,
+                            pos = SegmentPos.Middle,
+                            onChange = { onCountChange(true, it) },
                         )
                     }
                     SettingsValueRow(

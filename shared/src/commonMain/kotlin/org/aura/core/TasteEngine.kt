@@ -27,6 +27,7 @@ enum class AdventureLevel(val label: String, val summary: String, val discoveryS
 /** Languages used for preference chips, language-aware queries and tag matching. */
 @Serializable
 enum class MusicLanguage(val label: String, val queries: List<String> = emptyList()) {
+    English("English", listOf("english songs", "pop hits")),
     Hindi("Hindi", listOf("hindi songs", "bollywood hits")),
     Punjabi("Punjabi", listOf("punjabi songs", "punjabi hits")),
     Tamil("Tamil", listOf("tamil songs", "tamil hits")),
@@ -38,7 +39,6 @@ enum class MusicLanguage(val label: String, val queries: List<String> = emptyLis
     Gujarati("Gujarati", listOf("gujarati songs", "gujarati hits")),
     Urdu("Urdu", listOf("urdu ghazal songs", "urdu songs")),
     Bhojpuri("Bhojpuri", listOf("bhojpuri songs", "bhojpuri hits")),
-    English("English", listOf("english songs", "pop hits")),
     Other("Other", listOf("world music")),
     ;
 

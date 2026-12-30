@@ -53,6 +53,14 @@ class RecommendationsTest {
         val optedIn = Listening(setupComplete = true, discoveryStyle = "Bollywood")
         assertEquals(listOf("Bollywood music"), RecommendationEngine.personalizedSeedQueries(optedIn))
         assertEquals("Bollywood official remix", RecommendationEngine.remixQueries(optedIn).first())
+
+        // Top artists and explicit languages personalize remix/mashup queries.
+        val prefs = Listening(setupComplete = true, preferredLanguages = setOf("Punjabi"))
+        val top = listOf(RankedArtist("Karan Aujla", plays = 8, totalMs = 1_600_000), RankedArtist("Diljit Dosanjh", plays = 5, totalMs = 1_000_000))
+        val mixQueries = RecommendationEngine.remixQueries(prefs, topArtists = top)
+        assertTrue(mixQueries.any { it.contains("Karan Aujla") && it.contains("remix") })
+        assertTrue(mixQueries.any { it.contains("Karan Aujla") && it.contains("mashup") })
+        assertTrue(mixQueries.any { it.contains("Punjabi") })
     }
 
     @Test fun rankingFiltersMetadataDeduplicatesAndEnforcesDiversity() {

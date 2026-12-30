@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import org.aura.core.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -69,8 +70,8 @@ internal fun ForYouBanner(sections: List<RecommendationSection>, adventure: Adve
 }
 
 /**
- * Dedicated For You screen: ten explainable, adaptive sections plus an adventure control
- * and on-device quality metrics. Every action stays local; only the usual catalogue queries run.
+ * Dedicated For You screen: explainable, adaptive sections plus an adventure control.
+ * Every action stays local; only the usual catalogue queries run.
  */
 @Composable
 internal fun ForYouScreen(
@@ -86,12 +87,14 @@ internal fun ForYouScreen(
     onVisible: (List<Track>) -> Unit,
     onPlay: (RecommendationSection, Track) -> Unit,
     onNotForMe: (Track) -> Unit,
+    showBack: Boolean = true,
 ) {
     val p = O
     val a = LocalActions.current
     val motion = LocalMotion.current
     val bottomPad = LocalBottomPadding.current
     val scroll = rememberLazyListState()
+    val scope = rememberCoroutineScope()
 
     LazyColumn(
         state = scroll,
@@ -103,15 +106,17 @@ internal fun ForYouScreen(
                 Modifier.fillMaxWidth().padding(horizontal = Gut).padding(top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .surfacePanel(SegmentPos.Single, shape = RoundedCornerShape(13.dp))
-                        .pressScale(target = 0.92f, onClickLabel = "Back", onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) { Symbol(Glyph.Back, "Back", p.ink, 19.dp) }
-                Spacer(Modifier.width(10.dp))
+                if (showBack) {
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .surfacePanel(SegmentPos.Single, shape = RoundedCornerShape(13.dp))
+                            .pressScale(target = 0.92f, onClickLabel = "Back", onClick = onBack),
+                        contentAlignment = Alignment.Center,
+                    ) { Symbol(Glyph.Back, "Back", p.ink, 19.dp) }
+                    Spacer(Modifier.width(10.dp))
+                }
                 Heading("For you", 30, Modifier.weight(1f), pixel = true)
                 Row(
                     Modifier
@@ -165,36 +170,38 @@ internal fun ForYouScreen(
             }
         }
 
-        item(key = "quality") {
-            Column(
-                Modifier
-                    .padding(horizontal = Gut)
-                    .padding(top = 14.dp)
-                    .fillMaxWidth()
-                    .surfacePanel(SegmentPos.Single, fill = p.panel)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            ) {
-                Caption("How your recommendations are doing", p.limeInk)
-                Spacer(Modifier.height(5.dp))
-                if (quality.hasData) {
-                    Text(
-                        quality.summaryLine(),
-                        color = p.ink,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 19.sp,
-                    )
-                    Label(
-                        "${quality.overall.plays} recommended plays · ${quality.overall.notForMe} not for me. Updates on this device.",
-                        p.sub,
-                        Modifier.padding(top = 3.dp),
-                    )
-                } else {
-                    Label(
-                        "Play, save, finish or skip songs here and this screen learns what you like. All of it stays on this device.",
-                        p.sub,
-                    )
+        if (sections.size >= 3) {
+            item(key = "section_jumps") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = Gut, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(sections.indices.toList(), key = { "jump_${sections[it].id}" }) { index ->
+                        val sec = sections[index]
+                        Box(
+                            Modifier
+                                .clip(EdgePill)
+                                .background(p.raised)
+                                .border(0.7.dp, p.hairlineStrong, EdgePill)
+                                .pressScale(target = 0.95f) {
+                                    scope.launch {
+                                        val targetItem = 3 + index + (if (loading) 1 else 0) + (if (notice != null) 1 else 0)
+                                        if (motion) scroll.animateScrollToItem(targetItem)
+                                        else scroll.scrollToItem(targetItem)
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(sec.title, color = p.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        }
+                    }
                 }
+            }
+        }
+
+        if (loading && sections.isNotEmpty()) {
+            item(key = "loading_more") {
+                Label("Updating mixes…", p.limeInk, Modifier.padding(horizontal = Gut, vertical = 4.dp))
             }
         }
 
@@ -277,15 +284,17 @@ internal fun ForYouScreen(
                                     }
                                 }
                                 TrackTitle(card.track, active, Modifier.padding(top = 7.dp))
-                                Text(
-                                    card.reason,
-                                    color = p.limeInk.copy(alpha = 0.9f),
-                                    fontSize = 11.sp,
-                                    lineHeight = 14.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
+                                if (card.reason.isNotBlank() && section.kind !in setOf(SmartSection.YourDailyMix, SmartSection.BecauseYouPlayed, SmartSection.ContinueTheVibe)) {
+                                    Text(
+                                        card.reason,
+                                        color = p.limeInk.copy(alpha = 0.9f),
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
                                 Row(
                                     Modifier
                                         .heightIn(min = 36.dp)
@@ -302,6 +311,39 @@ internal fun ForYouScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        item(key = "quality") {
+            Column(
+                Modifier
+                    .padding(horizontal = Gut)
+                    .padding(top = 14.dp)
+                    .fillMaxWidth()
+                    .surfacePanel(SegmentPos.Single, fill = p.panel)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Caption("How your recommendations are doing", p.limeInk)
+                Spacer(Modifier.height(5.dp))
+                if (quality.hasData) {
+                    Text(
+                        quality.summaryLine(),
+                        color = p.ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 19.sp,
+                    )
+                    Label(
+                        "${quality.overall.plays} recommended plays · ${quality.overall.notForMe} not for me. Updates on this device.",
+                        p.sub,
+                        Modifier.padding(top = 3.dp),
+                    )
+                } else {
+                    Label(
+                        "Play, save, finish or skip songs here and this screen learns what you like. All of it stays on this device.",
+                        p.sub,
+                    )
                 }
             }
         }

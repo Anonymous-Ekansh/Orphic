@@ -10,6 +10,7 @@ data class ListenerProfile(
     val nickname: String? = null,
     // Older releases defaulted sync to true. Only an explicit choice enables the new counter.
     val countEnabled: Boolean = false,
+    val shareProfile: Boolean = false,
 ) {
     init {
         require(validName(name) && name == name.trim())
@@ -18,8 +19,12 @@ data class ListenerProfile(
 
     internal fun countFields(version: String, timestamp: Any): Map<String, Any> {
         check(countEnabled)
-        // The repository rules require a name. Use a constant, never profile data.
-        return mapOf("name" to "Listener", "appVersion" to version, "lastActive" to timestamp)
+        return buildMap {
+            put("name", if (shareProfile) name else "Listener")
+            if (shareProfile) nickname?.takeIf { it.isNotBlank() }?.let { put("nickname", it) }
+            put("appVersion", version)
+            put("lastActive", timestamp)
+        }
     }
 
     companion object {

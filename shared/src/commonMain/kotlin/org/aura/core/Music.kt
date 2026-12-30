@@ -240,3 +240,13 @@ fun parseContentRangeTotal(header: String?): Long {
     if (slash < 0 || slash == header.lastIndex) return -1L
     return header.substring(slash + 1).trim().toLongOrNull()?.takeIf { it > 0L } ?: -1L
 }
+
+private val COMPILATION_SPAM_REGEX = Regex(
+    """\b(?:top\s*(?:100|50|40|20)|top\s+hits(?:\s+music)?(?:\s+spotify)?\s+20\d\d|best\s+\w+\s+songs(?:\s+20\d\d)?|popular\s+english\s+songs|trending\s+music\s+20\d\d|viral\s+hits(?:\s+playlist)?|non[\s-]?stop\s+(?:hits|songs|mix)|jukebox|billboard\s+20\d\d)\b""",
+    RegexOption.IGNORE_CASE,
+)
+
+fun Track.dedupKey(): String = DiscoveryRotation.recording(this)
+
+/** True for SEO compilation videos that shouldn't pollute Home shelves. */
+fun Track.isCompilationSpam(): Boolean = COMPILATION_SPAM_REGEX.containsMatchIn(title)

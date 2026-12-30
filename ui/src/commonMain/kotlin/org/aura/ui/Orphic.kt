@@ -170,7 +170,7 @@ fun Orphic(
     listenerError: String?,
     saveListener: (String, String?, Boolean) -> Unit,
     countAvailable: Boolean,
-    onCountChange: (Boolean) -> Unit,
+    onCountChange: (Boolean, Boolean) -> Unit,
     update: UpdateStatus.Available?,
     dismissUpdate: () -> Unit,
     downloadUpdate: (UpdateStatus.Available) -> Unit,
@@ -206,6 +206,15 @@ fun Orphic(
     var fullscreenVideo by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
     var editingStep by rememberSaveable { mutableStateOf<OnboardingStep?>(null) }
+    var askedPrefs by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(listener, listening.setupComplete, listening.preferredLanguages, listening.preferredGenres) {
+        if (listener != null && listening.setupComplete && !askedPrefs &&
+            listening.preferredLanguages.isEmpty() && listening.preferredGenres.isEmpty()
+        ) {
+            askedPrefs = true
+            editingStep = OnboardingStep.Personalise
+        }
+    }
     var showImport by rememberSaveable { mutableStateOf(false) }
     var showStats by rememberSaveable { mutableStateOf(false) }
     var showEq by rememberSaveable { mutableStateOf(false) }

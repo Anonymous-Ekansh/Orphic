@@ -221,6 +221,9 @@ class ListeningTest {
         assertEquals(optedIn, restored)
         assertEquals(mapOf<String, Any>("name" to "Listener", "appVersion" to "0.7.0", "lastActive" to 123L),
             restored.countFields("0.7.0", 123L))
+        val shared = restored.copy(shareProfile = true).countFields("0.7.0", 123L)
+        assertEquals(profile.name, shared["name"])
+        assertEquals(profile.nickname, shared["nickname"])
         assertFailsWith<IllegalStateException> { restored.copy(countEnabled = false).countFields("0.7.0", 456L) }
     }
 
