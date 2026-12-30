@@ -104,6 +104,8 @@ fun Orphic(
     dismiss: () -> Unit,
     picks: Feed = Feed(),
     retryPicks: () -> Unit = {},
+    pickReasons: List<RankedRecommendation> = emptyList(),
+    dailyMixes: List<DailyMix> = emptyList(),
     mixes: Feed = Feed(),
     outputSound: OutputSound = OutputSound("Speaker", SoundProfile()),
     setSound: (SoundProfile) -> Unit = {},
@@ -483,6 +485,8 @@ fun Orphic(
                                                     topArtists = allStats.topArtists,
                                                     topTracks = allStats.topTracks,
                                                     forgotten = allStats.forgotten,
+                                                    pickReasons = pickReasons,
+                                                    dailyMixes = dailyMixes,
                                                     mixes = mixes,
                                                     onQuickSearch = { query ->
                                                         change { it.rememberedSearch(query) }

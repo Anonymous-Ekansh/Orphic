@@ -117,6 +117,7 @@ class AuraApp : Application() {
                 single { RecommendationTasteStore(app.filesDir.resolve("recommendation_state.json")) }
                 single { ForYouCache(app.filesDir.resolve("for_you_cache.json")) }
                 single { GraphCache(app.cacheDir.resolve("graph_cache.json")) }
+                single { BanditStore(app.filesDir.resolve("bandit_state.json")) }
                 single { WikidataMbidClient(get()) }
                 single { ListenBrainzLabsClient(get()) }
                 single { KeystoreCipher() }

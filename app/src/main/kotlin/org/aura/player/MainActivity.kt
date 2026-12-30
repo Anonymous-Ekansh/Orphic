@@ -142,6 +142,8 @@ class MainActivity : ComponentActivity() {
             val related by model.related.collectAsStateWithLifecycle()
             val profileReady by model.profileReady.collectAsStateWithLifecycle()
             val picks by model.picks.collectAsStateWithLifecycle()
+            val pickReasons by model.pickReasons.collectAsStateWithLifecycle()
+            val dailyMixes by model.dailyMixes.collectAsStateWithLifecycle()
             val mixes by model.mixes.collectAsStateWithLifecycle()
             val selectedMood by model.selectedMood.collectAsStateWithLifecycle()
             val moodFeed by model.moodFeed.collectAsStateWithLifecycle()
@@ -182,6 +184,8 @@ class MainActivity : ComponentActivity() {
                 countAvailable = model.countAvailable,
                 onCountChange = model::setListenerCount,
                 picks = picks, retryPicks = model::refreshPicks,
+                pickReasons = pickReasons,
+                dailyMixes = dailyMixes,
                 mixes = mixes,
                 outputSound = model.sound.state.collectAsStateWithLifecycle().value,
                 setSound = model.sound::update,
@@ -424,6 +428,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val scrobbleAuthStore by inject<ScrobbleAuthStore>()
     private val listenBrainz by inject<ListenBrainzClient>()
     private val graphCache by inject<GraphCache>()
+    private val banditStore by inject<BanditStore>()
     private val wikidataClient by inject<WikidataMbidClient>()
     private val lbLabsClient by inject<ListenBrainzLabsClient>()
     private val updateChecker by inject<UpdateChecker>()
@@ -654,7 +659,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun saveListener(name: String, nickname: String?, countEnabled: Boolean) {
         if (listener.value != null || savingListener.value || !ListenerProfile.validName(name)) return
-        val cleanNick = nickname?.trim()?.take(ListenerProfile.MAX_LENGTH)?.ifEmpty { null }
+        val cleanNick = nickname?.filterNot(Char::isISOControl)?.trim()?.take(ListenerProfile.MAX_LENGTH)?.ifEmpty { null }
         persistListener(ListenerProfile(name.trim(), nickname = cleanNick, countEnabled = countEnabled && countAvailable))
     }
 
@@ -778,6 +783,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         forYouJob?.cancel()
         picksJob?.cancel()
         picks.value = Feed()
+        homeArms = emptyMap()
         pickReasons.value = emptyList()
         forYouSections.value = emptyList()
         recommendationContexts.clear()
@@ -790,9 +796,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch(Dispatchers.IO) {
             historyStore.clear()
             forYouCache.clear()
-            recWrites.withLock { recommendationQuality.value = recommendationStore.clear().quality }
+            recWrites.withLock {
+                recommendationQuality.value = recommendationStore.clear().quality
+                banditStore.clear()
+                banditState = BanditState()
+            }
             monthStats.value = ListeningStats()
             allStats.value = ListeningStats()
+            dailyMixes.value = emptyList()
             message.value = "Cleared listening stats."
         }
     }
@@ -1201,6 +1212,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val profileReady = MutableStateFlow(false)
     val picks = MutableStateFlow(Feed())
     val pickReasons = MutableStateFlow<List<RankedRecommendation>>(emptyList())
+    val dailyMixes = MutableStateFlow<List<DailyMix>>(emptyList())
+    @Volatile private var banditState = BanditState()
+    private var homeArms: Map<String, BanditArm> = emptyMap()
     private var picksJob: Job? = null
     private var warmGraphJob: Job? = null
     private var autoplayJob: Job? = null
@@ -1236,6 +1250,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val features: DoubleArray,
         val atMs: Long,
         val previousKey: String?,
+        val arm: BanditArm? = null,
         var started: Boolean = false,
         var state: RecommendationPlayState = RecommendationPlayState(),
     )
@@ -1305,12 +1320,22 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         kind: RecommendationFeedbackKind,
         features: DoubleArray?,
         good: Boolean,
+        arm: BanditArm? = null,
     ) {
         if (listening.value.pauseHistory) return
+        val generation = rotationGeneration
         viewModelScope.launch {
             recWrites.withLock {
-                if (listening.value.pauseHistory) return@withLock
+                if (listening.value.pauseHistory || generation != rotationGeneration) return@withLock
                 val updated = withContext(Dispatchers.IO) {
+                    if (arm != null) {
+                        val outcome = if (good) ListenOutcome.Complete else ListenOutcome.InstantSkip
+                        banditState = ContextualBandit.update(banditState, arm, outcome,
+                            isReplay = kind == RecommendationFeedbackKind.Repeat,
+                            isFavourite = kind == RecommendationFeedbackKind.Save,
+                            nowMs = System.currentTimeMillis())
+                        banditStore.save(banditState)
+                    }
                     recommendationStore.update { state ->
                         RecommendationFeedback.apply(state, sectionId, kind, features, good)
                     }
@@ -1341,7 +1366,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         )
         context.state = decision.state
         for (kind in decision.kinds) {
-            recordRecommendation(context.sectionId, kind, context.features, RecommendationFeedback.goodOutcome(kind))
+            recordRecommendation(context.sectionId, kind, context.features, RecommendationFeedback.goodOutcome(kind), context.arm)
         }
     }
 
@@ -1658,16 +1683,22 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val listeningNow = listening.value
         val snapshot = lastTasteSnapshot ?: tasteSnapshotFor(listeningNow, emptyList(), now, hour)
         val tracks = section.cards.map { it.track }.filter {
-            it.hasPlaybackSource() && !listeningNow.isHidden(it) && recTrackKey(it) !in skippedThisSession
+            it.hasPlaybackSource() && !listeningNow.isHidden(it) &&
+                (it.sameAs(track) || recTrackKey(it) !in skippedThisSession)
         }
         val start = tracks.indexOfFirst { it.sameAs(track) }
         if (start < 0) return
         recommendationContexts.clear()
+        val favouriteArtists = listeningNow.favourites.flatMapTo(hashSetOf()) {
+            RecommendationEngine.splitArtistTokens(it.artist.name)
+        }
         for (index in start..tracks.lastIndex) {
             val candidate = tracks[index]
             registerRecommendationContext(recTrackKey(candidate), RecommendationPlayContext(
                 sectionId = section.id,
-                features = RankerFeatures.extract(candidate, snapshot, listeningNow, hour),
+                arm = if (section.id == "home") homeArms[recTrackKey(candidate)] else null,
+                features = RankerFeatures.extract(candidate, snapshot, listeningNow, hour,
+                    favourite = RecommendationEngine.splitArtistTokens(candidate.artist.name).any { it in favouriteArtists }),
                 atMs = now,
                 previousKey = tracks.getOrNull(index - 1)?.let(::recTrackKey),
             ))
@@ -1738,6 +1769,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }.getOrDefault(emptyList())
             }
             val recentEvents = SessionPicks.settled(events, pendingPlay)
+            val artistGenres = withContext(Dispatchers.IO) { graphCache.allFreshGenres() }
             val stats = allStats.value
             val ranked = RecommendationEngine.rank(
                 candidates = combined,
@@ -1749,7 +1781,20 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 nowMs = nowMs,
                 limit = 24,
                 maxPerArtist = 2,
-            )
+            ).let { list ->
+                if (artistGenres.isEmpty()) list else {
+                    // Tag-verified mood ordering: push conflicting genres below neutral/matching songs.
+                    list.mapIndexed { idx, track ->
+                        val pk = RecommendationEngine.primaryArtistKey(track.artist.name)
+                        val alignment = mood.genreAlignment(artistGenres[pk].orEmpty())
+                        Triple(track, alignment, idx)
+                    }.sortedWith(
+                        compareByDescending<Triple<Track, Double, Int>> { it.second >= 0.0 }
+                            .thenByDescending { it.second }
+                            .thenBy { it.third }
+                    ).map { it.first }
+                }
+            }
             val notice = loaded.mapNotNull { it.notice }.distinct().joinToString(" ")
                 .ifBlank { null }
                 .takeIf { ranked.isEmpty() }
@@ -1826,6 +1871,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (snapshotListening.pauseHistory) {
             picks.value = Feed("", loading = false)
             pickReasons.value = emptyList()
+            dailyMixes.value = emptyList()
+            homeArms = emptyMap()
             return
         }
         val stats = allStats.value
@@ -2003,10 +2050,53 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
             val currentListening = listening.value
             if (currentListening.pauseHistory) return@launch
-            val ranked = withContext(Dispatchers.Default) {
-                RecommendationEngine.rankGraphCandidates(
+            val cachedGenres = withContext(Dispatchers.IO) { graphCache.allFreshGenres() }
+            val (ranked, builtMixes, arms) = withContext(Dispatchers.Default) {
+                val artistGenres = cachedGenres.toMutableMap()
+                // Sparse network metadata must not disable clustering for new listeners.
+                for (song in recentEvents.map { it.track } + currentListening.favourites.take(80) +
+                    candidatePool.map { it.track }) {
+                    val artist = RecommendationEngine.primaryArtistKey(song.artist.name)
+                    if (artist.isBlank() || artistGenres[artist]?.isNotEmpty() == true) continue
+                    val genres = TasteTagger.tagsFor(song).genres.filterNot { it == MusicGenre.World }
+                    if (genres.isNotEmpty()) artistGenres[artist] = genres.mapTo(hashSetOf()) { it.label.lowercase() }
+                }
+                val (tasteProfile, _) = RecommendationEngine.buildProfile(
+                    listening = currentListening,
+                    topArtists = stats.topArtists,
+                    topTracks = stats.topTracks,
+                    forgotten = stats.forgotten,
+                    recentEvents = recentEvents,
+                    nowMs = nowMs,
+                )
+                val displayNames = buildMap {
+                    for (t in currentListening.favourites + currentListening.recent + currentListening.playlists.flatMap { it.tracks } + recentEvents.map { it.track }) {
+                        val pk = RecommendationEngine.primaryArtistKey(t.artist.name)
+                        if (pk.isNotEmpty() && pk !in this) put(pk, t.artist.name)
+                    }
+                }
+                val clusters = TasteProfileV3.buildTasteClusters(
+                    profile = tasteProfile,
+                    displayNames = displayNames,
+                    artistGenres = artistGenres,
+                    listening = currentListening,
+                    recentEvents = recentEvents,
+                )
+                val session = TasteProfileV3.buildSessionContext(
+                    recentEvents = recentEvents,
+                    artistGenres = artistGenres,
+                    listening = currentListening,
+                    nowMs = nowMs,
+                    currentHour = currentHour,
+                )
+                val ranked = CalibratedReranker.rank(
                     candidates = candidatePool,
                     listening = currentListening,
+                    artistGenres = artistGenres,
+                    clusters = clusters,
+                    session = session,
+                    banditState = banditState,
+                    rotation = rotation,
                     topArtists = stats.topArtists,
                     topTracks = stats.topTracks,
                     forgotten = stats.forgotten,
@@ -2014,9 +2104,29 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     nowMs = nowMs,
                     limit = 16,
                     maxPerArtist = 2,
-                    rotation = rotation,
+                    seed = nowMs / (15L * 60L * 1000L),
                 )
+                val arms = ranked.associate { rec ->
+                    val pk = RecommendationEngine.primaryArtistKey(rec.track.artist.name)
+                    val genres = artistGenres[pk].orEmpty()
+                    val bucket = TasteProfileV3.clusterBucketFor(rec.track, genres, clusters)
+                    val isDiscovery = tasteProfile.scoreArtist(rec.track.artist.name) <= 0.0
+                    recTrackKey(rec.track) to BanditArm(bucket, rec.source, isDiscovery)
+                }
+                val builtMixes = TasteProfileV3.buildDailyMixes(
+                    clusters = clusters,
+                    candidates = candidatePool,
+                    rotation = rotation,
+                    nowMs = nowMs,
+                    recentEvents = recentEvents,
+                    artistGenres = artistGenres,
+                    listening = currentListening,
+                )
+                Triple(ranked, builtMixes, arms)
             }
+            if (listening.value.pauseHistory) return@launch
+            homeArms = arms
+            dailyMixes.value = builtMixes
             val notice = loadNotice.takeIf { ranked.isEmpty() }
             picksRefreshedAtMs = System.currentTimeMillis()
             completedSincePicksRefresh = 0
@@ -2053,9 +2163,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             try {
                 val cachedMbid = graphCache.getMbid(key)
                 val mbid = if (cachedMbid != null) cachedMbid.mbid else {
-                    wikidataClient.resolveArtistMbid(target).also { resolved ->
-                        graphCache.putMbid(key, resolved)
-                    }
+                    val info = wikidataClient.resolveArtistInfo(target)
+                    graphCache.putMbid(key, info?.mbid, info?.genres.orEmpty())
+                    info?.mbid
                 } ?: return@launch
                 if (listening.value.pauseHistory) return@launch
                 val edges = lbLabsClient.similarArtists(mbid, target, limit = 20)
@@ -2152,7 +2262,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         for (fav in addedFavourites) {
                             activeRecommendationContext(recTrackKey(fav))?.let { ctx ->
                                 if (ctx.started && ctx.state.stage != RecommendationPlayStage.Skipped) {
-                                    recordRecommendation(ctx.sectionId, RecommendationFeedbackKind.Save, ctx.features, good = true)
+                                    recordRecommendation(ctx.sectionId, RecommendationFeedbackKind.Save, ctx.features, good = true, arm = ctx.arm)
                                 }
                             }
                         }
@@ -2332,6 +2442,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     val now = System.currentTimeMillis()
                     runCatching {
                         withContext(Dispatchers.IO) {
+                            banditState = banditStore.load()
                             monthStats.value = historyStore.stats(now - HistoryStore.THIRTY_DAYS_MS, now)
                             allStats.value = historyStore.stats(0L, now)
                         }

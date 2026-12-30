@@ -42,6 +42,7 @@ private fun PageMeter(pager: PagerState) {
 internal fun Spotlight(
     tracks: List<Track>, settings: () -> Unit, play: (Track) -> Unit,
     replay: () -> Unit, preferences: () -> Unit, loading: Boolean,
+    visible: Boolean, onVisible: (List<Track>) -> Unit,
 ) {
     val p = O
     val motion = LocalMotion.current
@@ -73,6 +74,14 @@ internal fun Spotlight(
             }
         if (tracks.isEmpty()) return@Column
         val pager = rememberPagerState { tracks.size }
+        val notify by rememberUpdatedState(onVisible)
+        val settled = tracks.getOrNull(pager.settledPage)
+        LaunchedEffect(visible, settled, pager.isScrollInProgress) {
+            if (visible && !pager.isScrollInProgress && settled != null) {
+                kotlinx.coroutines.delay(800)
+                notify(listOf(settled))
+            }
+        }
         HorizontalPager(pager, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = Gut),
             pageSpacing = 12.dp, key = { tracks[it].let { t -> t.provider + ":" + t.id } }) { index ->
             val song = tracks[index]

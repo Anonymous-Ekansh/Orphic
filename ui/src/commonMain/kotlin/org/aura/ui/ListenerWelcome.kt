@@ -107,7 +107,7 @@ internal fun ListenerWelcome(
 
             OutlinedTextField(
                 value = nickname,
-                onValueChange = { if (it.length <= ListenerProfile.MAX_LENGTH) nickname = it },
+                onValueChange = { if (it.length <= ListenerProfile.MAX_LENGTH) nickname = it.filterNot(Char::isISOControl) },
                 singleLine = true,
                 label = { Text("Nickname / handle (optional)", color = p.sub) },
                 placeholder = { Text("e.g. @nightlistener", color = p.sub.copy(alpha = 0.6f)) },

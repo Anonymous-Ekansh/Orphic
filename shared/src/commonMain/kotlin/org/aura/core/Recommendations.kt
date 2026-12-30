@@ -860,7 +860,7 @@ object RecommendationEngine {
         return score
     }
 
-    internal fun trackKey(track: Track): String = "${track.provider}:${track.id}"
+    fun trackKey(track: Track): String = "${track.provider}:${track.id}"
 
     private fun splitArtistSegments(raw: String): List<String> =
         raw.replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
@@ -868,7 +868,7 @@ object RecommendationEngine {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
-    internal fun splitArtistTokens(raw: String): List<String> =
+    fun splitArtistTokens(raw: String): List<String> =
         splitArtistSegments(raw).map(::normalizeArtistKey).filter { it.length >= 2 && it !in JUNK_ARTISTS }
 
     fun primaryArtistKey(raw: String): String =

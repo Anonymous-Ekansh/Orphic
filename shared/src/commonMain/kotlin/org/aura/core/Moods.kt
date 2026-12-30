@@ -2,14 +2,16 @@ package org.aura.core
 
 /**
  * Curated global moods for Orphic's dedicated Mood stations.
- * Each mood owns a rotating pool of region-neutral multi-genre queries so tapping a mood
- * opens a fresh playable mix directly instead of redirecting to Search.
+ * Each mood owns a rotating pool of region-neutral multi-genre queries plus preferred/excluded
+ * genre tags so Mood stations can verify tracks whenever artist genres are cached.
  */
 enum class Mood(
     val id: String,
     val label: String,
     val tagline: String,
     val queries: List<String>,
+    val preferredGenres: Set<String> = emptySet(),
+    val excludedGenres: Set<String> = emptySet(),
 ) {
     FeelGood(
         id = "feel_good",
@@ -21,6 +23,8 @@ enum class Mood(
             "sunny groove funk pop",
             "uplifting alt pop songs",
         ),
+        preferredGenres = setOf("pop", "indie pop", "funk", "disco", "dance-pop", "soul"),
+        excludedGenres = setOf("death metal", "black metal", "doom metal", "funeral doom"),
     ),
     Focus(
         id = "focus",
@@ -32,6 +36,8 @@ enum class Mood(
             "minimal electronic study music",
             "soft ambient piano focus",
         ),
+        preferredGenres = setOf("ambient", "lo-fi", "instrumental", "minimal", "classical", "electronic", "downtempo"),
+        excludedGenres = setOf("heavy metal", "death metal", "trap", "gangsta rap", "punk rock", "hardcore"),
     ),
     Chill(
         id = "chill",
@@ -43,6 +49,8 @@ enum class Mood(
             "mellow evening acoustic songs",
             "smooth downtempo neo soul",
         ),
+        preferredGenres = setOf("r&b", "contemporary r&b", "indie", "dream pop", "neo soul", "downtempo", "bedroom pop"),
+        excludedGenres = setOf("death metal", "hardcore punk", "dubstep", "thrash metal"),
     ),
     Workout(
         id = "workout",
@@ -54,6 +62,8 @@ enum class Mood(
             "fast tempo running songs",
             "energetic rock workout anthems",
         ),
+        preferredGenres = setOf("hip-hop", "electronic", "house", "hard rock", "drum and bass", "edm", "rap", "trap"),
+        excludedGenres = setOf("ambient", "lullaby", "new age", "sleep"),
     ),
     Romance(
         id = "romance",
@@ -65,6 +75,8 @@ enum class Mood(
             "warm acoustic love songs",
             "dreamy slow dance pop songs",
         ),
+        preferredGenres = setOf("r&b", "contemporary r&b", "soul", "indie pop", "ballad", "soft rock", "acoustic"),
+        excludedGenres = setOf("death metal", "thrash metal", "hardcore punk", "dubstep"),
     ),
     Party(
         id = "party",
@@ -76,6 +88,8 @@ enum class Mood(
             "upbeat hip hop party tracks",
             "funk disco dance hits",
         ),
+        preferredGenres = setOf("dance-pop", "house", "electronic", "hip-hop", "disco", "funk", "edm"),
+        excludedGenres = setOf("ambient", "classical", "lullaby", "funeral doom"),
     ),
     RainyDay(
         id = "rainy_day",
@@ -87,6 +101,8 @@ enum class Mood(
             "soft piano atmospheric songs",
             "dreamy melancholic indie pop",
         ),
+        preferredGenres = setOf("indie folk", "folk", "indie rock", "dream pop", "ambient", "acoustic", "piano"),
+        excludedGenres = setOf("dubstep", "thrash metal", "hardcore", "edm"),
     ),
     LateDrive(
         id = "late_drive",
@@ -98,6 +114,8 @@ enum class Mood(
             "alt pop midnight cruise",
             "melodic electronic night drive",
         ),
+        preferredGenres = setOf("synthwave", "synth-pop", "contemporary r&b", "electronic", "dream pop", "neo-psychedelia"),
+        excludedGenres = setOf("lullaby", "children's music", "bluegrass"),
     ),
     Sleep(
         id = "sleep",
@@ -109,6 +127,8 @@ enum class Mood(
             "calm soft acoustic lullabies",
             "quiet warm synthesizer sleep",
         ),
+        preferredGenres = setOf("ambient", "classical", "piano", "new age", "acoustic", "downtempo"),
+        excludedGenres = setOf("metal", "heavy metal", "trap", "punk", "hardcore", "dubstep", "rap", "rock"),
     ),
     Morning(
         id = "morning",
@@ -120,6 +140,8 @@ enum class Mood(
             "easy upbeat morning pop",
             "bright soul morning grooves",
         ),
+        preferredGenres = setOf("indie folk", "folk", "pop", "soul", "indie pop", "acoustic", "soft rock"),
+        excludedGenres = setOf("death metal", "black metal", "dubstep", "industrial"),
     );
 
     /** Returns [count] distinct queries rotated by [round] so refreshing delivers fresh songs. */
@@ -128,5 +150,21 @@ enum class Mood(
         val take = count.coerceIn(1, queries.size)
         val start = ((round % queries.size) + queries.size) % queries.size
         return List(take) { offset -> queries[(start + offset) % queries.size] }
+    }
+
+    /**
+     * Scores how well an artist's cached genres match this mood.
+     * Returns `0.0` when genres are unknown (neutral — never drops un-tagged songs).
+     */
+    fun genreAlignment(artistGenres: Set<String>): Double {
+        if (artistGenres.isEmpty()) return 0.0
+        var bonus = 0.0
+        var penalty = 0.0
+        for (raw in artistGenres) {
+            val g = TasteProfileV3.normalizeGenre(raw)
+            if (preferredGenres.any { g == it || g.contains(it) }) bonus += 0.65
+            if (excludedGenres.any { g == it || g.contains(it) }) penalty += 1.4
+        }
+        return (bonus.coerceAtMost(1.3) - penalty.coerceAtMost(2.8))
     }
 }

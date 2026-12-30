@@ -7,6 +7,7 @@ import java.io.File
 @Serializable
 data class CachedMbid(
     val mbid: String? = null,
+    val genres: List<String> = emptyList(),
     val fetchedAtMs: Long,
 )
 
@@ -24,7 +25,7 @@ data class CachedNeighborhood(
 
 @Serializable
 private data class GraphCacheSnapshot(
-    val version: Int = 1,
+    val version: Int = 2,
     val mbids: Map<String, CachedMbid> = emptyMap(),
     val similarEdges: Map<String, CachedEdges> = emptyMap(),
     val neighborhoods: Map<String, CachedNeighborhood> = emptyMap(),
@@ -32,11 +33,9 @@ private data class GraphCacheSnapshot(
 
 /**
  * Atomic, bounded disk cache (`graph_cache.json`) for rebuildable recommendation graph metadata:
- * - Wikidata artist -> MusicBrainz MBID lookups (30d hit / 7d negative miss)
+ * - Wikidata artist -> MusicBrainz MBID + P136 genres (30d hit / 7d negative miss)
  * - ListenBrainz Labs similar-artist edges (14d TTL)
  * - Spotify artist neighborhoods (24h TTL, metadata only — never stream URLs or tokens)
- *
- * Mirrors HomeFeedCache/LyricsDiskCache so aura.db stays strictly for user library & play history.
  */
 class GraphCache(
     private val file: File,
@@ -55,7 +54,7 @@ class GraphCache(
         if (!file.exists()) return
         try {
             val snap = json.decodeFromString(GraphCacheSnapshot.serializer(), file.readText())
-            if (snap.version != CURRENT_VERSION) {
+            if (snap.version < CURRENT_VERSION) {
                 runCatching { file.delete() }
                 return
             }
@@ -89,11 +88,11 @@ class GraphCache(
         }
     }
 
-    /** Returns `CachedMbid` if fresh (hit 30d / miss 7d), or `null` if absent or expired. */
+    /** Returns `CachedMbid` (including cached genres) if fresh (hit 30d / miss 7d). */
     fun getMbid(artistKey: String): CachedMbid? = synchronized(lock) {
         ensureLoadedLocked()
         val entry = mbids[artistKey] ?: return null
-        val ttl = if (entry.mbid != null) MBID_HIT_TTL_MS else MBID_MISS_TTL_MS
+        val ttl = if (entry.mbid != null || entry.genres.isNotEmpty()) MBID_HIT_TTL_MS else MBID_MISS_TTL_MS
         if (now() - entry.fetchedAtMs >= ttl) {
             mbids.remove(artistKey)
             return null
@@ -101,10 +100,28 @@ class GraphCache(
         entry
     }
 
-    fun putMbid(artistKey: String, mbid: String?) = synchronized(lock) {
+    fun putMbid(artistKey: String, mbid: String?, genres: List<String> = emptyList()) = synchronized(lock) {
         ensureLoadedLocked()
-        mbids[artistKey] = CachedMbid(mbid = mbid, fetchedAtMs = now())
+        mbids[artistKey] = CachedMbid(
+            mbid = mbid,
+            genres = genres.map(TasteProfileV3::normalizeGenre).filter { it.length >= 2 }.distinct().take(6),
+            fetchedAtMs = now(),
+        )
         persistLocked()
+    }
+
+    /** Snapshot of all fresh cached normalized genres keyed by primary artist key. */
+    fun allFreshGenres(): Map<String, Set<String>> = synchronized(lock) {
+        ensureLoadedLocked()
+        val current = now()
+        val result = LinkedHashMap<String, Set<String>>()
+        for ((key, entry) in mbids) {
+            if (entry.genres.isEmpty()) continue
+            if (current - entry.fetchedAtMs < MBID_HIT_TTL_MS) {
+                result[key] = entry.genres.toSet()
+            }
+        }
+        result
     }
 
     fun getSimilarEdges(artistKey: String): List<ArtistEdge>? = synchronized(lock) {
@@ -154,7 +171,7 @@ class GraphCache(
     }
 
     companion object {
-        private const val CURRENT_VERSION = 1
+        private const val CURRENT_VERSION = 2
         private const val MAX_MBIDS = 200
         private const val MAX_EDGE_LISTS = 150
         private const val MAX_NEIGHBORHOODS = 60
