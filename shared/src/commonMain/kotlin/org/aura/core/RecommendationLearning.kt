@@ -133,12 +133,14 @@ object RankerFeatures {
         snapshot: TasteSnapshot,
         listening: Listening,
         hourOfDay: Int,
+        tags: TrackTags = TasteTagger.tagsFor(track),
+        favourite: Boolean? = null,
     ): DoubleArray {
         val key = RecommendationEngine.trackKey(track)
         val signal = snapshot.trackSignals[key]
         val knownArtist = snapshot.isKnownArtist(track)
         val recentIndex = snapshot.recentTrackKeys.indexOf(key)
-        val favouriteArtist = listening.favourites.any { fav ->
+        val favouriteArtist = favourite ?: listening.favourites.any { fav ->
             RecommendationEngine.splitArtistTokens(fav.artist.name).any { token ->
                 token in RecommendationEngine.splitArtistTokens(track.artist.name)
             }
@@ -164,15 +166,15 @@ object RankerFeatures {
         }
         return doubleArrayOf(
             snapshot.artistAffinity(track.artist.name).coerceIn(0.0, 5.0) / 4.0,
-            snapshot.genreMatch(track),
-            snapshot.languageMatch(track),
+            snapshot.genreMatch(track, tags),
+            snapshot.languageMatch(track, tags),
             novelty,
             if (knownArtist) 1.0 else 0.0,
             signal?.completionRate ?: 0.0,
             ((signal?.repeats ?: 0) / 2.0).coerceIn(0.0, 1.0),
             skip,
             recentPenalty,
-            maxOf(snapshot.hourAffinity(hourOfDay), snapshot.dayPartAffinity(hourOfDay)),
+            snapshot.contextMatch(track, hourOfDay, tags),
             quality,
             if (favouriteArtist) 1.0 else 0.0,
             ((signal?.playlistAdds ?: 0) / 2.0).coerceIn(0.0, 1.0),
@@ -222,6 +224,7 @@ data class QualityCounters(
 data class RecommendationQuality(
     val overall: QualityCounters = QualityCounters(),
     val bySection: Map<String, QualityCounters> = emptyMap(),
+    val discoveries: Map<String, DiscoveryFeedback> = emptyMap(),
 ) {
     val hasData: Boolean get() = overall.plays > 0 || overall.notForMe > 0
 
@@ -243,6 +246,24 @@ data class RecommendationQuality(
         val save = (overall.saveRate * 100).toInt()
         return "Completion $completion% · Skips $skip% · Saves $save%"
     }
+}
+
+/** Decayed outcomes for unfamiliar artists. A run of skips in radio should not
+ * permanently narrow a listener's weekly discoveries. */
+@Serializable
+data class DiscoveryFeedback(val positive: Double = 0.0, val negative: Double = 0.0) {
+    fun observe(kind: RecommendationFeedbackKind): DiscoveryFeedback {
+        val weight = when (kind) {
+            RecommendationFeedbackKind.Save, RecommendationFeedbackKind.NotForMe -> 1.5
+            RecommendationFeedbackKind.Complete, RecommendationFeedbackKind.Skip -> 1.0
+            RecommendationFeedbackKind.Repeat -> 0.5
+            else -> return this
+        }
+        return if (RecommendationFeedback.goodOutcome(kind)) DiscoveryFeedback(positive * 0.94 + weight, negative * 0.94)
+            else DiscoveryFeedback(positive * 0.94, negative * 0.94 + weight)
+    }
+
+    val preference: Double get() = (positive - negative) / (positive + negative + 5.0)
 }
 
 /** Stage of one recommended play. A play reaches at most one of Completed or Skipped. */
@@ -318,6 +339,7 @@ object RecommendationOutcomeTracker {
 data class RecommendationTasteState(
     val ranker: RankerState = RankerState(),
     val quality: RecommendationQuality = RecommendationQuality(),
+    val rotation: RotationHistory = RotationHistory(),
 )
 
 /**
@@ -332,10 +354,14 @@ object RecommendationFeedback {
         features: DoubleArray?,
         goodOutcome: Boolean,
     ): RecommendationTasteState {
-        val quality = state.quality.record(sectionId, kind)
+        var quality = state.quality.record(sectionId, kind)
         val trainable = kind != RecommendationFeedbackKind.Impression &&
             kind != RecommendationFeedbackKind.Play &&
             features != null && features.size == OnDeviceRanker.FEATURE_COUNT
+        if (trainable && features!![3] == 1.0) {
+            val response = quality.discoveries[sectionId] ?: DiscoveryFeedback()
+            quality = quality.copy(discoveries = quality.discoveries + (sectionId to response.observe(kind)))
+        }
         val ranker = if (trainable) {
             OnDeviceRanker.fromState(state.ranker).trainOne(features!!, if (goodOutcome) 1.0 else 0.0).toState()
         } else state.ranker
@@ -369,6 +395,9 @@ object RecommendationFeedback {
         )
         return RecommendationQuality(
             overall = clean(quality.overall),
+            discoveries = quality.discoveries.entries.take(64).associate { (id, signal) ->
+                id to DiscoveryFeedback(signal.positive.coerceIn(0.0, 30.0), signal.negative.coerceIn(0.0, 30.0))
+            },
             bySection = quality.bySection.entries.take(64).associate { it.key to clean(it.value) },
         )
     }

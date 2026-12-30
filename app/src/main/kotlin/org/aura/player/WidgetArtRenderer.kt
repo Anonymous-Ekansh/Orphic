@@ -250,20 +250,22 @@ object WidgetArtRenderer {
         val cy = sizePx / 2f
         val r = sizePx * 0.44f
 
-        // Soft ambient halo around button
+        val circleColor = readableAccent(accentArgb)
+        // Soft ambient halo around button matching the progress ribbon accent
         val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
                 cx, cy, sizePx * 0.52f,
-                intArrayOf(Color.argb(if (playing) 105 else 65, Color.red(LIME), Color.green(LIME), Color.blue(LIME)), Color.TRANSPARENT),
+                intArrayOf(
+                    Color.argb(if (playing) 105 else 65, Color.red(circleColor), Color.green(circleColor), Color.blue(circleColor)),
+                    Color.TRANSPARENT,
+                ),
                 floatArrayOf(0.55f, 1f),
                 Shader.TileMode.CLAMP,
             )
         }
         canvas.drawCircle(cx, cy, sizePx * 0.52f, halo)
 
-        val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (playing) LIME else readableAccent(accentArgb)
-        }
+        val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = circleColor }
         canvas.drawCircle(cx, cy, r, circlePaint)
 
         val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0B0C0E") }

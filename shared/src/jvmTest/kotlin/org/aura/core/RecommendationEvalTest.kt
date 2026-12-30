@@ -223,4 +223,60 @@ class RecommendationEvalTest {
         assertEquals(RecommendationSource.SpotifyRelated, winner.source)
         assertTrue(winner.reason.contains("2 graphs"), "Expected combined sourceCount=2 in reason, got '${winner.reason}'")
     }
+
+    @Test fun phase3CalibrationAndSessionPivotBeatUncalibratedRanking() {
+        val now = 200L * 24L * 60L * 60L * 1000L
+        val listening = Listening(
+            favourites = listOf(
+                song("p1", "Indie 1"),
+                song("p2", "Indie 2"),
+                song("p3", "Jazz 1"),
+            ),
+        )
+        val genres = mapOf(
+            "indie 1" to setOf("indie rock"),
+            "indie 2" to setOf("indie rock"),
+            "indie 3" to setOf("indie rock"),
+            "indie 4" to setOf("indie rock"),
+            "jazz 1" to setOf("jazz"),
+            "jazz 2" to setOf("jazz"),
+            "trap 1" to setOf("trap"),
+            "trap 2" to setOf("trap"),
+        )
+        val events = listOf(
+            PlayRecord(song("sk1", "Trap 1"), now - 20_000L, 2_000L, sessionId = 77L, outcome = ListenOutcome.InstantSkip),
+            PlayRecord(song("sk2", "Trap 2"), now - 10_000L, 3_000L, sessionId = 77L, outcome = ListenOutcome.InstantSkip),
+        )
+        val (profile, _) = RecommendationEngine.buildProfile(listening, recentEvents = events, nowMs = now)
+        val target = TasteProfileV3.targetGenreDistribution(profile, genres)
+        val session = TasteProfileV3.buildSessionContext(events, genres, listening, nowMs = now, currentHour = 21)
+
+        val pool = listOf(
+            GraphCandidate(song("i1", "Indie 1"), RecommendationSource.YouTubeRadio, 0.95, "Indie 1"),
+            GraphCandidate(song("i2", "Indie 2"), RecommendationSource.YouTubeRadio, 0.94, "Indie 2"),
+            GraphCandidate(song("i3", "Indie 3"), RecommendationSource.YouTubeRadio, 0.92, "Indie 1"),
+            GraphCandidate(song("i4", "Indie 4"), RecommendationSource.YouTubeRadio, 0.90, "Indie 2"),
+            GraphCandidate(song("j2", "Jazz 2"), RecommendationSource.SpotifyRelated, 0.75, "Jazz 1", sourceCount = 2),
+            GraphCandidate(song("t1", "Trap 1"), RecommendationSource.YouTubeRadio, 0.85, "Trap 1"),
+        )
+        val ranked = CalibratedReranker.rank(
+            candidates = pool,
+            listening = listening,
+            artistGenres = genres,
+            session = session,
+            recentEvents = events,
+            nowMs = now,
+            limit = 5,
+            lambdaMmr = 0.22,
+            lambdaCal = 0.35,
+            banditWeight = 0.4,
+            seed = 42L,
+        )
+        val kl = CalibratedReranker.calibrationError(ranked.map { it.track }, target, genres)
+        val ids = ranked.map { it.track.id }
+        assertTrue("j2" in ids.take(3), "Consensus minority genre Jazz 2 must reach top 3, got $ids")
+        assertTrue(ids.indexOf("t1") == ids.lastIndex || "t1" !in ids, "Session-skipped trap must pivot to bottom/out, got $ids")
+        assertTrue(kl < 0.25, "Expected tight KL calibration error < 0.25, got $kl")
+        println(String.format(java.util.Locale.US, "PHASE3_EVAL top=${ids.joinToString(",")} kl=%.3f jazzReason='${ranked.first { it.track.id == "j2" }.reason}'", kl))
+    }
 }

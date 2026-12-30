@@ -55,6 +55,21 @@ WHERE outcome NOT IN ('instant_skip', 'early_skip')
 ORDER BY played_at_ms DESC
 LIMIT ?;
 
+-- Retain repeated favourites beyond the recent-event window without loading a year of plays.
+-- Count distinct days so a single looping session cannot dominate the long-term profile.
+durableTracks:
+SELECT provider, track_id, title, artist, album, duration_ms, artwork,
+       MAX(played_at_ms) AS last_play,
+       COUNT(DISTINCT CASE WHEN outcome IN ('complete', 'substantial')
+          OR (outcome = 'legacy' AND play_time_ms >= 60000)
+          THEN played_at_ms / 86400000 END) AS active_days
+FROM play_event
+WHERE played_at_ms BETWEEN :since AND :now
+GROUP BY provider, track_id
+HAVING active_days >= 2 AND outcome NOT IN ('instant_skip', 'early_skip')
+ORDER BY active_days DESC, last_play DESC, provider, track_id
+LIMIT 240;
+
 recentSkipsSince:
 SELECT provider, track_id, title, artist, album, duration_ms, artwork,
        played_at_ms, play_time_ms, hour_of_day, day_of_week, session_id, outcome, is_replay

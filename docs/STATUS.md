@@ -3,12 +3,12 @@
 The playback service owns network recovery, queue checkpoints and the sleep timer.
 Queue restoration starts paused. The cursor commits one of two queue files, so a failed replacement leaves the old revision readable. Invalid rows and missing owned files are omitted on restore. If the selected row disappeared, restoration selects the next surviving row in play order at zero. A revoked content URI may still fail at open.
 Connection failures allow at most two service retries per minute for the current item. A verified expired URL or changed rendition can trigger one time-based recovery. Refusals stay terminal. Local copies have the local startup threshold and network preloading backs off after rebuffering. Pause History disables checkpoints and removes the saved queue.
-Playlist shuffle starts at the front of a random permutation of playable occurrences. It preserves the original playlist. Download planning runs off the UI thread and counts duplicate provider IDs once. The current streaming providers do not grant new downloads.
+Playlist shuffle starts at the front of a random permutation of playable occurrences. It preserves the original playlist. Download planning runs off the UI thread and counts duplicate provider IDs once. YouTube downloads require explicit confirmation of permission. Persistent caching is separately opt-in. Spotify listings remain metadata only.
 Only exact provider IDs can use completed downloads. Provider playback and disk cache permissions remain separate.
 
 The release targets for startup time, playback success, crash rate and background requests still require device testing.
 
-Sound settings follow the Android output. Profiles remain local to the installation and are separate from library backups.
+On Android 14 or later a matching USB mixer preference is requested only with flat processing and a compatible output format. This does not certify end-to-end fidelity. Sound settings follow the Android output. Profiles remain local to the installation and are separate from library backups.
 Import headphone corrections from an AutoEq ParametricEQ text file with a preamp and up to ten peak or shelf filters.
 The processor supports mono and stereo PCM16. Normalization prefers source loudness, then ReplayGain track tags. Untagged audio uses a gated, attenuation-only stereo RMS estimate. This is neither an integrated LUFS reading nor a guarantee of uniform song loudness. EQ boosts use linked sample limiting. Imported headphone curves can be recalled on other outputs without changing balance, Bluetooth resume, mono or crossfade.
 Crossfade is off by default. Compatible tracks use Media3 gapless playback. Overlap requires a ready second decoder and is disabled for video, repeat-one and end-of-track sleep.
@@ -27,12 +27,24 @@ For you runs on the device. It reads local play history, favourites, playlists, 
 
 The ranker has 16 normalized features, including session transition, co-artist similarity and forgotten favourite. New rankers start with zero weights so the first skip can lower a score even for an otherwise strong match. Existing 16-feature learned weights stay intact. The correction reaches full strength after eight samples. Its state and quality counters are stored in `recommendation_state.json`. States from the older 13-feature layout are ignored and the ranker retrains. Ranking uses diversity-aware selection (artist, genre, language and album repeats are penalized), continuity sections follow their seed instead of a forced novelty quota, and measured quality tunes exploration: a high skip rate lowers the novelty bonus and favours familiar picks.
 
+Home combines locally inferred genres with cached Wikidata genre labels, clusters artists into Daily Mixes and balances taste coverage with artist diversity. A bounded on-device bandit learns which discovery sources work in each cluster from attributed Home plays. Clearing stats resets its state.
+
 One recommended play has one terminal outcome. The play tracker can insert a row at 10 seconds with an early-skip label while listening continues. The app ignores that label, and a track context moves once to Skipped or Completed, so one play never counts as both. Repeat counts at most once after a completion and never after a skip. "Not for me" hides the track through the existing hidden-track list. Old version 1 backups without adventure or language and genre fields still restore. Home and For you can show a provisional row after ten seconds of actual listening or a favourite. The row uses existing candidates without a dedicated network request. Skips remove the item and a later positive listen can release its 24-hour cooldown. For you loads on demand, shares provider calls across sections and refreshes stale rows progressively. Cache reuse lasts up to one hour within the day. Clearing stats resets the ranker and cached sections.
 
-Radio prefers fresh tracks across the last 200 suggestions in memory. A thin pool can use one additional continuation page and then fall back to older picks. Recommendation play counters start on playback, including subsequent queued tracks. No device or listener study has established a retention or quality advantage.
+Home and For you rotate distinct artist seeds. Up to 240 tracks completed substantially on multiple days in the past year provide a slower taste signal alongside the recent window. The ranker uses per-artist and per-genre time preferences, and unfamiliar-artist feedback adjusts exploration by section. Visible recommendations and queued radio tracks have separate local fingerprint histories of up to 1,200 each. Their influence expires after 28 and 14 days respectively. Pause history bypasses rotation memory and clearing stats removes it.
+
+Radio checks up to four pages within eight seconds when a full fresh batch is unavailable. It retains usable results if later pages fail and stops on token cycles. Recommendation play counters start on playback, including subsequent queued tracks. No device or listener study has established a retention or quality advantage.
 
 `SmartRecommendationEvalTest` is a deterministic offline evaluation on a fixed sample history. It ranks the same candidate pool with a generic cold snapshot and with the learned snapshot, passes the outcomes through the real outcome tracker and quality counters, and writes skip rate, completion rate and artist diversity to `shared/build/reports/recommendation-eval.txt`. Outcomes are simulated (liked tracks complete, off-taste tracks early-skip), so the numbers show ranking quality on that sample, not real-listener results.
 
+For you keeps its shelves, Adventure level and feedback controls. The section shortcut chips, repetitive captions and in-feed quality panel are hidden. Recommendation quality remains available in listening stats.
+
+# Appearance and sharing
+
+Accent colour offers twelve swatches and custom six-digit hex input. The lyrics card editor previews one to eight nonblank source lines from a selected position. PNG export fits wrapped text to the available area.
+
+Listener counts remain optional. Profile sharing starts checked for new profiles and can be switched off independently before enabling counts. Existing profiles already reporting anonymously keep that setting.
+
 # Lyrics translation
 
-Translation requires a local opt-in and a visible lyrics view in the foreground. Requests are bounded and cancelled when the view closes. Translation uses a Google web endpoint with no availability guarantee. Provider failures preserve the original lines and timing. Clearing the cache also invalidates pending writes.
+LyricsPlus and lyrics.ovh back up LRCLIB when no usable match is available. Translation requires a local opt-in and a visible lyrics view in the foreground. Requests are bounded and cancelled when the view closes. Translation uses a Google web endpoint with no availability guarantee. Provider failures preserve the original lines and timing. Clearing the cache also invalidates pending writes.

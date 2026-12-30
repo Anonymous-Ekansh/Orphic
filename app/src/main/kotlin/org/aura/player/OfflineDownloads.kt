@@ -5,6 +5,8 @@ import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,11 +121,7 @@ class OfflineDownloads(
                     error("Downloaded file was empty. Please retry.")
                 }
 
-                // Clean any previous format file for the same track before committing.
-                AUDIO_EXTENSIONS.forEach { oldExt ->
-                    val old = File(dir, "$stem.$oldExt")
-                    if (old != target && old.exists()) old.delete()
-                }
+                currentCoroutineContext().ensureActive()
                 dir.mkdirs()
                 try {
                     Files.move(temp.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
@@ -188,6 +186,7 @@ class OfflineDownloads(
         RandomAccessFile(temp, "rw").use { raf ->
             raf.setLength(0L)
             while (total <= 0L || offset < total) {
+                currentCoroutineContext().ensureActive()
                 val end = if (total > 0L) minOf(offset + CHUNK_BYTES - 1L, total - 1L) else (offset + CHUNK_BYTES - 1L)
                 val req = Request.Builder()
                     .url(stream.url)
@@ -199,25 +198,31 @@ class OfflineDownloads(
                     httpClient.newCall(req).execute().use { res ->
                         when (res.code) {
                             206 -> {
-                                val rangeTotal = parseContentRangeTotal(res.header("Content-Range"))
-                                if (rangeTotal > 0L) total = rangeTotal
+                                val header = res.header("Content-Range").orEmpty()
+                                val rangeTotal = parseContentRangeTotal(header)
+                                val rangeEnd = header.substringAfter('-').substringBefore('/').toLongOrNull()
+                                if (!header.startsWith("bytes $offset-") || rangeEnd == null ||
+                                    rangeEnd !in offset..end || rangeTotal <= rangeEnd ||
+                                    (total > 0L && total != rangeTotal)) throw IOException("Invalid audio range")
+                                total = rangeTotal
                                 val body = res.body ?: throw IOException("Empty chunk body")
                                 raf.seek(offset)
                                 val buf = ByteArray(16 * 1024)
                                 var chunkRead = 0L
                                 body.byteStream().use { input ->
                                     while (true) {
+                                        currentCoroutineContext().ensureActive()
                                         val read = input.read(buf)
                                         if (read < 0) break
                                         raf.write(buf, 0, read)
                                         chunkRead += read
                                     }
                                 }
-                                if (chunkRead == 0L) throw IOException("Empty chunk stream")
+                                if (chunkRead != rangeEnd - offset + 1L) throw IOException("Incomplete audio range")
                                 offset += chunkRead
                                 onProgress(offset, total)
                                 attempts = 0
-                                if (total <= 0L && chunkRead < CHUNK_BYTES) true else false
+                                false
                             }
                             200 -> {
                                 if (offset > 0L) throw IOException("Unexpected 200 during range download")
@@ -229,6 +234,7 @@ class OfflineDownloads(
                                 var readTotal = 0L
                                 body.byteStream().use { input ->
                                     while (true) {
+                                        currentCoroutineContext().ensureActive()
                                         val read = input.read(buf)
                                         if (read < 0) break
                                         raf.write(buf, 0, read)
@@ -236,20 +242,18 @@ class OfflineDownloads(
                                         onProgress(readTotal, total)
                                     }
                                 }
+                                if (total > 0L && readTotal != total) throw IOException("Response ended early")
                                 offset = readTotal
-                                if (total > 0L && readTotal < total) throw IOException("Response ended early")
                                 true
                             }
-                            416 -> {
-                                // Requested past EOF: treat as finished when we already received bytes.
-                                if (offset > 0L) true else throw IOException("HTTP 416 before any bytes received")
-                            }
+                            416 -> throw IOException("Incomplete offline transfer")
                             else -> throw IOException("Download failed (HTTP ${res.code}).")
                         }
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (err: IOException) {
+                    raf.setLength(offset)
                     attempts++
                     if (attempts >= MAX_CHUNK_RETRIES) throw err
                     delay(400L * attempts)

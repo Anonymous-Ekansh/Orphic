@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -340,7 +342,18 @@ internal fun displayLicense(raw: String?): String? {
                                 a.removeDownload(track)
                                 close()
                             })
-                            is DownloadState.Failed, DownloadState.Idle -> Unit
+                            is DownloadState.Failed -> if (track.provider == "YouTube") {
+                                add(Triple(Glyph.Download, "Retry offline download") {
+                                    a.downloadTrack(track)
+                                    close()
+                                })
+                            }
+                            DownloadState.Idle -> if (track.provider == "YouTube") {
+                                add(Triple(Glyph.Download, "Download for offline") {
+                                    a.downloadTrack(track)
+                                    close()
+                                })
+                            }
                         }
                     }
                     if (track.availability == Availability.Stream && origin == null) {
@@ -1319,7 +1332,7 @@ private class QueuePreview(tracks: List<Track>) {
 @Composable internal fun Settings(
     listener: ListenerProfile,
     countAvailable: Boolean,
-    onCountChange: (Boolean) -> Unit,
+    onCountChange: (Boolean, Boolean) -> Unit,
     darkTheme: Boolean,
     motion: Boolean,
     current: Track?,
@@ -1350,6 +1363,8 @@ private class QueuePreview(tracks: List<Track>) {
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(category != null) { category = null }
     var pickTheme by remember { mutableStateOf(false) }
+    var pickAccent by remember { mutableStateOf(false) }
+    var pickNavTabs by remember { mutableStateOf(false) }
     var pickMotion by remember { mutableStateOf(false) }
     var pickSpeed by remember { mutableStateOf(false) }
     var pickPitch by remember { mutableStateOf(false) }
@@ -1386,6 +1401,22 @@ private class QueuePreview(tracks: List<Track>) {
             selected = s.themeMode,
             onSelect = { mode -> a.change { it.copy(themeMode = mode) } },
             onDismiss = { pickTheme = false },
+        )
+    }
+    if (pickAccent) {
+        AccentColorSheet(
+            preset = s.accent,
+            customHex = s.customAccentHex,
+            onSelectPreset = { p -> a.change { it.copy(accent = p, customAccentHex = null) } },
+            onSelectCustom = { hex -> a.change { it.copy(customAccentHex = hex) } },
+            onDismiss = { pickAccent = false },
+        )
+    }
+    if (pickNavTabs) {
+        NavTabsSheet(
+            hiddenTabs = s.hiddenNavTabs,
+            onToggle = { id -> a.change { it.toggleNavTab(id) } },
+            onDismiss = { pickNavTabs = false },
         )
     }
     if (pickMotion) {
@@ -1504,10 +1535,34 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsValueRow(
                         icon = if (darkTheme) Glyph.Moon else Glyph.Sun,
                         title = "Theme",
-                        subtitle = "Choose how Orphic looks.",
+                        subtitle = "Dark, pitch-black AMOLED, Light or System.",
                         value = s.themeMode.label,
                         pos = SegmentPos.First,
                         onClick = { pickTheme = true },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Spark,
+                        title = "Accent colour",
+                        subtitle = "Pick a preset swatch or enter any hex colour.",
+                        value = s.customAccentHex?.let { "#${it.removePrefix("#").uppercase()}" } ?: s.accent.label,
+                        pos = SegmentPos.Middle,
+                        onClick = { pickAccent = true },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Spark,
+                        title = "Album colours",
+                        subtitle = "Tint player controls & lyrics from cover art.",
+                        checked = s.dynamicColors,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(dynamicColors = v) } },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Home,
+                        title = "Navigation tabs",
+                        subtitle = "Choose which tabs appear in the bar.",
+                        value = "${4 - s.hiddenNavTabs.size} shown",
+                        pos = SegmentPos.Middle,
+                        onClick = { pickNavTabs = true },
                     )
                     SettingsValueRow(
                         icon = Glyph.Speed,
@@ -1518,12 +1573,28 @@ private class QueuePreview(tracks: List<Track>) {
                         onClick = { pickMotion = true },
                     )
                     SettingsSwitchRow(
+                        icon = Glyph.Tune,
+                        title = "Haptic feedback",
+                        subtitle = "Subtle taps on tabs, seek and lyrics.",
+                        checked = s.hapticsEnabled,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(hapticsEnabled = v) } },
+                    )
+                    SettingsSwitchRow(
                         icon = Glyph.Bars,
                         title = "Scroll long titles",
                         subtitle = "Reveal the current song’s full title.",
                         checked = s.marqueeEnabled,
-                        pos = if (supportsBlur) SegmentPos.Middle else SegmentPos.Last,
+                        pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(marqueeEnabled = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.CardView,
+                        title = "Glass panels",
+                        subtitle = "Translucent sheen on bars & cards.",
+                        checked = s.glassBlur,
+                        pos = if (supportsBlur) SegmentPos.Middle else SegmentPos.Last,
+                        onChange = { v -> a.change { it.copy(glassBlur = v) } },
                     )
                     if (supportsBlur) SettingsSwitchRow(
                         icon = Glyph.Spark,
@@ -1533,9 +1604,9 @@ private class QueuePreview(tracks: List<Track>) {
                             !motion -> "Paused while motion is reduced."
                             else -> "Cast a soft reflection below the cover."
                         },
-                        checked = s.ambientGlow && s.glassBlur,
+                        checked = s.ambientGlow,
                         pos = SegmentPos.Last,
-                        onChange = { v -> a.change { it.copy(ambientGlow = v, glassBlur = v) } },
+                        onChange = { v -> a.change { it.copy(ambientGlow = v) } },
                     )
                     Heading("Lyrics", 19, Modifier.padding(top = 18.dp, bottom = 8.dp))
                     SettingsSwitchRow(
@@ -1664,7 +1735,15 @@ private class QueuePreview(tracks: List<Track>) {
                             subtitle = "Send an anonymous ID, app version and last visit to Firebase.",
                             checked = listener.countEnabled,
                             pos = SegmentPos.Middle,
-                            onChange = onCountChange,
+                            onChange = { onCountChange(it, listener.shareProfile) },
+                        )
+                        SettingsSwitchRow(
+                            icon = Glyph.History,
+                            title = "Share profile with listener count",
+                            subtitle = "Include your name and nickname in Firebase when listener counts are enabled.",
+                            checked = listener.shareProfile,
+                            pos = SegmentPos.Middle,
+                            onChange = { onCountChange(listener.countEnabled, it) },
                         )
                     }
                     SettingsValueRow(
@@ -1674,6 +1753,14 @@ private class QueuePreview(tracks: List<Track>) {
                         value = if (listenBrainzUser != null) (if (s.listenBrainzEnabled) "On" else "Paused") else "Off",
                         pos = SegmentPos.Middle,
                         onClick = openListenBrainz,
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Download,
+                        title = "Cache streamed audio",
+                        subtitle = "Use up to 256 MB. Enable only for streams you have permission to store.",
+                        checked = s.mediaCacheEnabled && s.cachePermissionConfirmed,
+                        pos = SegmentPos.Middle,
+                        onChange = { value -> a.change { it.copy(mediaCacheEnabled = value, cachePermissionConfirmed = value) } },
                     )
                     SettingsValueRow(
                         icon = Glyph.Trash,
@@ -1837,5 +1924,144 @@ private class QueuePreview(tracks: List<Track>) {
             }
         }
         Spacer(Modifier.height(14.dp))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccentColorSheet(
+    preset: AccentPreset,
+    customHex: String?,
+    onSelectPreset: (AccentPreset) -> Unit,
+    onSelectCustom: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = O
+    var hexInput by remember(customHex) { mutableStateOf(customHex?.removePrefix("#")?.uppercase().orEmpty()) }
+    val parsed = parseAccentHex(hexInput)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = p.sheetBg,
+        contentColor = p.ink,
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.34f), EdgePill))
+        },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = Gut).padding(bottom = 26.dp),
+        ) {
+            Heading("Accent colour", 22, Modifier.padding(vertical = 10.dp))
+            val palette = remember {
+                listOf(AccentPreset.Lime, AccentPreset.Green, AccentPreset.Mint, AccentPreset.Cyan,
+                    AccentPreset.Blue, AccentPreset.Violet, AccentPreset.Rose, AccentPreset.Red,
+                    AccentPreset.Coral, AccentPreset.Orange, AccentPreset.Amber, AccentPreset.Yellow)
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val columns = if (maxWidth < 320.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f) 3 else 4
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    palette.chunked(columns).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { item ->
+                                val selected = customHex == null && item == preset
+                                val tint = Color(item.argb)
+                                val shape = RoundedCornerShape(15.dp)
+                                Column(
+                                    Modifier.weight(1f).clip(shape)
+                                        .background(if (selected) tint.copy(alpha = 0.14f) else p.panel)
+                                        .border(if (selected) 2.dp else 1.dp, if (selected) p.limeInk else p.hairline, shape)
+                                        .selectable(selected, role = Role.RadioButton) { onSelectPreset(item); onDismiss() }
+                                        .padding(vertical = 9.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(Modifier.size(34.dp).background(tint, EdgePill)
+                                        .border(1.dp, p.ink.copy(alpha = 0.14f), EdgePill),
+                                        contentAlignment = Alignment.Center) {
+                                        if (selected) Symbol(Glyph.Check, tint = pickOnAccent(tint), size = 19.dp)
+                                    }
+                                    Text(item.label, Modifier.padding(top = 5.dp), color = p.ink, fontSize = 11.sp,
+                                        lineHeight = 13.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Caption("Custom hex", p.sub)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                        .background(parsed?.let { Color(it) } ?: p.raised)
+                        .border(1.dp, p.hairlineStrong, RoundedCornerShape(12.dp)),
+                )
+                OutlinedTextField(
+                    value = hexInput,
+                    onValueChange = { raw -> hexInput = raw.trim().removePrefix("#").uppercase().take(6) },
+                    singleLine = true,
+                    label = { Text("Hex colour") },
+                    isError = hexInput.length == 6 && parsed == null,
+                    placeholder = { Text("FF6B9D", color = p.sub) },
+                    prefix = { Text("#", color = p.sub) },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Button(
+                    onClick = { parsed?.let { onSelectCustom(hexInput.removePrefix("#").uppercase()); onDismiss() } },
+                    enabled = parsed != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = p.lime, contentColor = p.onLime),
+                    shape = EdgePill,
+                ) { Text("Apply", fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NavTabsSheet(
+    hiddenTabs: Set<String>,
+    onToggle: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = O
+    val optionalTabs = listOf("ForYou" to "For you", "Search" to "Search", "Library" to "Library")
+    val visibleCount = 1 + optionalTabs.count { it.first !in hiddenTabs }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = p.sheetBg,
+        contentColor = p.ink,
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.34f), EdgePill))
+        },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Gut).padding(bottom = 26.dp)) {
+            Heading("Navigation tabs", 22, Modifier.padding(vertical = 10.dp))
+            Label("Home stays pinned. Keep at least two tabs visible.", p.sub)
+            Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+                optionalTabs.forEachIndexed { idx, (id, label) ->
+                    val shown = id !in hiddenTabs
+                    val locked = shown && visibleCount <= 2
+                    SettingsSwitchRow(
+                        icon = when (id) {
+                            "ForYou" -> Glyph.Spark
+                            "Search" -> Glyph.Search
+                            else -> Glyph.Library
+                        },
+                        title = label,
+                        subtitle = if (locked) "At least two tabs must stay visible." else if (shown) "Shown in navigation." else "Hidden from navigation.",
+                        checked = shown,
+                        pos = segmentPos(idx, optionalTabs.size),
+                        onChange = { if (!locked) onToggle(id) },
+                    )
+                }
+            }
+        }
     }
 }

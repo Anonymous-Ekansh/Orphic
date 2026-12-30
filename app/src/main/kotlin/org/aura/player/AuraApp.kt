@@ -50,9 +50,9 @@ class AuraApp : Application() {
     @OptIn(UnstableApi::class)
     fun clearMediaCache() {
         synchronized(cacheLock) {
-            runCatching { cachedMediaCache?.release() }
-            cachedMediaCache = null
-            runCatching { cacheDir.resolve("media_cache").deleteRecursively() }
+            val cache = cachedMediaCache
+            if (cache == null) runCatching { cacheDir.resolve("media_cache").deleteRecursively() }
+            else cache.keys.toList().forEach { key -> runCatching { cache.removeResource(key) } }
         }
     }
     private val logLock = Any()
@@ -117,6 +117,7 @@ class AuraApp : Application() {
                 single { RecommendationTasteStore(app.filesDir.resolve("recommendation_state.json")) }
                 single { ForYouCache(app.filesDir.resolve("for_you_cache.json")) }
                 single { GraphCache(app.cacheDir.resolve("graph_cache.json")) }
+                single { BanditStore(app.filesDir.resolve("bandit_state.json")) }
                 single { WikidataMbidClient(get()) }
                 single { ListenBrainzLabsClient(get()) }
                 single { KeystoreCipher() }

@@ -141,7 +141,14 @@ class YouTubeProvider(
     private val diagnostics: ((String) -> Unit)? = null,
 ) : MusicProvider, RecommendationProvider {
     override val name = "YouTube"
-    override val capabilities = setOf(Capability.Discover, Capability.Search, Capability.Collections, Capability.Playback)
+    override val capabilities = setOf(
+        Capability.Discover,
+        Capability.Search,
+        Capability.Collections,
+        Capability.Playback,
+        Capability.DiskCache,
+        Capability.Download,
+    )
 
     private val service: YoutubeService
     private val innerTube = InnerTubeSession(client, now, diagnostics)

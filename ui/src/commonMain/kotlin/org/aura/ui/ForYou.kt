@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
@@ -22,6 +23,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.aura.core.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+
+// Keep ranking explanations available to the engine, but omit repetitive captions from both feeds.
+internal fun String.showRecommendationCaption(): Boolean =
+    isNotBlank() && this != "New for you this week" &&
+        !startsWith("Fits your late night") && !startsWith("Fits your late-night") &&
+        !startsWith("Hidden gem from ") && !startsWith("New from ")
 
 /**
  * Home entry card for the For You screen. Shows the listener's current adventure level
@@ -66,8 +75,8 @@ internal fun ForYouBanner(sections: List<RecommendationSection>, adventure: Adve
 }
 
 /**
- * Dedicated For You screen: ten explainable, adaptive sections plus an adventure control
- * and on-device quality metrics. Every action stays local; only the usual catalogue queries run.
+ * Dedicated For You screen: explainable, adaptive sections plus an adventure control.
+ * Every action stays local; only the usual catalogue queries run.
  */
 @Composable
 internal fun ForYouScreen(
@@ -75,13 +84,14 @@ internal fun ForYouScreen(
     loading: Boolean,
     notice: String?,
     adventure: AdventureLevel,
-    quality: RecommendationQuality,
     current: Track?,
     onAdventure: (AdventureLevel) -> Unit,
     onRefresh: () -> Unit,
     onBack: () -> Unit,
+    onVisible: (List<Track>) -> Unit,
     onPlay: (RecommendationSection, Track) -> Unit,
     onNotForMe: (Track) -> Unit,
+    showBack: Boolean = true,
 ) {
     val p = O
     val a = LocalActions.current
@@ -99,15 +109,17 @@ internal fun ForYouScreen(
                 Modifier.fillMaxWidth().padding(horizontal = Gut).padding(top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .surfacePanel(SegmentPos.Single, shape = RoundedCornerShape(13.dp))
-                        .pressScale(target = 0.92f, onClickLabel = "Back", onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) { Symbol(Glyph.Back, "Back", p.ink, 19.dp) }
-                Spacer(Modifier.width(10.dp))
+                if (showBack) {
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .surfacePanel(SegmentPos.Single, shape = RoundedCornerShape(13.dp))
+                            .pressScale(target = 0.92f, onClickLabel = "Back", onClick = onBack),
+                        contentAlignment = Alignment.Center,
+                    ) { Symbol(Glyph.Back, "Back", p.ink, 19.dp) }
+                    Spacer(Modifier.width(10.dp))
+                }
                 Heading("For you", 30, Modifier.weight(1f), pixel = true)
                 Row(
                     Modifier
@@ -161,36 +173,9 @@ internal fun ForYouScreen(
             }
         }
 
-        item(key = "quality") {
-            Column(
-                Modifier
-                    .padding(horizontal = Gut)
-                    .padding(top = 14.dp)
-                    .fillMaxWidth()
-                    .surfacePanel(SegmentPos.Single, fill = p.panel)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            ) {
-                Caption("How your recommendations are doing", p.limeInk)
-                Spacer(Modifier.height(5.dp))
-                if (quality.hasData) {
-                    Text(
-                        quality.summaryLine(),
-                        color = p.ink,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 19.sp,
-                    )
-                    Label(
-                        "${quality.overall.plays} recommended plays · ${quality.overall.notForMe} not for me. Updates on this device.",
-                        p.sub,
-                        Modifier.padding(top = 3.dp),
-                    )
-                } else {
-                    Label(
-                        "Play, save, finish or skip songs here and this screen learns what you like. All of it stays on this device.",
-                        p.sub,
-                    )
-                }
+        if (loading && sections.isNotEmpty()) {
+            item(key = "loading_more") {
+                Label("Updating mixes…", p.limeInk, Modifier.padding(horizontal = Gut, vertical = 4.dp))
             }
         }
 
@@ -248,7 +233,9 @@ internal fun ForYouScreen(
                         Box(Modifier.padding(horizontal = Gut)) { Label(text, p.sub) }
                     }
                 } else {
+                    val shelf = recommendationShelfState(scroll, "fy_" + section.id, section.cards.map { it.track }, onVisible)
                     LazyRow(
+                        state = shelf,
                         contentPadding = PaddingValues(horizontal = Gut),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -271,15 +258,17 @@ internal fun ForYouScreen(
                                     }
                                 }
                                 TrackTitle(card.track, active, Modifier.padding(top = 7.dp))
-                                Text(
-                                    card.reason,
-                                    color = p.limeInk.copy(alpha = 0.9f),
-                                    fontSize = 11.sp,
-                                    lineHeight = 14.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = 2.dp),
-                                )
+                                if (card.reason.showRecommendationCaption() && section.kind !in setOf(SmartSection.YourDailyMix, SmartSection.BecauseYouPlayed, SmartSection.ContinueTheVibe)) {
+                                    Text(
+                                        card.reason,
+                                        color = p.limeInk.copy(alpha = 0.9f),
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
                                 Row(
                                     Modifier
                                         .heightIn(min = 36.dp)
@@ -310,4 +299,38 @@ internal fun ForYouScreen(
             }
         }
     }
+}
+
+/** Ignore prefetch, fast scrolling and recommendations below the viewport. */
+@Composable
+internal fun recommendationShelfState(
+    columnState: LazyListState,
+    key: String,
+    tracks: List<Track>,
+    onVisible: (List<Track>) -> Unit,
+): LazyListState {
+    val shelf = rememberLazyListState()
+    val notify by rememberUpdatedState(onVisible)
+    LaunchedEffect(columnState, key, tracks, shelf) {
+        snapshotFlow {
+            val column = columnState.layoutInfo
+            val row = column.visibleItemsInfo.firstOrNull { it.key == key }
+            if (row == null || minOf(row.offset + row.size, column.viewportEndOffset) -
+                maxOf(row.offset, column.viewportStartOffset) < row.size / 2) emptyList()
+            else {
+                val layout = shelf.layoutInfo
+                layout.visibleItemsInfo.mapNotNull { item ->
+                    val width = minOf(item.offset + item.size, layout.viewportEndOffset) -
+                        maxOf(item.offset, layout.viewportStartOffset)
+                    tracks.getOrNull(item.index)?.takeIf { width >= item.size / 2 }
+                }
+            }
+        }.collectLatest { visible ->
+            if (visible.isNotEmpty()) {
+                delay(800)
+                notify(visible)
+            }
+        }
+    }
+    return shelf
 }

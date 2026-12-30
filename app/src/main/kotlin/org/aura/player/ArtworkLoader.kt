@@ -3,6 +3,7 @@ package org.aura.player
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.LruCache
@@ -166,8 +167,77 @@ class ArtworkLoader(
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+        trimLetterbox(decoded)
     }.getOrNull()
+
+    companion object {
+        /**
+         * Strips symmetrical baked-in letterbox/pillarbox bars (common on 4:3/16:9 YouTube thumbnails)
+         * without cropping normal minimal album covers.
+         */
+        fun trimLetterbox(src: Bitmap): Bitmap {
+            val w = src.width
+            val h = src.height
+            if (w < 48 || h < 48 || w == h || src.config == Bitmap.Config.HARDWARE) return src
+            fun lum(c: Int) = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
+            fun dist(a: Int, b: Int) =
+                kotlin.math.abs(Color.red(a) - Color.red(b)) +
+                kotlin.math.abs(Color.green(a) - Color.green(b)) +
+                kotlin.math.abs(Color.blue(a) - Color.blue(b))
+
+            fun uniformCol(x: Int): Int? {
+                val ref = src.getPixel(x, h / 2)
+                if (lum(ref) > 60) return null
+                val step = (h / 16).coerceAtLeast(1)
+                var y = 0
+                while (y < h) {
+                    if (dist(src.getPixel(x, y), ref) > 28) return null
+                    y += step
+                }
+                return ref
+            }
+
+            fun uniformRow(y: Int): Int? {
+                val ref = src.getPixel(w / 2, y)
+                if (lum(ref) > 60) return null
+                val step = (w / 16).coerceAtLeast(1)
+                var x = 0
+                while (x < w) {
+                    if (dist(src.getPixel(x, y), ref) > 28) return null
+                    x += step
+                }
+                return ref
+            }
+
+            val maxPadX = (w * 0.26f).toInt()
+            var padX = 0
+            while (padX < maxPadX) {
+                val l = uniformCol(padX) ?: break
+                val r = uniformCol(w - 1 - padX) ?: break
+                if (dist(l, r) > 36) break
+                padX++
+            }
+            if (padX == maxPadX || padX < (w * 0.04f).toInt()) padX = 0
+
+            val maxPadY = (h * 0.26f).toInt()
+            var padY = 0
+            while (padY < maxPadY) {
+                val t = uniformRow(padY) ?: break
+                val b = uniformRow(h - 1 - padY) ?: break
+                if (dist(t, b) > 36) break
+                padY++
+            }
+            if (padY == maxPadY || padY < (h * 0.04f).toInt()) padY = 0
+
+            val nw = w - padX * 2
+            val nh = h - padY * 2
+            if ((padX == 0 && padY == 0) || nw < w / 2 || nh < h / 2) return src
+            val cropped = Bitmap.createBitmap(src, padX, padY, nw, nh)
+            if (cropped !== src) src.recycle()
+            return cropped
+        }
+    }
 
     private fun diskFile(key: String): File {
         val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))

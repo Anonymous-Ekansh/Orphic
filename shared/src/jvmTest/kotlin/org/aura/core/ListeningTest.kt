@@ -212,16 +212,32 @@ class ListeningTest {
         assertEquals("@alex", decoded.nickname)
     }
 
-    @Test fun listenerCountRequiresConsentAndNeverSerializesNamesToFirestore() {
+    @Test fun listenerCountRespectsProfileSharingChoice() {
         val profile = ListenerProfile("Private name", nickname = "@private")
         assertFalse(profile.countEnabled)
-        val optedIn = profile.copy(countEnabled = true)
+        assertTrue(profile.shareProfile)
+        val optedIn = profile.copy(countEnabled = true, shareProfile = false)
         val encoded = kotlinx.serialization.json.Json.encodeToString(ListenerProfile.serializer(), optedIn)
         val restored = kotlinx.serialization.json.Json.decodeFromString(ListenerProfile.serializer(), encoded)
         assertEquals(optedIn, restored)
         assertEquals(mapOf<String, Any>("name" to "Listener", "appVersion" to "0.7.0", "lastActive" to 123L),
             restored.countFields("0.7.0", 123L))
+        val shared = restored.copy(shareProfile = true).countFields("0.7.0", 123L)
+        assertEquals(profile.name, shared["name"])
+        assertEquals(profile.nickname, shared["nickname"])
         assertFailsWith<IllegalStateException> { restored.copy(countEnabled = false).countFields("0.7.0", 456L) }
+    }
+
+    @Test fun listenerSharingDefaultsPreserveAnonymousUpgradesAndExplicitChoices() {
+        val json = kotlinx.serialization.json.Json
+        val serializer = ListenerProfile.serializer()
+        val legacy = json.decodeFromString(serializer, """{"name":"Alex","countEnabled":true}""")
+        assertFalse(legacy.shareProfile)
+        assertEquals("Listener", legacy.countFields("1", 42L)["name"])
+        for (count in listOf(false, true)) for (share in listOf(false, true)) {
+            val profile = ListenerProfile("Alex", countEnabled = count, shareProfile = share)
+            assertEquals(profile, json.decodeFromString(serializer, json.encodeToString(serializer, profile)))
+        }
     }
 
     @Test fun lyricsTranslationLanguageRoundTripsAndOldBackupsStayCompatible() {

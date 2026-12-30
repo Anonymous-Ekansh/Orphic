@@ -13,7 +13,7 @@ import java.nio.file.Files
 import kotlin.test.*
 
 class GraphClientsTest {
-    @Test fun wikidataResolvesP434MbidAndSkipsNonMusicEntities() = runBlocking {
+    @Test fun wikidataResolvesP434MbidAndP136GenresSkippingNonMusicEntities() = runBlocking {
         val mock = MockEngine { req ->
             val url = req.url.toString()
             when {
@@ -22,16 +22,32 @@ class GraphClientsTest {
                     status = HttpStatusCode.OK,
                     headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
                 )
-                url.contains("wbgetentities") -> respond(
+                url.contains("wbgetentities") && url.contains("props=claims") -> respond(
                     content = """
                         {
                           "entities": {
                             "Q100": {"claims": {}},
                             "Q3445057": {
                               "claims": {
-                                "P434": [{"mainsnak": {"datavalue": {"value": "48262E82-DB9F-4A92-B650-DFEF979B73EC"}}}]
+                                "P434": [{"mainsnak": {"datavalue": {"value": "48262E82-DB9F-4A92-B650-DFEF979B73EC"}}}],
+                                "P136": [
+                                  {"mainsnak": {"datavalue": {"value": {"id": "Q11401"}}}},
+                                  {"mainsnak": {"datavalue": {"value": {"id": "Q1269524"}}}}
+                                ]
                               }
                             }
+                          }
+                        }
+                    """.trimIndent(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+                url.contains("wbgetentities") && url.contains("props=labels") -> respond(
+                    content = """
+                        {
+                          "entities": {
+                            "Q11401": {"labels": {"en": {"value": "hip-hop music"}}},
+                            "Q1269524": {"labels": {"en": {"value": "trap music"}}}
                           }
                         }
                     """.trimIndent(),
@@ -42,7 +58,9 @@ class GraphClientsTest {
             }
         }
         val client = WikidataMbidClient(HttpClient(mock))
-        assertEquals("48262e82-db9f-4a92-b650-dfef979b73ec", client.resolveArtistMbid("Future"))
+        val info = assertNotNull(client.resolveArtistInfo("Future"))
+        assertEquals("48262e82-db9f-4a92-b650-dfef979b73ec", info.mbid)
+        assertEquals(listOf("hip-hop", "trap"), info.genres)
     }
 
     @Test fun listenBrainzLabsParsesTopLevelArrayAndNormalizesScores() = runBlocking {

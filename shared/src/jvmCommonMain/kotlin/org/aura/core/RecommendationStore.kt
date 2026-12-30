@@ -5,7 +5,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * On-device store for recommendation learning state (ranker weights and quality counters).
+ * On-device store for recommendation learning state (ranker weights, quality counters and bounded rotation fingerprints).
  * Never contains titles, audio, credentials or network identifiers.
  */
 class RecommendationTasteStore(private val file: File) {

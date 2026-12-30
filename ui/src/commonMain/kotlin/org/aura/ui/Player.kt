@@ -601,8 +601,15 @@ private fun TwinHarmonicBar(
     val activeTranslatedLyric = (lyricsTranslation as? LyricsTranslationResult.Translated)
         ?.lines?.getOrNull(activeIndex)?.takeIf { it.isNotBlank() && it != activeSourceLyric }
     val activeLyricLine = activeTranslatedLyric ?: activeSourceLyric
-    val shareableLyric = activeSourceLyric?.takeIf { it.isNotBlank() }
-        ?: lyrics?.lines?.firstOrNull { it.text.isNotBlank() }?.text
+    val firstLine = remember(lyrics) { lyrics?.lines?.indexOfFirst { it.text.isNotBlank() } ?: -1 }
+    val shareIndex = if (!activeSourceLyric.isNullOrBlank()) activeIndex else firstLine
+    var cardStart by rememberSaveable(track.provider, track.id, lyrics) { mutableIntStateOf(-1) }
+    if (lyrics != null && cardStart in lyrics.lines.indices && firstLine >= 0) {
+        LyricCardSheet(track, lyrics, cardStart, onDismiss = { cardStart = -1 }) { quote ->
+            cardStart = -1
+            actions.shareLyricCard(track, quote)
+        }
+    }
 
     if (tools) {
         ModalBottomSheet(
@@ -727,9 +734,9 @@ private fun TwinHarmonicBar(
                         Tool(Glyph.Down, "Close lyrics") { showLyrics = false }
                         PlayerArt(track, Modifier.size(42.dp), Edge)
                         TrackTitle(track, false, Modifier.weight(1f).padding(horizontal = 12.dp), marquee = true)
-                        if (!shareableLyric.isNullOrBlank()) {
+                        if (shareIndex >= 0) {
                             Tool(Glyph.Share, "Share lyrics card", tint = p.limeInk, size = 20.dp) {
-                                actions.shareLyricCard(track, shareableLyric)
+                                cardStart = shareIndex
                             }
                         }
                         Tool(Glyph.More, "Track options") { actions.options(track, null) }
@@ -747,7 +754,7 @@ private fun TwinHarmonicBar(
                         onSeekLine = { time ->
                             if (state.seekable && state.duration > 0) engine.seek(time)
                         },
-                        onShareLine = { line -> actions.shareLyricCard(track, line) },
+                        onShareLine = { index -> cardStart = index },
                     )
                     if (state.duration > 0) OrphicSeekBar(
                         displayTime, state.duration, state.playing && !state.buffering, state.seekable,
@@ -1055,9 +1062,9 @@ private fun TwinHarmonicBar(
                                 PlayerLink(
                                     Glyph.Share,
                                     "Card",
-                                    accent = !shareableLyric.isNullOrBlank(),
+                                    accent = shareIndex >= 0,
                                 ) {
-                                    if (!shareableLyric.isNullOrBlank()) actions.shareLyricCard(track, shareableLyric)
+                                    if (shareIndex >= 0) cardStart = shareIndex
                                     else showLyrics = true
                                 }
                                 PlayerLink(Glyph.Speed, "Tools") { tools = true }
@@ -1110,6 +1117,10 @@ private fun TwinHarmonicBar(
         signal.bitrateKbps?.takeIf { it > 0 }?.let { add("Bitrate" to "$it kbps") }
         signal.sampleRateHz?.takeIf { it > 0 }?.let { add("Sample rate" to "$it Hz") }
         signal.channels?.takeIf { it > 0 }?.let { add("Channels" to if (it == 2) "Stereo (2)" else if (it == 1) "Mono (1)" else "$it") }
+        signal.outputDevice?.takeIf { it.isNotBlank() }?.let { add("Output device" to it) }
+        if (signal.bitPerfect || signal.outputDevice?.startsWith("USB DAC") == true) {
+            add("USB mixer" to if (signal.bitPerfect) "Bit-perfect requested" else "Standard mixer")
+        }
         signal.loudnessDb?.let {
             val formatted = "${((it * 10).toInt()) / 10.0} dB"
             add("Source loudness" to formatted)
@@ -1153,7 +1164,7 @@ private fun TwinHarmonicBar(
                             Text(k, color = p.sub, fontSize = 13.sp)
                             Text(
                                 v,
-                                color = if (k == "Quality class" && signal.qualityClass == "Lossless source") p.limeInk else p.ink,
+                                color = if ((k == "Quality class" && signal.qualityClass == "Lossless source") || (k == "USB mixer" && signal.bitPerfect)) p.limeInk else p.ink,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
@@ -1163,6 +1174,77 @@ private fun TwinHarmonicBar(
                 }
                 Spacer(Modifier.height(22.dp))
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LyricCardSheet(
+    track: Track, lyrics: Lyrics, initialIndex: Int, onDismiss: () -> Unit, onShare: (String) -> Unit,
+) {
+    val p = O
+    val indices = remember(lyrics) { lyrics.lines.indices.filter { lyrics.lines[it].text.isNotBlank() } }
+    var start by rememberSaveable(initialIndex) {
+        mutableIntStateOf(indices.indexOfFirst { it >= initialIndex }.takeIf { it >= 0 } ?: indices.lastIndex)
+    }
+    var count by rememberSaveable { mutableIntStateOf(1) }
+    val available = minOf(MAX_LYRIC_CARD_LINES, indices.size - start)
+    val quote = remember(lyrics, start, count) { lyrics.cardLines(indices[start], count).joinToString("\n") }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = p.sheetBg, contentColor = p.ink,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = Gut).padding(bottom = 24.dp)) {
+            Heading("Share lyrics card", 23)
+            Spacer(Modifier.height(14.dp))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                .background(Brush.verticalGradient(listOf(lerp(p.panel, p.lime, 0.13f), p.panel)))
+                .padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cover(track, Modifier.size(48.dp), EdgeSmall)
+                    TrackTitle(track, false, Modifier.weight(1f).padding(start = 12.dp))
+                }
+                Spacer(Modifier.height(16.dp))
+                Box(Modifier.size(40.dp, 3.dp).background(p.limeInk, EdgePill))
+                Text(quote, Modifier.padding(top = 14.dp), color = p.ink, fontWeight = FontWeight.SemiBold,
+                    fontSize = if (count <= 3) 21.sp else 17.sp, lineHeight = if (count <= 3) 28.sp else 23.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            CardLineControl("First line", start + 1, indices.size - count + 1, "Previous line", "Next line") {
+                start = it - 1
+            }
+            CardLineControl("Number of lines", count, available, "One fewer line", "One more line") { count = it }
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { onShare(quote) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = p.lime, contentColor = p.onLime)) {
+                Symbol(Glyph.Share, tint = p.onLime, size = 18.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Share card", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardLineControl(
+    label: String, value: Int, maximum: Int, less: String, more: String, change: (Int) -> Unit,
+) {
+    val p = O
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        IconButton(enabled = value > 1, onClick = { change(value - 1) },
+            modifier = Modifier.semantics { contentDescription = less }) {
+            Text("−", color = if (value > 1) p.limeInk else p.sub.copy(alpha = 0.45f), fontSize = 24.sp)
+        }
+        Text(value.toString(), Modifier.widthIn(min = 32.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = p.ink, fontWeight = FontWeight.SemiBold)
+        IconButton(enabled = value < maximum, onClick = { change(value + 1) },
+            modifier = Modifier.semantics { contentDescription = more }) {
+            Symbol(Glyph.Add, tint = if (value < maximum) p.limeInk else p.sub.copy(alpha = 0.45f), size = 19.dp)
         }
     }
 }
@@ -1210,7 +1292,7 @@ private fun LyricsPanel(
     onRetryTranslation: () -> Unit,
     modifier: Modifier,
     onSeekLine: (Long) -> Unit,
-    onShareLine: (String) -> Unit,
+    onShareLine: (Int) -> Unit,
 ) {
     val p = O
     val translatedLines = (translation as? LyricsTranslationResult.Translated)?.lines
@@ -1285,11 +1367,11 @@ private fun LyricsPanel(
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 following = true
                                                 onSeekLine(time)
-                                            } else onShareLine(line.text)
+                                            } else onShareLine(index)
                                         },
                                         onLongClick = {
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            onShareLine(line.text)
+                                            onShareLine(index)
                                         },
                                     )
                                     .padding(vertical = 5.dp, horizontal = 6.dp),
@@ -1344,7 +1426,7 @@ private fun LyricsPanel(
                                     .clip(EdgePill)
                                     .background(p.lime.copy(alpha = if (p.dark) 0.16f else 0.24f))
                                     .border(0.8.dp, p.limeInk.copy(alpha = 0.36f), EdgePill)
-                                    .clickable { onShareLine(shareableLine) }
+                                    .clickable { onShareLine(current.coerceAtLeast(0)) }
                                     .padding(horizontal = 15.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     Symbol(Glyph.Share, tint = p.limeInk, size = 15.dp)
@@ -1371,8 +1453,8 @@ private fun LyricsPanel(
                                 .combinedClickable(
                                     onClickLabel = "Share lyric card",
                                     onLongClickLabel = "Share lyric card",
-                                    onClick = { onShareLine(line.text) },
-                                    onLongClick = { onShareLine(line.text) },
+                                    onClick = { onShareLine(index) },
+                                    onLongClick = { onShareLine(index) },
                                 )
                                 .padding(vertical = 4.dp, horizontal = 4.dp),
                         ) {

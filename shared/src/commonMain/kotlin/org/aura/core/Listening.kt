@@ -11,12 +11,30 @@ enum class ThemeMode(val label: String) { System("System"), Dark("Dark"), Amoled
 enum class MotionMode(val label: String) { System("System"), Reduced("Reduced"), Off("Off") }
 
 @kotlinx.serialization.Serializable
-enum class AccentPreset(val label: String) {
-    Lime("Orphic Lime"),
-    Cyan("Ice Cyan"),
-    Coral("Warm Coral"),
-    Violet("Studio Violet"),
+enum class AccentPreset(val label: String, val argb: Long) {
+    Lime("Orphic Lime", 0xFFB6FF3BL),
+    Cyan("Ice Cyan", 0xFF4BE4FFL),
+    Coral("Warm Coral", 0xFFFF7A6BL),
+    Violet("Studio Violet", 0xFFB28DFFL),
+    Amber("Solar Amber", 0xFFFFC84BL),
+    Rose("Neon Rose", 0xFFFF66A8L),
+    Mint("Sea Mint", 0xFF45E8B3L),
+    Red("Cherry Red", 0xFFFF455DL),
+    Blue("Cobalt Blue", 0xFF5083FFL),
+    Yellow("Lemon Yellow", 0xFFFFE549L),
+    Green("Emerald", 0xFF16C881L),
+    Orange("Tangerine", 0xFFFF8A32L),
 }
+
+/** Validates `#RRGGBB` or `RRGGBB` hex strings into opaque `0xFFRRGGBB` ARGB, else null. */
+fun parseAccentHex(raw: String?): Long? {
+    val clean = raw?.trim()?.removePrefix("#") ?: return null
+    if (clean.length != 6 || clean.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) return null
+    return 0xFF000000L or clean.toLong(16)
+}
+
+fun resolveAccentArgb(preset: AccentPreset, customHex: String?): Long =
+    parseAccentHex(customHex) ?: preset.argb
 
 @kotlinx.serialization.Serializable
 enum class LyricsSize(val label: String, val inactiveSp: Int, val activeSp: Int) {
@@ -91,6 +109,10 @@ data class Listening(
     val librarySort: LibrarySort = LibrarySort.Default,
     val themeMode: ThemeMode = ThemeMode.Dark,
     val accent: AccentPreset = AccentPreset.Lime,
+    val customAccentHex: String? = null,
+    val dynamicColors: Boolean = true,
+    val hapticsEnabled: Boolean = true,
+    val hiddenNavTabs: Set<String> = emptySet(),
     val motionMode: MotionMode = MotionMode.System,
     val marqueeEnabled: Boolean = true,
     val ambientGlow: Boolean = true,
@@ -109,6 +131,7 @@ data class Listening(
     val eqBands: List<Int> = EqPreset.Flat.bands,
     val bassBoost: Int = 0,
     val mediaCacheEnabled: Boolean = true,
+    val cachePermissionConfirmed: Boolean = false,
     val autoplayEnabled: Boolean = true,
     val listenBrainzEnabled: Boolean = false,
     val pauseHistory: Boolean = false,
@@ -129,6 +152,13 @@ data class Listening(
     fun toggleGenre(genre: MusicGenre): Listening {
         val key = genre.name
         return copy(preferredGenres = if (key in preferredGenres) preferredGenres - key else preferredGenres + key)
+    }
+    /** Toggles an optional navigation tab while keeping Home pinned and at least two tabs visible. */
+    fun toggleNavTab(tabId: String, allIds: List<String> = listOf("Home", "ForYou", "Search", "Library")): Listening {
+        if (tabId == "Home" || tabId !in allIds) return this
+        val next = if (tabId in hiddenNavTabs) hiddenNavTabs - tabId else hiddenNavTabs + tabId
+        val visibleCount = allIds.count { it !in next }
+        return if (visibleCount >= 2) copy(hiddenNavTabs = next) else this
     }
     fun canScrobble() = listenBrainzEnabled && !pauseHistory
     fun favourite(track: Track) = favourites.any(track::sameAs)
