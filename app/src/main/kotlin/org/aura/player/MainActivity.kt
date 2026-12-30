@@ -1740,14 +1740,23 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun refreshMixes() {
         mixesJob?.cancel()
+        val snapshotListening = listening.value
         val stats = allStats.value
-        val queries = RecommendationEngine.remixQueries(
-            listening = if (listening.value.pauseHistory) Listening(pauseHistory = true) else listening.value,
-            topArtists = stats.topArtists,
-            topTracks = stats.topTracks,
-        )
-        mixes.value = Feed(queries.first(), loading = true)
+        val nowMs = System.currentTimeMillis()
+        mixes.value = Feed(mixes.value.query, loading = true)
         mixesJob = viewModelScope.launch {
+            val recentEvents = if (snapshotListening.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
+                runCatching {
+                    historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
+                }.getOrDefault(emptyList())
+            }
+            val effectiveListening = if (snapshotListening.pauseHistory) Listening(pauseHistory = true) else snapshotListening
+            val queries = RecommendationEngine.remixQueries(
+                listening = effectiveListening,
+                topArtists = if (snapshotListening.pauseHistory) emptyList() else stats.topArtists,
+                topTracks = if (snapshotListening.pauseHistory) emptyList() else stats.topTracks,
+                recentEvents = recentEvents,
+            )
             val found = LinkedHashMap<String, Track>()
             for (query in queries) {
                 val tracks = try {
@@ -1758,9 +1767,23 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     null
                 }
                 tracks.orEmpty().forEach { found.putIfAbsent(it.id, it) }
-                if (found.size >= 12) break
+                if (found.size >= 16) break
             }
-            mixes.value = Feed(queries.first(), tracks = found.values.take(12))
+            val ranked = if (snapshotListening.pauseHistory || (recentEvents.isEmpty() && stats.topArtists.isEmpty() && effectiveListening.preferredLanguages.isEmpty() && effectiveListening.preferredGenres.isEmpty())) {
+                found.values.take(12)
+            } else {
+                RecommendationEngine.rank(
+                    candidates = found.values.toList(),
+                    listening = effectiveListening,
+                    topArtists = stats.topArtists,
+                    topTracks = stats.topTracks,
+                    recentEvents = recentEvents,
+                    nowMs = nowMs,
+                    limit = 12,
+                    maxPerArtist = 3,
+                ).ifEmpty { found.values.take(12) }
+            }
+            mixes.value = Feed(queries.first(), tracks = ranked)
         }
     }
 
@@ -2288,7 +2311,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }
             listener.value = withContext(Dispatchers.IO) {
                 runCatching { listenerStore.load() }.getOrNull()
-            }
+            }?.takeUnless { it.name.equals("Listener", ignoreCase = true) }
             profileReady.value = true
             countVisit()
             refreshStats()

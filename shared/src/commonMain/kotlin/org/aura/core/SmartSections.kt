@@ -683,7 +683,7 @@ object SmartSectionPlanner {
                 kind = SmartSection.YourDailyMix,
                 key = basis.key,
                 title = basis.title,
-                subtitle = "A fresh ${basis.tag} mix for today",
+                subtitle = "",
                 queries = rotated,
                 tag = basis.tag,
             )
@@ -727,15 +727,12 @@ object SmartSectionPlanner {
                 }
             }
             SmartSection.LateNight -> if ((signal?.nightPlays ?: 0) > 0) "A late night favourite" else "Fits your late night listening"
-            SmartSection.HiddenGems -> "Hidden gem from $artist"
-            SmartSection.ContinueTheVibe -> {
-                val seed = request.seeds.firstOrNull()
-                if (seed != null) "Continues ${seed.artist.name}" else "Continues the vibe"
-            }
-            SmartSection.BecauseYouPlayed -> "Because you played ${request.seeds.firstOrNull()?.title ?: artist}"
-            SmartSection.FreshReleases -> "New from $artist"
-            SmartSection.YourDailyMix -> "${request.tag ?: "Daily"} pick for you"
-            SmartSection.DiscoverWeekly -> if (signal == null && !snapshot.isKnownArtist(track)) "New for you this week" else "Worth another listen"
+            SmartSection.HiddenGems -> ""
+            SmartSection.ContinueTheVibe -> ""
+            SmartSection.BecauseYouPlayed -> ""
+            SmartSection.FreshReleases -> ""
+            SmartSection.YourDailyMix -> ""
+            SmartSection.DiscoverWeekly -> if (signal == null && !snapshot.isKnownArtist(track)) "" else "Worth another listen"
             SmartSection.MadeForYou -> when {
                 signal?.favourite == true -> "One of your favourites"
                 snapshot.similarArtistAffinity(track.artist.name) >= 0.3 && !snapshot.isKnownArtist(track) ->

@@ -1661,7 +1661,7 @@ private class QueuePreview(tracks: List<Track>) {
                         SettingsSwitchRow(
                             icon = Glyph.History,
                             title = "Include me in listener counts",
-                            subtitle = "Send an anonymous ID, app version and last visit to Firebase.",
+                            subtitle = "Save your name, app version and last visit to Firebase.",
                             checked = listener.countEnabled,
                             pos = SegmentPos.Middle,
                             onChange = onCountChange,

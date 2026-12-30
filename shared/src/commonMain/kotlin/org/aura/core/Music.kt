@@ -238,3 +238,29 @@ fun parseContentRangeTotal(header: String?): Long {
     if (slash < 0 || slash == header.lastIndex) return -1L
     return header.substring(slash + 1).trim().toLongOrNull()?.takeIf { it > 0L } ?: -1L
 }
+
+private val DEDUP_PAREN_REGEX = Regex("""\([^)]*\)|\[[^\]]*\]|\{[^}]*\}""")
+private val DEDUP_NON_ALNUM_REGEX = Regex("""[^\p{L}\p{N}]+""")
+private val DEDUP_SPACE_REGEX = Regex("""\s+""")
+private val COMPILATION_SPAM_REGEX = Regex(
+    """\b(?:top\s*(?:100|50|40|20)|top\s+hits(?:\s+music)?(?:\s+spotify)?\s+20\d\d|best\s+\w+\s+songs(?:\s+20\d\d)?|popular\s+english\s+songs|trending\s+music\s+20\d\d|viral\s+hits(?:\s+playlist)?|non[\s-]?stop\s+(?:hits|songs|mix)|jukebox|billboard\s+20\d\d)\b""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Cross-provider deduplication key normalizing parentheticals and featured artist suffixes. */
+fun Track.dedupKey(): String {
+    val normTitle = title.lowercase()
+        .replace(DEDUP_PAREN_REGEX, " ")
+        .replace(DEDUP_NON_ALNUM_REGEX, " ")
+        .trim()
+        .replace(DEDUP_SPACE_REGEX, " ")
+    val normArtist = artist.name.substringBefore(",").substringBefore("&")
+        .substringBefore(" feat").substringBefore(" ft").lowercase()
+        .replace(DEDUP_NON_ALNUM_REGEX, " ")
+        .trim()
+        .replace(DEDUP_SPACE_REGEX, " ")
+    return "$normTitle|$normArtist"
+}
+
+/** True for SEO compilation videos that shouldn't pollute Home shelves. */
+fun Track.isCompilationSpam(): Boolean = COMPILATION_SPAM_REGEX.containsMatchIn(title)

@@ -252,7 +252,7 @@ class PersonalizationTest {
         val gems = requests.getValue(SmartSection.HiddenGems)
         assertTrue(gems.localOnly)
         val gemCards = SmartSectionPlanner.rankLocal(gems, snapshot, listening, now, 23)
-        assertTrue(gemCards.any { it.track.id == "g1" && it.reason.contains("Hidden gem from Small Artist") }, gemCards.map { it.reason }.toString())
+        assertTrue(gemCards.any { it.track.id == "g1" && it.reason.isEmpty() }, gemCards.map { it.reason }.toString())
     }
 
     @Test fun becauseYouPlayedExplainsAndFreshReleasesStayOnFavouriteArtists() {
@@ -273,7 +273,7 @@ class PersonalizationTest {
         val cards = SmartSectionPlanner.rank(because, listOf(seed, similar, unrelated), snapshot, listening, now, 18)
         assertFalse(cards.any { it.track.id == "fav1" }, "Seed track must not be recommended back")
         val simCard = cards.first { it.track.id == "sim1" }
-        assertTrue(simCard.reason.contains("Because you played"), simCard.reason)
+        assertEquals("", simCard.reason)
         assertTrue(cards.indexOfFirst { it.track.id == "sim1" } < cards.indexOfFirst { it.track.id == "unrel" })
 
         val fresh = requests.getValue(SmartSection.FreshReleases)
@@ -288,7 +288,7 @@ class PersonalizationTest {
             18,
         )
         assertTrue(freshCards.all { it.track.artist.name == "Arijit Singh" }, "Fresh Releases only uses favourite artists")
-        assertEquals("New from Arijit Singh", freshCards.first().reason)
+        assertEquals("", freshCards.first().reason)
     }
 
     @Test fun dailyMixesUsePreferencesAndDetectedIndianTasteOnlyWhenPresent() {
@@ -321,7 +321,8 @@ class PersonalizationTest {
         val punjabiSong = song("p2", "Karan Aujla", "Tauba Tauba")
         val cards = SmartSectionPlanner.rank(mix, listOf(englishSong, punjabiSong), cold, preferred, now, 17)
         assertEquals("p2", cards.first().track.id)
-        assertTrue(cards.first().reason.contains("Punjabi"), cards.first().reason)
+        assertEquals("", cards.first().reason)
+        assertEquals(listOf(MusicLanguage.English, MusicLanguage.Hindi), MusicLanguage.entries.take(2))
     }
 
     @Test fun discoverWeeklyRotatesByWeekAndContinueTheVibeExcludesSessionTracks() {
@@ -346,7 +347,7 @@ class PersonalizationTest {
         assertEquals(listOf("s2", "s1"), vibe.seeds.map { it.id })
         val cards = SmartSectionPlanner.rank(vibe, listOf(first, second, next), snapshot, listening, now, 20)
         assertEquals(listOf("s3"), cards.map { it.track.id }, "Session tracks are not repeated in Continue the Vibe")
-        assertTrue(cards.first().reason.startsWith("Continues "))
+        assertEquals("", cards.first().reason)
     }
 
     @Test fun hiddenFeedbackIsRespectedAcrossSections() {

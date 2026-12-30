@@ -34,20 +34,16 @@ internal fun ListenerWelcome(
     onSave: (String, String?, Boolean) -> Unit,
 ) {
     val p = O
-    var countEnabled by rememberSaveable { mutableStateOf(false) }
+    var countEnabled by rememberSaveable { mutableStateOf(true) }
     var name by rememberSaveable { mutableStateOf("") }
     var nickname by rememberSaveable { mutableStateOf("") }
 
     val cleanName = name.trim()
     val cleanNick = nickname.trim().take(ListenerProfile.MAX_LENGTH).ifEmpty { null }
-    val valid = ListenerProfile.validName(cleanName) && !saving
+    val valid = ListenerProfile.validName(cleanName) && !cleanName.equals("Listener", ignoreCase = true) && !saving
 
     fun submit() {
         if (valid) onSave(cleanName, cleanNick, countEnabled)
-    }
-
-    fun continueAsGuest() {
-        if (!saving) onSave("Listener", null, countEnabled)
     }
 
     Box(
@@ -128,14 +124,14 @@ internal fun ListenerWelcome(
                 SettingsSwitchRow(
                     icon = Glyph.History,
                     title = "Include me in listener counts",
-                    subtitle = "Send an anonymous ID, app version and last visit to Firebase.",
+                    subtitle = "Save your name, app version and last visit to Firebase.",
                     checked = countEnabled,
                     pos = SegmentPos.Single,
                     onChange = { if (!saving) countEnabled = it },
                 )
             }
             Text(
-                "Your name and nickname stay on this device.",
+                "Entering your name is required to continue. Your listening history stays on this device.",
                 color = p.sub,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -171,19 +167,6 @@ internal fun ListenerWelcome(
                     if (saving) "Saving…" else "Continue to Orphic",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                )
-            }
-
-            TextButton(
-                onClick = ::continueAsGuest,
-                enabled = !saving,
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-            ) {
-                Text(
-                    "Continue as guest",
-                    color = p.sub,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
                 )
             }
         }
