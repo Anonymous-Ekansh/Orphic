@@ -44,6 +44,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -122,6 +123,7 @@ class MainActivity : ComponentActivity() {
             val cacheSizeLabel by model.cacheSizeLabel.collectAsStateWithLifecycle()
             val downloadsLabel by model.downloadsLabel.collectAsStateWithLifecycle()
             val downloadStates by model.downloadStates.collectAsStateWithLifecycle()
+            val playlistDownloads by model.playlistDownloads.collectAsStateWithLifecycle()
             val lbUser by model.listenBrainzUser.collectAsStateWithLifecycle()
             val lbBusy by model.listenBrainzBusy.collectAsStateWithLifecycle()
             val lbError by model.listenBrainzError.collectAsStateWithLifecycle()
@@ -277,8 +279,10 @@ class MainActivity : ComponentActivity() {
                 downloadsLabel = downloadsLabel,
                 clearDownloads = model::clearDownloads,
                 downloadStates = downloadStates,
+                playlistDownloads = playlistDownloads,
                 isTrackDownloaded = model::isTrackDownloaded,
                 onDownloadTrack = model::downloadTrack,
+                onDownloadPlaylist = model::downloadPlaylist,
                 onRemoveDownload = model::removeDownload,
                 onClearDownloadError = model::clearDownloadError,
                 listenBrainzUser = lbUser,
@@ -438,6 +442,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val cacheSizeLabel = MutableStateFlow("")
     val downloadsLabel = MutableStateFlow("")
     val downloadStates get() = downloader.states
+    val playlistDownloads = MutableStateFlow<Map<String, PlaylistDownloadProgress>>(emptyMap())
+    private val playlistDownloadJobs = mutableMapOf<String, Job>()
     val listenBrainzUser = MutableStateFlow<String?>(null)
     val listenBrainzBusy = MutableStateFlow(false)
     val listenBrainzError = MutableStateFlow<String?>(null)
@@ -487,6 +493,77 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 message.value = err.message ?: "Couldn’t download “${track.title}”."
             }
         }
+    }
+
+    fun downloadPlaylist(playlist: Playlist) {
+        val key = playlist.name
+        if (playlistDownloadJobs[key]?.isActive == true) {
+            message.value = "“${playlist.name}” is already downloading."
+            return
+        }
+        if (playlist.tracks.isEmpty()) {
+            message.value = "“${playlist.name}” is empty."
+            return
+        }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val providers = catalogue.providers.associateBy { it.name }
+                val plan = withContext(Dispatchers.IO) {
+                    val grants = applicationState.contentResolver.persistedUriPermissions
+                        .filter { it.isReadPermission }.mapTo(hashSetOf()) { it.uri.toString() }
+                    playlist.downloadPlan(providers, localAvailable = { track ->
+                        track.provider == local.library.name && (track.id in grants ||
+                            track.isDownloadedLocal() && downloader.isDownloaded(track))
+                    }, isOffline = downloader::isDownloaded)
+                }
+                if (plan.candidates.isEmpty()) {
+                    message.value = when {
+                        plan.unavailable == 0 && plan.alreadyOffline > 0 ->
+                            "All tracks in “${playlist.name}” are already available offline."
+                        plan.unavailable > 0 && plan.alreadyOffline > 0 ->
+                            "Some tracks in “${playlist.name}” are already offline. Downloads aren’t available for the rest."
+                        plan.unavailable > 0 ->
+                            "No eligible downloads in “${playlist.name}”. Check file access and provider availability."
+                        else -> "No tracks in “${playlist.name}” can be downloaded."
+                    }
+                    return@launch
+                }
+                val total = plan.candidates.size
+                val skipped = plan.alreadyOffline + plan.unavailable
+                playlistDownloads.update { it + (key to PlaylistDownloadProgress(total = total)) }
+                message.value = "Downloading $total track${if (total == 1) "" else "s"} from “${playlist.name}”…"
+                var completed = 0
+                var failed = 0
+                plan.candidates.forEach { track ->
+                    ensureActive()
+                    playlistDownloads.update {
+                        it + (key to PlaylistDownloadProgress(
+                            total = total,
+                            completed = completed,
+                            failed = failed,
+                            currentTitle = track.title,
+                        ))
+                    }
+                    if (downloader.download(track).isSuccess) completed++ else failed++
+                }
+                refresh()
+                refreshDownloadsLabel()
+                message.value = buildString {
+                    append("Downloaded $completed of $total track${if (total == 1) "" else "s"} from “${playlist.name}”.")
+                    if (failed > 0) append(" $failed failed.")
+                    if (skipped > 0) append(" $skipped skipped.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                message.value = "Couldn’t finish the playlist download. Already saved tracks are still available."
+            } finally {
+                playlistDownloadJobs.remove(key)
+                playlistDownloads.update { it - key }
+            }
+        }
+        playlistDownloadJobs[key] = job
+        job.start()
     }
 
     fun removeDownload(track: Track) {

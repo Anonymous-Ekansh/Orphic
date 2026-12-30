@@ -188,6 +188,28 @@ class AndroidEngine(
         }
     }
 
+    override fun playShuffled(playlist: Playlist) {
+        val controller = player
+        if (controller == null) {
+            pending.clear()
+            pending.addLast { playShuffled(playlist) }
+            connect()
+            return
+        }
+        val tracks = playlist.tracks.filter { it.isPlayableWith(sources) }
+        if (tracks.isEmpty()) return
+        val start = tracks.indices.random()
+        val request = java.util.UUID.randomUUID().toString()
+        val items = tracks.mapIndexed { index, track ->
+            if (index == 0) item(track, shuffleRequest = request) else item(track)
+        }
+        controller.setMediaItems(items, start, 0)
+        if (controller.repeatMode == Player.REPEAT_MODE_ONE) controller.repeatMode = Player.REPEAT_MODE_OFF
+        controller.shuffleModeEnabled = true
+        controller.prepare()
+        controller.play()
+    }
+
     override fun append(track: Track) {
         if (player == null) {
             pending.addLast { append(track) }

@@ -50,9 +50,11 @@ class OfflineDownloads(
     val states: StateFlow<Map<String, DownloadState>> = _states.asStateFlow()
 
     fun isDownloaded(track: Track): Boolean {
-        if (track.isDownloadedLocal()) return runCatching { File(Uri.parse(track.id).path.orEmpty()).isFile }.getOrDefault(false)
-        val stem = fileStem(downloadKey(track))
-        return AUDIO_EXTENSIONS.any { ext -> File(dir, "$stem.$ext").isFile }
+        if (track.isDownloadedLocal()) return runCatching {
+            val file = File(Uri.parse(track.id).path.orEmpty())
+            isOwnedFile(dir, file) && file.isFile && file.length() > 0
+        }.getOrDefault(false)
+        return existingAudio(dir, downloadKey(track)) != null
     }
 
     fun count(): Int = dir.listFiles()

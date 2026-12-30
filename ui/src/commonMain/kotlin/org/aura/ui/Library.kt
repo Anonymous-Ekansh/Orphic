@@ -415,6 +415,26 @@ internal fun displayLicense(raw: String?): String? {
     }
 }
 
+@Composable
+private fun PlaylistActionButton(
+    description: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val p = O
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(EdgePill)
+            .background(if (active) p.lime.copy(alpha = if (p.dark) 0.16f else 0.24f) else p.raised)
+            .border(0.8.dp, if (active) p.limeInk.copy(alpha = 0.36f) else p.hairlineStrong, EdgePill)
+            .pressScale(target = 0.92f, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
 @Composable internal fun PlaylistArt(playlist: Playlist, modifier: Modifier) {
     val tiles = remember(playlist.tracks) {
         playlist.tracks.asSequence().mapNotNull { it.artwork?.takeIf(String::isNotBlank) }
@@ -782,12 +802,70 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                             }
                         }
                     } else if ((detail != null || !grouped && section != "Playlists") && tracks.isNotEmpty()) {
+                        val playlist = list
+                        val playlistDownload = playlist?.let { a.playlistDownloads[it.name] }
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             tracks.firstOrNull { it.hasPlaybackSource() }?.let { first ->
                                 PlayButton { a.engine.play(Playlist(detail ?: section, tracks), first) }
                             }
+                            if (playlist != null && tracks.any { it.hasPlaybackSource() }) {
+                                Spacer(Modifier.width(8.dp))
+                                PlaylistActionButton(
+                                    description = "Shuffle " + playlist.name,
+                                    content = { Symbol(Glyph.Shuffle, tint = p.ink, size = 18.dp) },
+                                    onClick = { a.engine.playShuffled(playlist.copy(tracks = tracks)) },
+                                )
+                            }
+                            if (playlist != null) {
+                                Spacer(Modifier.width(8.dp))
+                                PlaylistActionButton(
+                                    description = if (playlistDownload != null) "Downloading " + playlist.name else "Download " + playlist.name,
+                                    active = playlistDownload != null,
+                                    content = {
+                                        if (playlistDownload != null) {
+                                            CircularProgressIndicator(
+                                                progress = { if (playlistDownload.total > 0) playlistDownload.finished.toFloat() / playlistDownload.total else 0f },
+                                                modifier = Modifier.size(18.dp),
+                                                color = p.limeInk,
+                                                strokeWidth = 2.dp,
+                                            )
+                                        } else {
+                                            Symbol(Glyph.Download, tint = p.ink, size = 18.dp)
+                                        }
+                                    },
+                                    onClick = { a.downloadPlaylist(playlist) },
+                                )
+                            }
                             Spacer(Modifier.weight(1f))
                             TextButton({ sorting = true }) { Text("Sort by · " + a.saved.librarySort.label, color = p.sub) }
+                        }
+                        if (playlist != null && playlistDownload != null) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(top = 10.dp)
+                                    .surfacePanel(SegmentPos.Single)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Symbol(Glyph.Download, tint = p.limeInk, size = 17.dp)
+                                    Text(
+                                        playlistDownload.currentTitle?.let { "Downloading “$it”" } ?: "Downloading playlist…",
+                                        Modifier.weight(1f).padding(horizontal = 9.dp),
+                                        color = p.ink,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Caption(playlistDownload.finished.toString() + " of " + playlistDownload.total, p.limeInk, tabular = true)
+                                }
+                                Spacer(Modifier.height(7.dp))
+                                LinearProgressIndicator(
+                                    progress = { if (playlistDownload.total > 0) playlistDownload.finished.toFloat() / playlistDownload.total else 0f },
+                                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(EdgePill),
+                                    color = p.limeInk,
+                                    trackColor = p.ink.copy(alpha = 0.14f),
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
