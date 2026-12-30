@@ -1110,6 +1110,10 @@ private fun TwinHarmonicBar(
         signal.bitrateKbps?.takeIf { it > 0 }?.let { add("Bitrate" to "$it kbps") }
         signal.sampleRateHz?.takeIf { it > 0 }?.let { add("Sample rate" to "$it Hz") }
         signal.channels?.takeIf { it > 0 }?.let { add("Channels" to if (it == 2) "Stereo (2)" else if (it == 1) "Mono (1)" else "$it") }
+        signal.outputDevice?.takeIf { it.isNotBlank() }?.let { add("Output device" to it) }
+        if (signal.bitPerfect || signal.outputDevice?.startsWith("USB DAC") == true) {
+            add("USB mixer" to if (signal.bitPerfect) "Bit-perfect" else "Standard mixer")
+        }
         signal.loudnessDb?.let {
             val formatted = "${((it * 10).toInt()) / 10.0} dB"
             add("Source loudness" to formatted)
@@ -1153,7 +1157,7 @@ private fun TwinHarmonicBar(
                             Text(k, color = p.sub, fontSize = 13.sp)
                             Text(
                                 v,
-                                color = if (k == "Quality class" && signal.qualityClass == "Lossless source") p.limeInk else p.ink,
+                                color = if ((k == "Quality class" && signal.qualityClass == "Lossless source") || (k == "USB mixer" && signal.bitPerfect)) p.limeInk else p.ink,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),

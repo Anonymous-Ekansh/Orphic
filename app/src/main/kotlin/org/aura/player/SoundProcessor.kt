@@ -26,8 +26,12 @@ internal class SoundRenderers(context: Context, private val sound: SoundOutputs,
             .setAudioProcessors(arrayOf(SoundProcessor(level) { sound.state.value.profile }))
             .setAudioTrackProvider { config, attributes, session ->
                 DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, session).also { audio ->
+                    val platformAttrs = attributes.audioAttributesV21.audioAttributes
+                    sound.syncBitPerfect(audio.routedDevice, platformAttrs, config.encoding, config.sampleRate)
                     audio.addOnRoutingChangedListener(AudioRouting.OnRoutingChangedListener { routing ->
-                        routing.routedDevice?.let(sound::routed)
+                        val dev = routing.routedDevice ?: return@OnRoutingChangedListener
+                        sound.routed(dev)
+                        sound.syncBitPerfect(dev, platformAttrs, config.encoding, config.sampleRate)
                     }, main)
                 }
             }.build()

@@ -167,6 +167,8 @@ class PlaybackService : MediaLibraryService() {
                 normalization = levels[exo]?.mode,
                 replayGainDb = levels[exo]?.replayGain?.takeIf { fmt != null },
                 localCopy = mediaId != null && mediaId in localCopies,
+                outputDevice = app.sound.routeLabel,
+                bitPerfect = app.sound.bitPerfectActive,
             )
         }
         fun publishWidget(exo: ExoPlayer) {
@@ -266,6 +268,9 @@ class PlaybackService : MediaLibraryService() {
         }, ::gain)
         bind(initial)
         fade.start()
+        serviceScope.launch {
+            app.sound.state.collectLatest { publishSignal(player) }
+        }
         serviceScope.launch {
             app.sleepTimer.collectLatest { timer ->
                 player.pauseAtEndOfMediaItems = timer == SleepTimer.EndOfTrack
@@ -385,6 +390,7 @@ class PlaybackService : MediaLibraryService() {
         synchronized(streamMeta) { streamMeta.clear() }
         fade.close()
         bluetooth.close()
+        (application as AuraApp).sound.clearBitPerfect()
         mutableSignal.value = AudioSignal()
         continuity.close()
         resume.close()
