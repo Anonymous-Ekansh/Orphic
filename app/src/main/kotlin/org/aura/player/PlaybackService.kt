@@ -39,7 +39,6 @@ import org.aura.core.Capability
 import org.aura.core.ResolvedStream
 import org.aura.core.StreamFailure
 import org.aura.core.YouTubeProvider
-import org.aura.core.normalizedVolume
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import org.aura.core.SleepTimer
@@ -49,6 +48,7 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var continuity: PlaybackContinuity
     private lateinit var resume: QueueResume
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val localCopies = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val streamMeta = LinkedHashMap<String, ResolvedStream>(24, 0.75f, true)
     private fun putStreamMeta(key: String, stream: ResolvedStream) {
         synchronized(streamMeta) {
@@ -92,14 +92,22 @@ class PlaybackService : MediaLibraryService() {
                     val id = uri.lastPathSegment.orEmpty()
                     val key = "${YouTubeProvider.NAME}:$id"
                     OfflineDownloads.existingAudio(filesDir.resolve("downloads"), key)?.let { file ->
-                        synchronized(streamMeta) { streamMeta.remove(key) }
+                        val previous = synchronized(streamMeta) { streamMeta.remove(key) }
+                        if (localCopies.size >= 64) localCopies.clear()
+                        localCopies.add(key)
+                        if (previous != null && spec.position != 0L) throw RenditionChanged()
                         return@resolve spec.withUri(Uri.fromFile(file))
                     }
                     val stream = runBlocking(Dispatchers.IO) { youtube.resolveStream(id) }
                     if (stream == null) {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
                     }
-                    putStreamMeta("${YouTubeProvider.NAME}:$id", stream)
+                    val previous = getStreamMeta(key)
+                    val wasLocal = localCopies.remove(key)
+                    putStreamMeta(key, stream)
+                    if (spec.position != 0L && (wasLocal || (previous != null &&
+                            (previous.itag != stream.itag || previous.mimeType != stream.mimeType ||
+                                previous.bitrateBps != stream.bitrateBps)))) throw RenditionChanged()
                     spec.buildUpon()
                         .setUri(Uri.parse(stream.url))
                         .setHttpRequestHeaders(stream.headers)
@@ -108,16 +116,25 @@ class PlaybackService : MediaLibraryService() {
                 else -> spec
             }
         }
+        val levels = java.util.WeakHashMap<ExoPlayer, TrackLevel>()
         fun buildDeck(focus: Boolean): Deck {
-            val buffer = MusicBuffer()
+            val level = TrackLevel()
+            val buffer = MusicBuffer(localCopies) { youtube.audioQuality == org.aura.core.AudioQuality.DataSaver }
             val media = DefaultMediaSourceFactory(resolving).setLoadErrorHandlingPolicy(StreamPolicy())
-            val exo = ExoPlayer.Builder(this, SoundRenderers(this, app.sound).setEnableDecoderFallback(true))
+            val exo = ExoPlayer.Builder(this, SoundRenderers(this, app.sound, level).setEnableDecoderFallback(true))
                 .setLoadControl(buffer)
                 .setMediaSourceFactory(media)
                 .setAudioAttributes(AudioAttributes.DEFAULT, focus)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
+            levels[exo] = level
+            exo.addListener(object : Player.Listener {
+                override fun onTracksChanged(tracks: Tracks) {
+                    val db = exo.currentMediaItem?.mediaId?.let(::getStreamMeta)?.loudnessDb
+                    level.configure(exo.audioFormat, db, normalizeLoudness)
+                }
+            })
             return Deck(exo, buffer)
         }
         val initial = buildDeck(true)
@@ -125,12 +142,12 @@ class PlaybackService : MediaLibraryService() {
         fun gain(exo: ExoPlayer): Float {
             if (::bluetooth.isInitialized && bluetooth.muted) return 0f
             val db = exo.currentMediaItem?.mediaId?.let(::getStreamMeta)?.loudnessDb
-            return if (normalizeLoudness) normalizedVolume(db) else 1f
+            return levels[exo]?.configure(exo.audioFormat, db, normalizeLoudness) ?: 1f
         }
         fun publishSignal(exo: ExoPlayer) {
             fade.applyVolume(exo)
             val mediaId = exo.currentMediaItem?.mediaId
-            val meta = mediaId?.let(::getStreamMeta)
+            val meta = mediaId?.let(::getStreamMeta)?.takeIf { exo.playbackState == Player.STATE_READY }
             val fmt = exo.audioFormat?.takeIf { exo.playbackState == Player.STATE_READY }
             val bitrateKbps = when {
                 fmt != null && fmt.bitrate > 0 -> fmt.bitrate / 1000
@@ -147,6 +164,9 @@ class PlaybackService : MediaLibraryService() {
                 sourceClient = meta?.client,
                 loudnessDb = meta?.loudnessDb,
                 audioSessionId = exo.audioSessionId,
+                normalization = levels[exo]?.mode,
+                replayGainDb = levels[exo]?.replayGain?.takeIf { fmt != null },
+                localCopy = mediaId != null && mediaId in localCopies,
             )
         }
         fun publishWidget(exo: ExoPlayer) {
@@ -178,6 +198,17 @@ class PlaybackService : MediaLibraryService() {
         // Handle HTTP stream failures inside the service so caches and client cooldowns stay
         // accurate even when the UI activity is stopped or backgrounded.
         val listener = object : Player.Listener {
+            private var lastShuffle: String? = null
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED || player.mediaItemCount == 0) return
+                val request = player.getMediaItemAt(0).mediaMetadata.extras?.getString(SHUFFLE_REQUEST) ?: return
+                if (lastShuffle == request) return
+                lastShuffle = request
+                val order = org.aura.core.initialShuffle(player.mediaItemCount, player.currentMediaItemIndex)
+                player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()))
+            }
+
             override fun onTracksChanged(tracks: Tracks) {
                 publishSignal(player)
                 publishWidget(player)
@@ -196,7 +227,7 @@ class PlaybackService : MediaLibraryService() {
                 publishSignal(player)
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) publishSignal(player)
+                publishSignal(player)
                 if (playbackState == Player.STATE_ENDED && app.sleepTimer.value == SleepTimer.EndOfTrack)
                     app.sleepTimer.value = SleepTimer.Off
                 publishWidget(player)
@@ -217,7 +248,7 @@ class PlaybackService : MediaLibraryService() {
         }
         fun bind(deck: Deck) {
             player.addListener(listener)
-            continuity = PlaybackContinuity(app, player, deck.buffer)
+            continuity = PlaybackContinuity(app, player, deck.buffer, serviceScope)
             resume = QueueResume(app, player)
             bluetooth = BluetoothResume(app, player) { fade.applyVolume(player) }
         }
@@ -275,7 +306,7 @@ class PlaybackService : MediaLibraryService() {
                 Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             } else if (own(controller) && customCommand.customAction == CMD_LOUDNESS_NORM) {
                 normalizeLoudness = args.getBoolean(ARG_ENABLED, false)
-                fade.applyVolume(player)
+                publishSignal(player)
                 Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             } else if (own(controller) && customCommand.customAction == CMD_CACHE_ENABLED) {
                 mediaCacheEnabled = args.getBoolean(ARG_ENABLED, true)
@@ -303,7 +334,7 @@ class PlaybackService : MediaLibraryService() {
             player.skipSilenceEnabled = saved.skipSilence
             player.playbackParameters = PlaybackParameters(saved.playbackSpeed.coerceIn(.5f, 2.5f),
                 saved.playbackPitch.coerceIn(.5f, 2f))
-            fade.applyVolume(player)
+            publishSignal(player)
         }
     }
 
@@ -344,7 +375,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = session.player
         if (!player.playWhenReady || player.playbackState == Player.STATE_ENDED ||
-            player.playbackState == Player.STATE_IDLE) stopSelf()
+            (player.playbackState == Player.STATE_IDLE && !continuity.recovering)) stopSelf()
     }
 
     override fun onDestroy() {

@@ -43,8 +43,16 @@ internal class QueueResume(private val app: AuraApp, private val player: ExoPlay
             runCatching {
                 val (saved, point) = store.read() ?: return@withContext null
                 val root = app.filesDir.resolve("downloads")
-                val items = saved.tracks.map { item(it).playable(root) ?: return@withContext null }
-                Triple(items, point, saved)
+                val items = saved.tracks.map { item(it).playable(root) }
+                val restored = saved.restorable(point) { index ->
+                    val row = items[index]
+                    val uri = row?.requestMetadata?.mediaUri
+                    row != null && (uri?.scheme != "file" || java.io.File(uri.path.orEmpty()).isFile)
+                } ?: return@withContext null
+                val (queue, cursor) = restored
+                Triple(if (queue === saved) items.filterNotNull() else queue.tracks.map {
+                    requireNotNull(item(it).playable(root))
+                }, cursor, queue)
             }.getOrNull()
         } ?: return
         if (changed || player.mediaItemCount != 0 || app.pauseHistory.value != false) return

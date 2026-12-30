@@ -6,7 +6,7 @@ package org.aura.core
  * so the queue plays similar songs instead of variants of the same song.
  */
 object SimilarQueueBuilder {
-    private val BRACKETS = Regex("""\([^)]*\)|\[[^\]]*]|\{[^}]*}""")
+    private val BRACKETS = Regex("""\([^)]*\)|\[[^\]]*\]|\{[^}]*\}""")
     private val NON_TEXT = Regex("""[^\p{L}\p{N}]+""")
     private val NOISE = setOf(
         "official", "video", "audio", "lyric", "lyrics", "lyrical", "full", "song", "music",

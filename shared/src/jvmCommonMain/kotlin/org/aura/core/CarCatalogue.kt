@@ -70,18 +70,33 @@ class CarCatalogue(saved: Listening, files: List<Track>, providers: List<MusicPr
         return PlayQueue(tracks, index)
     }
 
+    private val punctuation = Regex("""[^\p{L}\p{N}\p{M}]+""")
+    private fun normalized(text: String) = punctuation.replace(text.lowercase(), " ").trim()
+
     fun search(query: String, page: Int = 0, size: Int = Int.MAX_VALUE): List<Entry> {
-        val terms = query.trim().split(' ').filter { it.isNotBlank() }
-        if (terms.isEmpty()) return emptyList()
+        val phrase = normalized(query)
+        if (phrase.isEmpty()) return emptyList()
+        val terms = phrase.split(' ')
         val seen = HashSet<String>()
-        val hits = mutableListOf<Entry>()
+        val hits = mutableListOf<Pair<Int, Entry>>()
         for ((parent, tracks) in sections) tracks.forEachIndexed { index, track ->
             if (seen.add(downloadKey(track))) {
-                val text = listOfNotNull(track.title, track.artist.name, track.album?.title).joinToString(" ")
-                if (terms.all { text.contains(it, true) }) hits += song(parent, index, track)
+                val title = normalized(track.title)
+                val artist = normalized(track.artist.name)
+                val score = when {
+                    phrase == "$title by $artist" || phrase == "$title $artist" || phrase == "$artist $title" -> 4
+                    phrase == title -> 3
+                    phrase == artist || phrase == normalized(track.album?.title.orEmpty()) -> 2
+                    else -> {
+                        val text = "$title $artist " + normalized(track.album?.title.orEmpty())
+                        if (!terms.all { text.contains(it) }) return@forEachIndexed
+                        1
+                    }
+                }
+                hits += score to song(parent, index, track)
             }
         }
-        return hits.slicePage(page, size)
+        return hits.sortedByDescending { it.first }.slicePage(page, size).map { it.second }
     }
 
     fun queue(id: String, query: String?): PlayQueue? {
