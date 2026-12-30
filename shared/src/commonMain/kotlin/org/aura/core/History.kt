@@ -29,6 +29,8 @@ data class RankedTrack(
     val totalMs: Long,
 )
 
+data class DurableTrack(val track: Track, val days: Int, val lastPlayMs: Long)
+
 data class RankedArtist(
     val name: String,
     val plays: Long,
@@ -245,6 +247,17 @@ class HistoryStore(private val db: AuraDatabase) {
                 sessionId = row.session_id,
                 outcome = row.outcome,
                 isReplay = row.is_replay,
+            )
+        }
+
+    fun durableTracks(nowMs: Long): List<DurableTrack> =
+        queries.durableTracks(nowMs - 365L * TasteEngine.DAY_MS, nowMs).executeAsList().map { row ->
+            DurableTrack(
+                Track(row.track_id, row.provider, row.title, Artist(row.artist),
+                    album = row.album?.let { Album(it, row.artwork) }, durationMs = row.duration_ms,
+                    artwork = row.artwork,
+                    availability = if (row.provider == "Device") Availability.Local else Availability.Stream),
+                row.active_days.toInt(), row.last_play ?: 0L,
             )
         }
 

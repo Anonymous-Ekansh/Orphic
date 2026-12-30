@@ -87,10 +87,10 @@ internal fun BrowseTabs(labels: List<String>, current: String, select: (String) 
     }
 }
 
-@Composable private fun Shelf(tracks: List<Track>, current: Track?, play: (Track) -> Unit) {
+@Composable private fun Shelf(tracks: List<Track>, current: Track?, state: LazyListState = rememberLazyListState(), play: (Track) -> Unit) {
     val p = O
     val actions = LocalActions.current
-    LazyRow(contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyRow(state = state, contentPadding = PaddingValues(horizontal = Gut), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         items(tracks, key = { it.provider + ":" + it.id }) { t ->
             val active = t.sameAs(current)
             Column(
@@ -432,6 +432,7 @@ private fun SearchStart(
     onOpenMood: (Mood) -> Unit = {},
     forYouSections: List<RecommendationSection> = emptyList(),
     onOpenForYou: () -> Unit = {},
+    onVisibleRecommendations: (List<Track>) -> Unit = {},
     onPlayRecommendation: (RecommendationSection, Track) -> Unit = { _, _ -> },
     onPlaySearch: ((Feed, Track) -> Unit)? = null,
 ) {
@@ -490,8 +491,10 @@ private fun SearchStart(
         }
     }
     val recent = a.saved.recent
-    val personal = remember(picks.tracks, a.saved.hiddenTrackKeys, a.saved.hiddenArtists) {
-        picks.tracks.filterNot(a.saved::isHidden).take(12)
+    val sessionPicks = forYouSections.firstOrNull { it.id == SessionPicks.ID }
+    val personal = remember(picks.tracks, a.saved.hiddenTrackKeys, a.saved.hiddenArtists, sessionPicks) {
+        val reserved = sessionPicks?.cards.orEmpty().mapTo(hashSetOf()) { DiscoveryRotation.recording(it.track) }
+        picks.tracks.filterNot { a.saved.isHidden(it) || DiscoveryRotation.recording(it) in reserved }.take(12)
     }
     // Diverse, clean hero cards tailored to listener affinity when history exists.
     val features = remember(landing, feed.tracks, a.saved, topArtists) {
@@ -561,10 +564,12 @@ private fun SearchStart(
                 item(key = "forYou") {
                     ForYouBanner(forYouSections, a.saved.adventure, onOpenForYou)
                 }
-                forYouSections.firstOrNull { it.id == SessionPicks.ID }?.let { session ->
+                sessionPicks?.let { session ->
                     item(key = "session-picks") {
                         Box(Modifier.padding(horizontal = Gut)) { Section(session.title, "For you", onOpenForYou) }
-                        Shelf(session.cards.map { it.track }, current) { onPlayRecommendation(session, it) }
+                        val tracks = session.cards.map { it.track }
+                        val shelf = recommendationShelfState(scroll, "session-picks", tracks, onVisibleRecommendations)
+                        Shelf(tracks, current, shelf) { onPlayRecommendation(session, it) }
                     }
                 }
             } else if (title != null) item {
@@ -672,7 +677,7 @@ private fun SearchStart(
                     Shelf(favourites, current) { a.engine.play(Playlist("Favourites", favourites), it) }
                 }
                 val hasTastePicks = picks.tracks.isNotEmpty() || picks.loading || picks.notice != null
-                if (hasTastePicks && (picks.query.isNotBlank() || !picks.heading.isNullOrBlank())) item(key = "personal") {
+                if (hasTastePicks && (personal.isNotEmpty() || picks.tracks.isEmpty()) && (picks.query.isNotBlank() || !picks.heading.isNullOrBlank())) item(key = "personal") {
                     val picksHeading = picks.heading?.takeIf { it.isNotBlank() }
                         ?: a.saved.discoveryStyle
                             ?.takeIf { a.saved.discoveryQuery() != null }
@@ -682,8 +687,13 @@ private fun SearchStart(
                         Section(picksHeading, "Change", preferences)
                     }
                     when {
-                        personal.isNotEmpty() -> Shelf(personal, current) {
-                            a.engine.play(Playlist(picksHeading, personal), it)
+                        personal.isNotEmpty() -> {
+                            val shelf = recommendationShelfState(scroll, "personal", personal, onVisibleRecommendations)
+                            Shelf(personal, current, shelf) { track ->
+                                val section = RecommendationSection("home", SmartSection.MadeForYou, picksHeading,
+                                    cards = personal.map { RecommendationCard(it, "home") })
+                                onPlayRecommendation(section, track)
+                            }
                         }
                         picks.loading -> Label("Finding tracks…", modifier = Modifier.padding(horizontal = Gut))
                         else -> Box(Modifier.padding(horizontal = Gut)) {

@@ -182,6 +182,7 @@ fun Orphic(
     recommendationQuality: RecommendationQuality = RecommendationQuality(),
     openForYou: () -> Unit = {},
     refreshForYou: () -> Unit = {},
+    onVisibleRecommendations: (List<Track>) -> Unit = {},
     onPlayRecommendation: (RecommendationSection, Track) -> Unit = { _, _ -> },
     onPlaySearch: (Feed, Track) -> Unit = { _, _ -> },
     onNotForMe: (Track) -> Unit = {},
@@ -398,6 +399,7 @@ fun Orphic(
                                         onAdventure = { level -> change { it.copy(adventure = level) } },
                                         onRefresh = refreshForYou,
                                         onBack = { showForYou = false },
+                                        onVisible = { if (!full) onVisibleRecommendations(it) },
                                         onPlay = onPlayRecommendation,
                                         onNotForMe = onNotForMe,
                                     )
@@ -435,6 +437,7 @@ fun Orphic(
                                                     },
                                                     onPlaySearch = onPlaySearch,
                                                     forYouSections = forYouSections,
+                                                    onVisibleRecommendations = { if (!full) onVisibleRecommendations(it) },
                                                     onPlayRecommendation = onPlayRecommendation,
                                                     onOpenForYou = {
                                                         focus.clearFocus()

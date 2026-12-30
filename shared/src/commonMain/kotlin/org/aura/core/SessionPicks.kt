@@ -44,13 +44,34 @@ object SessionPicks {
         return if (cards.isEmpty()) null else RecommendationSection(ID, request.kind, request.title, request.subtitle, cards)
     }
 
-    /** Reserve the first appearance for each recording, with history rows kept intact. */
+    /** Give each recording one slot across shelves. Preserve the intent of history
+     * shelves, then spread repeated artists away from the front of discovery rows. */
     fun distinctRows(rows: List<RecommendationSection>): List<RecommendationSection> {
         val used = hashSetOf<String>()
-        return rows.mapNotNull { row ->
-            if (row.kind in setOf(SmartSection.OnRepeat, SmartSection.Rediscover, SmartSection.HiddenGems)) return@mapNotNull row
-            val cards = row.cards.filter { used.add(RecommendationEngine.trackKey(it.track)) }
-            if (cards.isEmpty() && row.notice == null) null else row.copy(cards = cards)
+        val ids = hashSetOf<String>()
+        val featured = hashSetOf<String>()
+        val history = setOf(SmartSection.OnRepeat, SmartSection.Rediscover, SmartSection.HiddenGems)
+        val allocated = mutableMapOf<String, RecommendationSection>()
+        for (row in rows.sortedBy { if (it.kind in history) 0 else 1 }) {
+            val cards = row.cards.filter {
+                val id = RecommendationEngine.trackKey(it.track)
+                val key = DiscoveryRotation.recording(it.track)
+                id !in ids && key !in used
+            }
+            val ordered = if (row.kind in history || row.id == ID) cards else cards.sortedBy {
+                RecommendationEngine.primaryArtistKey(it.track.artist.name) in featured
+            }
+            val selected = ordered.take(12)
+            for (card in selected) {
+                used += DiscoveryRotation.recording(card.track)
+                ids += RecommendationEngine.trackKey(card.track)
+            }
+            if (row.kind !in history) selected.take(3).forEach { card ->
+                val artist = RecommendationEngine.primaryArtistKey(card.track.artist.name)
+                if (artist.isNotBlank()) featured += artist
+            }
+            if (selected.isNotEmpty() || row.notice != null) allocated[row.id] = row.copy(cards = selected)
         }
+        return rows.mapNotNull { allocated[it.id] }
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
@@ -22,6 +23,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.aura.core.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Home entry card for the For You screen. Shows the listener's current adventure level
@@ -80,6 +83,7 @@ internal fun ForYouScreen(
     onAdventure: (AdventureLevel) -> Unit,
     onRefresh: () -> Unit,
     onBack: () -> Unit,
+    onVisible: (List<Track>) -> Unit,
     onPlay: (RecommendationSection, Track) -> Unit,
     onNotForMe: (Track) -> Unit,
 ) {
@@ -248,7 +252,9 @@ internal fun ForYouScreen(
                         Box(Modifier.padding(horizontal = Gut)) { Label(text, p.sub) }
                     }
                 } else {
+                    val shelf = recommendationShelfState(scroll, "fy_" + section.id, section.cards.map { it.track }, onVisible)
                     LazyRow(
+                        state = shelf,
                         contentPadding = PaddingValues(horizontal = Gut),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -310,4 +316,38 @@ internal fun ForYouScreen(
             }
         }
     }
+}
+
+/** Ignore prefetch, fast scrolling and recommendations below the viewport. */
+@Composable
+internal fun recommendationShelfState(
+    columnState: LazyListState,
+    key: String,
+    tracks: List<Track>,
+    onVisible: (List<Track>) -> Unit,
+): LazyListState {
+    val shelf = rememberLazyListState()
+    val notify by rememberUpdatedState(onVisible)
+    LaunchedEffect(columnState, key, tracks, shelf) {
+        snapshotFlow {
+            val column = columnState.layoutInfo
+            val row = column.visibleItemsInfo.firstOrNull { it.key == key }
+            if (row == null || minOf(row.offset + row.size, column.viewportEndOffset) -
+                maxOf(row.offset, column.viewportStartOffset) < row.size / 2) emptyList()
+            else {
+                val layout = shelf.layoutInfo
+                layout.visibleItemsInfo.mapNotNull { item ->
+                    val width = minOf(item.offset + item.size, layout.viewportEndOffset) -
+                        maxOf(item.offset, layout.viewportStartOffset)
+                    tracks.getOrNull(item.index)?.takeIf { width >= item.size / 2 }
+                }
+            }
+        }.collectLatest { visible ->
+            if (visible.isNotEmpty()) {
+                delay(800)
+                notify(visible)
+            }
+        }
+    }
+    return shelf
 }

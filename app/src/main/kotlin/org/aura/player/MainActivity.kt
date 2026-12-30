@@ -325,6 +325,7 @@ class MainActivity : ComponentActivity() {
                 recommendationQuality = recommendationQuality,
                 openForYou = model::openForYou,
                 refreshForYou = model::refreshForYou,
+                onVisibleRecommendations = model::visibleRecommendations,
                 onPlayRecommendation = model::playRecommendation,
                 onPlaySearch = model::playSearchTrack,
                 onNotForMe = model::notForMe,
@@ -769,6 +770,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun clearStats() {
+        rotationGeneration++
         invalidateTaste()
         forYouJob?.cancel()
         picksJob?.cancel()
@@ -1218,6 +1220,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private var forYouRefreshedAtMs = 0L
     private var lastTasteSnapshot: TasteSnapshot? = null
     private val recWrites = Mutex()
+    private var rotationGeneration = 0L
     private val forYouFreshMs = 60L * 60L * 1000L
     private val recommendationContexts = object : LinkedHashMap<String, RecommendationPlayContext>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RecommendationPlayContext>?): Boolean = size > 64
@@ -1273,6 +1276,26 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         nowMs: Long,
         hour: Int,
     ): TasteSnapshot = TasteEngine.snapshot(listeningNow, events, nowMs, hour)
+
+    fun visibleRecommendations(tracks: List<Track>) {
+        if (foreground) rememberRotation(tracks, queued = false)
+    }
+
+    private fun rememberRotation(tracks: List<Track>, queued: Boolean) {
+        if (tracks.isEmpty() || listening.value.pauseHistory) return
+        val generation = rotationGeneration
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            recWrites.withLock {
+                if (generation != rotationGeneration || listening.value.pauseHistory) return@withLock
+                withContext(Dispatchers.IO) {
+                    recommendationStore.update { state ->
+                        state.copy(rotation = state.rotation.remember(tracks, now, queued))
+                    }
+                }
+            }
+        }
+    }
 
     private fun recordRecommendation(
         sectionId: String,
@@ -1347,7 +1370,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
                 val hour = currentHour()
                 val (snapshot, section) = withContext(Dispatchers.Default) {
-                    val snapshot = tasteSnapshotFor(saved, history, now, hour)
+                    val snapshot = tasteSnapshotFor(saved, history, now, hour).copy(rotation = model.rotation)
                     snapshot to SessionPicks.build(anchor, neighbours, pool, saved, snapshot, model)
                 }
                 if (listening.value.pauseHistory || sessionSeed != anchor) return@launch
@@ -1450,12 +1473,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     }.getOrDefault(emptyList())
                 }
                 val pending = pendingPlay
-                val snapshot = withContext(Dispatchers.Default) {
-                    tasteSnapshotFor(listeningNow, SessionPicks.settled(events, pending), now, hour)
+                val (state, durable) = withContext(Dispatchers.IO) {
+                    recommendationStore.load() to historyStore.durableTracks(now)
+                }
+                val (snapshot, requests) = withContext(Dispatchers.Default) {
+                    val taste = TasteEngine.snapshot(listeningNow, SessionPicks.settled(events, pending), now, hour,
+                        durable = durable, rotation = state.rotation)
+                    taste to SmartSectionPlanner.requests(taste, listeningNow, now, hour)
                 }
                 lastTasteSnapshot = snapshot
-                val requests = SmartSectionPlanner.requests(snapshot, listeningNow, now, hour)
-                val state = withContext(Dispatchers.IO) { recommendationStore.load() }
                 val ranker = OnDeviceRanker.fromState(state.ranker)
                 val sections = coroutineScope {
                     val sources = SectionSources(this)
@@ -1565,7 +1591,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         val relatedKeys = candidates.keys.toSet()
         for (query in request.queries.take(2)) {
-            if (candidates.size >= 24) break
+            if (candidates.values.count { it.hasPlaybackSource() && !listeningNow.isHidden(it) &&
+                    !snapshot.coolingDown(it) && snapshot.rotation.penalty(it, now) < 1.0 } >= 24) break
             val feed = sources.get("query:" + query.trim().lowercase()) { catalogue.load(query) }
             if (feed == null) {
                 if (notice == null) notice = "Some sources took too long. Tap Refresh to try again."
@@ -1582,7 +1609,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             nowMs = now,
             hourOfDay = hour,
             ranker = ranker,
-            limit = 12,
+            limit = 16, // Four reserves for cross-shelf deduplication.
             quality = quality,
             relatedKeys = relatedKeys,
         )
@@ -1789,6 +1816,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 currentHour = currentHour,
             )
             val orderedSeeds = seeds.ordered()
+            val rotation = withContext(Dispatchers.IO) { recommendationStore.load().rotation }
             val nonYtSeedQueries = orderedSeeds
                 .filter { it.provider != youtube.name }
                 .mapNotNull { seed ->
@@ -1802,7 +1830,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     recentEvents = recentEvents,
                 ) + nonYtSeedQueries
                 ).distinctBy { it.lowercase() }.take(3)
-            val seedTracks = orderedSeeds.filter { it.provider == youtube.name }.take(2)
+            // Keep the immediate anchor and rotate the second provider slot among distinct
+            // weekly, time-of-day, recent and rediscovery artists without adding a request.
+            val seedTracks = RecommendationEngine.radioSeeds(seeds, youtube.name, nowMs)
             val seedArtists = orderedSeeds
                 .map { it.artist.name }
                 .filter { RecommendationEngine.isHideableArtist(it) }
@@ -1944,17 +1974,22 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
             }
 
-            val ranked = RecommendationEngine.rankGraphCandidates(
-                candidates = candidatePool,
-                listening = listening.value,
-                topArtists = stats.topArtists,
-                topTracks = stats.topTracks,
-                forgotten = stats.forgotten,
-                recentEvents = recentEvents,
-                nowMs = System.currentTimeMillis(),
-                limit = 16,
-                maxPerArtist = 2,
-            )
+            val currentListening = listening.value
+            if (currentListening.pauseHistory) return@launch
+            val ranked = withContext(Dispatchers.Default) {
+                RecommendationEngine.rankGraphCandidates(
+                    candidates = candidatePool,
+                    listening = currentListening,
+                    topArtists = stats.topArtists,
+                    topTracks = stats.topTracks,
+                    forgotten = stats.forgotten,
+                    recentEvents = recentEvents,
+                    nowMs = nowMs,
+                    limit = 16,
+                    maxPerArtist = 2,
+                    rotation = rotation,
+                )
+            }
             val notice = loadNotice.takeIf { ranked.isEmpty() }
             picksRefreshedAtMs = System.currentTimeMillis()
             completedSincePicksRefresh = 0
@@ -2127,6 +2162,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             updateSession(added ?: sessionSeed)
         }
         if (updated.pauseHistory != previous.pauseHistory) {
+            rotationGeneration++
             applicationState.pauseHistory.value = updated.pauseHistory
             warmGraphJob?.cancel()
             autoplayJob?.cancel()
@@ -2462,27 +2498,39 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 )
                             }.getOrDefault(emptyList())
                         }
+                        val listenNow = listening.value
+                        val hour = currentHour()
+                        val nowMs = System.currentTimeMillis()
+                        val pending = pendingPlay
+                        val rankerState = if (listenNow.pauseHistory) RecommendationTasteState()
+                            else withContext(Dispatchers.IO) { recommendationStore.load() }
+                        val snapshot = withContext(Dispatchers.Default) {
+                            tasteSnapshotFor(listenNow, SessionPicks.settled(recentEvents, pending), nowMs, hour)
+                                .copy(rotation = rankerState.rotation)
+                        }
+                        if (!autoplay.isCurrent(req, engine.state.value)) return@launch
                         var continuation: String? = null
                         val rawCandidates = when (seed.provider) {
                             youtube.name -> {
-                                suspend fun page(token: String?) = try {
-                                    withTimeoutOrNull(6_000L) { youtube.radio(seed, token) }
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (_: Exception) { null }
-                                val first = page(autoplay.continuationFor(seed))
-                                continuation = first?.continuation
-                                val tracks = first?.tracks.orEmpty()
                                 val current = engine.state.value
-                                if (!autoplay.isCurrent(req, current)) return@launch
                                 val cached = if (current.current?.sameAs(seed) == true) related.value else emptyList()
-                                val initial = tracks + cached
-                                if (!continuation.isNullOrBlank() && !autoplay.hasFreshCandidate(initial, current.queue, listening.value)) {
-                                    // One extra page only when the normal radio pool is exhausted.
-                                    val next = page(continuation)
-                                    if (next != null) continuation = next.continuation
-                                    initial + next?.tracks.orEmpty()
-                                } else initial
+                                val recent = autoplay.recentKeys()
+                                val excluded = skippedThisSession.toSet()
+                                val token = autoplay.continuationFor(seed)
+                                val start = android.os.SystemClock.elapsedRealtime()
+                                val result = withContext(Dispatchers.Default) {
+                                    selectRadioPage(seed, current.queue, listenNow, snapshot, recent, excluded, cached,
+                                        token, isCurrent = { isActive && engine.state.value.queue == current.queue }) { next ->
+                                        val remaining = 8_000L - (android.os.SystemClock.elapsedRealtime() - start)
+                                        try {
+                                            withTimeoutOrNull(minOf(remaining, 6_000L)) { youtube.radio(seed, next) }
+                                        } catch (cancel: CancellationException) {
+                                            throw cancel
+                                        } catch (_: Exception) { null }
+                                    }
+                                } ?: return@launch
+                                continuation = result.continuation
+                                result.tracks
                             }
                             spotify.name -> emptyList()
                             else -> withContext(Dispatchers.IO) {
@@ -2495,13 +2543,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 } else emptyList()
                             }
                         }
-                        val listenNow = listening.value
-                        val hour = currentHour()
-                        val nowMs = System.currentTimeMillis()
-                        val pending = pendingPlay
-                        val snapshot = withContext(Dispatchers.Default) {
-                            tasteSnapshotFor(listenNow, SessionPicks.settled(recentEvents, pending), nowMs, hour)
-                        }
                         lastTasteSnapshot = snapshot
                         val vibeRequest = SectionRequest(
                             kind = SmartSection.ContinueTheVibe,
@@ -2510,8 +2551,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                             subtitle = SmartSection.ContinueTheVibe.subtitle,
                             seeds = listOf(seed),
                         )
-                        val rankerState = if (listenNow.pauseHistory) RecommendationTasteState()
-                            else withContext(Dispatchers.IO) { recommendationStore.load() }
                         val queue = engine.state.value.queue
                         val ranked = withContext(Dispatchers.Default) {
                             val queued = queue.mapTo(hashSetOf<String>(), ::recTrackKey)
@@ -2540,6 +2579,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                             listening = listening.value,
                             recentEvents = SessionPicks.settled(recentEvents, pending),
                             nowMs = nowMs,
+                            rotation = rankerState.rotation,
                         )
                         var previous = engine.state.value.queue.lastOrNull()?.let(::recTrackKey)
                         for (track in accepted) {
@@ -2557,6 +2597,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                             engine.append(track)
                             previous = recTrackKey(track)
                         }
+                        rememberRotation(accepted, queued = true)
                     } catch (cancel: CancellationException) {
                         autoplay.onRequestFailed(req)
                         throw cancel

@@ -32,7 +32,11 @@ object SimilarQueueBuilder {
         val seedKey = songKey(seed.title, seed.artist.name)
         val candidateKey = songKey(candidate.title, candidate.artist.name)
         if (seedKey.isEmpty() || candidateKey.isEmpty()) return false
-        return seedKey == candidateKey
+        if (seedKey != candidateKey) return false
+        // Removing artist words can turn unrelated titles into the same generic string.
+        val sameArtist = RecommendationEngine.primaryArtistKey(seed.artist.name) ==
+            RecommendationEngine.primaryArtistKey(candidate.artist.name)
+        return sameArtist || songKey(seed.title) == songKey(candidate.title)
     }
 
     /** Queue start: the picked track, then related tracks, then fallback results. */

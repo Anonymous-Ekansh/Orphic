@@ -59,12 +59,15 @@ class AutoplayCoordinator(
         inFlight === request && playback.queue.firstOrNull()?.let(RecommendationEngine::trackKey) == lastQueueHeadKey &&
             playback.queue.lastOrNull()?.let(RecommendationEngine::trackKey) == request.expectedTailKey
 
+    /** Snapshot on the main thread, then filter and rank pages off the main thread. */
+    fun recentKeys(): Set<String> = recentSuggestions.toSet()
+
     fun hasFreshCandidate(tracks: List<Track>, queue: List<Track>, listening: Listening): Boolean {
         val queued = queue.mapTo(hashSetOf(), RecommendationEngine::trackKey)
         return tracks.any { track ->
             val key = RecommendationEngine.trackKey(track)
             track.availability == Availability.Stream && track.hasPlaybackSource() && key !in queued &&
-                (listening.pauseHistory || key !in recentSuggestions) && !listening.isHidden(track)
+                (listening.pauseHistory || DiscoveryRotation.recording(track) !in recentSuggestions) && !listening.isHidden(track)
         }
     }
 
@@ -93,6 +96,7 @@ class AutoplayCoordinator(
         listening: Listening,
         recentEvents: List<PlayRecord>,
         nowMs: Long,
+        rotation: RotationHistory = RotationHistory(),
     ): List<Track> {
         if (!isCurrent(request, currentPlayback)) return emptyList()
         inFlight = null
@@ -101,28 +105,29 @@ class AutoplayCoordinator(
         }
         val queueKeys = currentPlayback.queue.mapTo(HashSet()) { RecommendationEngine.trackKey(it) }
         val queueTitleArtists = currentPlayback.queue.mapTo(HashSet()) {
-            titleArtistKey(it)
+            DiscoveryRotation.recording(it)
         }
-        val recentInstantSkips = if (listening.pauseHistory) emptySet() else {
-            val cutoff = nowMs - SKIP_EXCLUDE_WINDOW_MS
-            recentEvents
-                .filter { it.outcome == ListenOutcome.InstantSkip && it.playedAtMs >= cutoff }
-                .mapTo(HashSet()) { RecommendationEngine.trackKey(it.track) }
-        }
+        val last = if (listening.pauseHistory) emptyMap() else recentEvents
+            .filter { it.playedAtMs in (nowMs - SKIP_EXCLUDE_WINDOW_MS)..nowMs }
+            .sortedBy { it.playedAtMs }.associateBy { DiscoveryRotation.recording(it.track) }
 
         val out = ArrayList<Track>(batchSize)
         val pickedArtists = HashMap<String, Int>()
         // Preserve ranking among new suggestions. Reuse the least recent only for a thin pool.
         val age = recentSuggestions.withIndex().associate { it.value to it.index }
-        val ordered = if (listening.pauseHistory || age.isEmpty()) candidates
-            else candidates.sortedBy { age[RecommendationEngine.trackKey(it)] ?: -1 }
+        val ordered = if (listening.pauseHistory) candidates else candidates.sortedBy {
+            val recording = DiscoveryRotation.recording(it)
+            maxOf(last[recording]?.playedAtMs ?: Long.MIN_VALUE, rotation.lastQueued(it, nowMs)
+                ?: age[recording]?.let { index -> nowMs - age.size + index } ?: Long.MIN_VALUE)
+        }
         for (candidate in ordered) {
             if (out.size >= batchSize) break
             if (candidate.availability != Availability.Stream || !candidate.hasPlaybackSource()) continue
             if (listening.isHidden(candidate)) continue
             val key = RecommendationEngine.trackKey(candidate)
-            if (key in queueKeys || key in recentInstantSkips) continue
-            val ta = titleArtistKey(candidate)
+            if (key in queueKeys) continue
+            val ta = DiscoveryRotation.recording(candidate)
+            if (last[ta]?.outcome?.isSkip == true) continue
             if (!queueTitleArtists.add(ta)) continue
             val primary = RecommendationEngine.primaryArtistKey(candidate.artist.name)
             val seenCount = pickedArtists[primary] ?: 0
@@ -133,11 +138,11 @@ class AutoplayCoordinator(
         }
         if (!listening.pauseHistory) {
             for (track in out) {
-                val key = RecommendationEngine.trackKey(track)
+                val key = DiscoveryRotation.recording(track)
                 recentSuggestions.remove(key)
                 recentSuggestions.add(key)
             }
-            while (recentSuggestions.size > 200) recentSuggestions.remove(recentSuggestions.first())
+            while (recentSuggestions.size > DiscoveryRotation.CAPACITY) recentSuggestions.remove(recentSuggestions.first())
         }
         return out
     }
@@ -153,9 +158,6 @@ class AutoplayCoordinator(
         continuations.clear()
         recentSuggestions.clear()
     }
-
-    private fun titleArtistKey(track: Track): String =
-        "${track.title.lowercase().trim()}|${RecommendationEngine.primaryArtistKey(track.artist.name)}"
 
     companion object {
         private const val SKIP_EXCLUDE_WINDOW_MS = 24L * 60L * 60L * 1000L

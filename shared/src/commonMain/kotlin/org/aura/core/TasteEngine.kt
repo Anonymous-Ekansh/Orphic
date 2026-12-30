@@ -139,6 +139,8 @@ object TasteTagger {
         "urdu" to MusicLanguage.Urdu, "bhojpuri" to MusicLanguage.Bhojpuri,
     )
 
+    private val languageCues = languageByName.map { (name, language) -> cue(name) to language }
+
     private fun textOf(track: Track): String =
         listOfNotNull(track.title, track.artist.name, track.album?.title).joinToString(" ")
 
@@ -167,14 +169,11 @@ object TasteTagger {
         if (out.isNotEmpty()) return out
         if (latin) {
             val lower = raw.lowercase()
-            for ((name, lang) in languageByName) {
-                if (cue(name).containsMatchIn(lower)) out += lang
+            for ((pattern, lang) in languageCues) {
+                if (pattern.containsMatchIn(lower)) out += lang
             }
             if (BHOJPURI_CUES.containsMatchIn(lower)) out += MusicLanguage.Bhojpuri
             if (REGIONAL_CUES.containsMatchIn(lower)) {
-                for ((name, lang) in languageByName) {
-                    if (name != "hindi" && name != "punjabi" && cue(name).containsMatchIn(lower)) out += lang
-                }
                 if (TAMIL_CUES.containsMatchIn(lower)) out += MusicLanguage.Tamil
                 if (TELUGU_CUES.containsMatchIn(lower)) out += MusicLanguage.Telugu
                 if (BENGALI_CUES.containsMatchIn(lower)) out += MusicLanguage.Bengali
@@ -192,10 +191,9 @@ object TasteTagger {
     /** Returns primary language plus any additional regional cues. */
     fun primaryLanguage(raw: String): MusicLanguage = languagesIn(raw).first()
 
-    fun genresIn(raw: String): Set<MusicGenre> {
+    fun genresIn(raw: String, language: Set<MusicLanguage> = languagesIn(raw)): Set<MusicGenre> {
         val lower = raw.lowercase()
         val out = LinkedHashSet<MusicGenre>()
-        val language = languagesIn(raw)
         if (INDIAN_HIPHOP.containsMatchIn(lower)) {
             out += MusicGenre.IndianHipHop
             out += MusicGenre.HipHop
@@ -228,7 +226,8 @@ object TasteTagger {
     fun tagsFor(raw: String): TrackTags {
         val text = raw.trim()
         if (text.isEmpty()) return TrackTags(emptySet(), emptySet())
-        return TrackTags(languagesIn(text), genresIn(text))
+        val languages = languagesIn(text)
+        return TrackTags(languages, genresIn(text, languages))
     }
 
     private val MARATHI_CUES = cue("marathi", "marathi songs", "lavani", "marathi hits")
@@ -264,7 +263,7 @@ data class TrackSignal(
     val lastSkippedMs: Long = 0L,
 ) {
     val key: String get() = RecommendationEngine.trackKey(track)
-    val completionRate: Double get() = peakCompletion
+    val completionRate: Double get() = completions.toDouble() / (plays + skips).coerceAtLeast(1)
     val heardDaysAgo: Int get() = if (lastPlayedMs > 0L) 0 else -1
 }
 
@@ -301,6 +300,11 @@ data class TasteSnapshot(
     val artistNeighbors: Map<String, Map<String, Double>> = emptyMap(),
     val trackTransitions: Map<String, Map<String, Double>> = emptyMap(),
     val forgottenKeys: Set<String> = emptySet(),
+    val durableDays: Map<String, Int> = emptyMap(),
+    val artistHours: Map<String, DoubleArray> = emptyMap(),
+    val genreHours: Map<MusicGenre, DoubleArray> = emptyMap(),
+    val recentRecordings: Map<String, PlayRecord> = emptyMap(),
+    val rotation: RotationHistory = RotationHistory(),
 ) {
     val isColdStart: Boolean get() = totalPlays == 0 && trackSignals.isEmpty()
     val nightListener: Boolean get() = nightShare >= 0.22 || hourOfDay >= 21 || hourOfDay <= 4
@@ -322,7 +326,22 @@ data class TasteSnapshot(
     fun isKnownArtist(track: Track): Boolean =
         RecommendationEngine.splitArtistTokens(track.artist.name).any { (artistPlayCounts[it] ?: 0) > 0 }
 
+    /** Smoothed candidate-specific time preference. A single play is weak evidence. */
+    fun contextMatch(track: Track, hour: Int, tags: TrackTags = TasteTagger.tagsFor(track)): Double {
+        if (hour !in 0..23) return 0.0
+        val part = TasteEngine.dayPart(hour)
+        fun evidence(weights: DoubleArray?): Double {
+            if (weights == null) return 0.0
+            return weights[part] / (weights.sum() + 2.0)
+        }
+        val artist = evidence(artistHours[RecommendationEngine.primaryArtistKey(track.artist.name)])
+        val genre = tags.genres.maxOfOrNull { evidence(genreHours[it]) } ?: 0.0
+        return 0.7 * artist + 0.3 * genre
+    }
+
     fun coolingDown(track: Track): Boolean {
+        val last = recentRecordings[DiscoveryRotation.recording(track)]
+        if (last != null) return last.outcome.isSkip && nowMs - last.playedAtMs < TasteEngine.DAY_MS
         val signal = signal(track) ?: return false
         return signal.lastSkippedMs > 0L && signal.lastSkippedMs == signal.lastPlayedMs &&
             nowMs - signal.lastSkippedMs < TasteEngine.DAY_MS
@@ -345,11 +364,11 @@ data class TasteSnapshot(
     }
 
     /** 0..1 match between the track's inferred genres and the listener's recency-weighted genres. */
-    fun genreMatch(track: Track): Double = cosine(TasteTagger.tagsFor(track).genres, genreWeights)
+    fun genreMatch(track: Track, tags: TrackTags = TasteTagger.tagsFor(track)): Double = cosine(tags.genres, genreWeights)
 
     /** 0..1 match between the track's inferred languages and the listener's language weights. */
-    fun languageMatch(track: Track): Double {
-        val langs = TasteTagger.tagsFor(track).languages
+    fun languageMatch(track: Track, tags: TrackTags = TasteTagger.tagsFor(track)): Double {
+        val langs = tags.languages
         if (langs.isEmpty() || languageWeights.isEmpty()) return 0.0
         val maxWeight = languageWeights.values.maxOrNull() ?: 0.0
         if (maxWeight <= 0.0) return 0.0
@@ -512,6 +531,8 @@ object TasteEngine {
         events: List<PlayRecord> = emptyList(),
         nowMs: Long,
         hourOfDay: Int = -1,
+        durable: List<DurableTrack> = emptyList(),
+        rotation: RotationHistory = RotationHistory(),
     ): TasteSnapshot {
         val historyOn = !listening.pauseHistory
         val artistWeights = LinkedHashMap<String, Double>()
@@ -528,7 +549,12 @@ object TasteEngine {
         var weekdayMs = 0L
         val playMsOld = HashMap<String, Long>()
         val playMsRecent = HashMap<String, Long>()
-        val recentKeys = LinkedHashSet<String>()
+        val artistHours = mutableMapOf<String, DoubleArray>()
+        val genreHours = mutableMapOf<MusicGenre, DoubleArray>()
+        val recentRecordings = mutableMapOf<String, PlayRecord>()
+        val durableDays = mutableMapOf<String, Int>()
+        val tagsByKey = mutableMapOf<String, TrackTags>()
+        fun tagsFor(track: Track) = tagsByKey.getOrPut(RecommendationEngine.trackKey(track)) { TasteTagger.tagsFor(track) }
 
         val preferredLanguages = listening.preferredLanguages.mapNotNull { MusicLanguage.fromKey(it) }.toSet()
         val preferredGenres = listening.preferredGenres.mapNotNull { MusicGenre.fromKey(it) }.toSet()
@@ -572,7 +598,7 @@ object TasteEngine {
                 bumpArtist(track.artist.name, 3.5 / (1.0 + seen * 0.35))
                 favCounts[primary] = seen + 1
             }
-            val tags = TasteTagger.tagsFor(track)
+            val tags = tagsFor(track)
             bumpGenres(tags, 0.6)
             val existing = trackSignals[key]
             trackSignals[key] = (existing ?: TrackSignal(track = track)).let {
@@ -609,7 +635,7 @@ object TasteEngine {
                     bumpArtist(track.artist.name, 0.9 * damp / (1.0 + seen * 0.4))
                     playlistArtistCounts[primary] = seen + 1
                 }
-                bumpGenres(TasteTagger.tagsFor(track), 0.3 * damp)
+                bumpGenres(tagsFor(track), 0.3 * damp)
                 val existing = trackSignals[key]
                 trackSignals[key] = (existing ?: TrackSignal(track = track)).let {
                     it.copy(
@@ -634,6 +660,8 @@ object TasteEngine {
             val key = RecommendationEngine.trackKey(track)
             val ageMs = nowMs - event.playedAtMs
             if (ageMs > MAX_EVENT_AGE_DAYS.toLong() * DAY_MS) continue
+            if (ageMs < 0L) continue
+            recentRecordings[DiscoveryRotation.recording(track)] = event
             val decay = decay(ageMs)
             val playMs = event.playTimeMs.coerceAtLeast(0L)
             val hour = event.hourOfDay.coerceIn(-1, 23)
@@ -682,7 +710,14 @@ object TasteEngine {
             )
             if (!historyOn) continue
             bumpArtist(track.artist.name, w * 1.15, countPlay = true)
-            bumpGenres(TasteTagger.tagsFor(track), w * 0.85)
+            val tags = tagsFor(track)
+            bumpGenres(tags, w * 0.85)
+            if (hour in 0..23 && completed) {
+                val part = dayPart(hour)
+                val primary = RecommendationEngine.primaryArtistKey(track.artist.name)
+                if (primary.isNotEmpty()) artistHours.getOrPut(primary) { DoubleArray(4) }[part] += w
+                for (g in tags.genres) if (g != MusicGenre.World) genreHours.getOrPut(g) { DoubleArray(4) }[part] += w
+            }
             // Dampen skipped-artist cooldown when the listener actually finishes that artist's track.
             for (token in RecommendationEngine.splitArtistTokens(track.artist.name)) {
                 val current = skipArtistPenalties[token] ?: continue
@@ -705,11 +740,33 @@ object TasteEngine {
             totalListeningMs += playMs
             totalPlays += 1
             activeDays += event.playedAtMs / DAY_MS
-            if (key !in recentKeys && recentKeys.size < 60) recentKeys += key
             positiveForSessions += event
         }
 
+        // A slower signal for music that stayed relevant on different days. Never manufacture
+        // play events, transitions, session timestamps or additional completions from aggregates.
         if (historyOn) {
+            val support = mutableMapOf<String, Double>()
+            for ((track, days, last) in durable) {
+                if (days < 2 || !track.hasPlaybackSource() || listening.isHidden(track)) continue
+                val age = nowMs - last
+                if (age !in 0..365L * DAY_MS) continue
+                val key = RecommendationEngine.trackKey(track)
+                val previous = trackSignals[key] ?: TrackSignal(track)
+                if (previous.lastSkippedMs >= last || previous.lastPlayedMs > last) continue
+                durableDays[key] = days
+                val primary = RecommendationEngine.primaryArtistKey(track.artist.name)
+                val strength = ln(1.0 + days) * 2.0.pow(-age.toDouble() / (180L * DAY_MS))
+                val bonus = minOf(strength, 3.0 - (support[primary] ?: 0.0))
+                if (bonus > 0.0) {
+                    support[primary] = (support[primary] ?: 0.0) + bonus
+                    bumpArtist(track.artist.name, bonus)
+                    bumpGenres(tagsFor(track), bonus * 0.55)
+                }
+                if (primary.isNotEmpty()) artistPlayCounts.putIfAbsent(primary, 1)
+                trackSignals[key] = previous.copy(lastPlayedMs = last,
+                    weightedScore = previous.weightedScore + minOf(strength, 2.0))
+            }
             for (query in listening.searchHistory.take(12)) {
                 val tags = TasteTagger.tagsFor(query)
                 for (g in tags.genres) genreWeights[g] = (genreWeights[g] ?: 0.0) + 0.45
@@ -803,7 +860,7 @@ object TasteEngine {
         val transitions = normalizedEdges(trackTransitionsRaw, 8)
         val forgottenKeys = if (!historyOn) emptySet() else playMsOld.filter { (key, oldMs) ->
             oldMs >= 180_000L && (playMsRecent[key] ?: 0L) < oldMs * 0.2
-        }.keys
+        }.keys + durableDays.keys.filter { (trackSignals[it]?.lastPlayedMs ?: nowMs) < nowMs - THIRTY_DAYS_MS }
 
         // Latest session: explicit session ids win; otherwise cluster recent positive plays by 30-minute gaps.
         val sessionEvents: List<PlayRecord> = if (!historyOn) emptyList() else {
@@ -831,7 +888,7 @@ object TasteEngine {
 
         // Recent track keys ordered newest first.
         val recentOrdered = if (historyOn) {
-            ordered.asReversed().filter { !it.outcome.isSkip }.map { RecommendationEngine.trackKey(it.track) }.distinct().take(40)
+            positiveForSessions.asReversed().asSequence().map { RecommendationEngine.trackKey(it.track) }.distinct().take(40).toList()
         } else emptyList()
 
         val topArtists = artistWeights.entries
@@ -870,6 +927,11 @@ object TasteEngine {
             artistNeighbors = artistNeighbors,
             trackTransitions = transitions,
             forgottenKeys = forgottenKeys,
+            durableDays = durableDays,
+            artistHours = artistHours,
+            genreHours = genreHours,
+            recentRecordings = recentRecordings,
+            rotation = if (historyOn) rotation else RotationHistory(),
         )
     }
 

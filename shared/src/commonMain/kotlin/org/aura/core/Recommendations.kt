@@ -238,6 +238,16 @@ object RecommendationEngine {
         )
     }
 
+    fun radioSeeds(seeds: TasteSeeds, provider: String, nowMs: Long): List<Track> {
+        val eligible = seeds.ordered().filter { it.provider == provider && it.hasPlaybackSource() }
+        if (eligible.size <= 1) return eligible
+        val anchor = eligible.first()
+        val others = eligible.distinctBy { primaryArtistKey(it.artist.name) }.drop(1)
+        if (others.isEmpty()) return eligible.take(2)
+        val index = ((nowMs / FOUR_HOURS_MS) % others.size).toInt().coerceAtLeast(0)
+        return listOf(anchor, others[index])
+    }
+
     /** Balanced, region-neutral queries used for brand-new listeners with no history or style. */
     val GLOBAL_DISCOVERY_QUERIES = listOf(
         "global top hits songs",
@@ -522,7 +532,10 @@ object RecommendationEngine {
                 val (track, base, order) = remaining[i]
                 val primary = primaryArtistKey(track.artist.name)
                 val repeatCount = artistCounts[primary] ?: 0
-                val diversityPenalty = repeatCount * 1.8
+                val consecutive = primary.isNotEmpty() && chosen.lastOrNull()?.let {
+                    primaryArtistKey(it.artist.name) == primary
+                } == true
+                val diversityPenalty = repeatCount * 1.8 + if (consecutive) 4.0 else 0.0
                 val adjusted = base - diversityPenalty
                 if (adjusted > bestScore || (adjusted == bestScore && order < bestOrder)) {
                     bestScore = adjusted
@@ -637,9 +650,14 @@ object RecommendationEngine {
         nowMs: Long? = null,
         limit: Int = 16,
         maxPerArtist: Int = 2,
+        rotation: RotationHistory = RotationHistory(),
     ): List<RankedRecommendation> {
         val (profile, _) = buildProfile(listening, topArtists, topTracks, forgotten, recentEvents, nowMs)
-        val filtered = candidates.filter { it.track.availability == Availability.Stream && !listening.isHidden(it.track) }
+        val cooled = if (nowMs == null || listening.pauseHistory) emptyMap() else recentEvents
+            .filter { it.playedAtMs in (nowMs - TasteEngine.DAY_MS)..nowMs }
+            .sortedBy { it.playedAtMs }.associateBy { DiscoveryRotation.recording(it.track) }
+        val filtered = candidates.filter { it.track.availability == Availability.Stream && it.track.hasPlaybackSource() &&
+            !listening.isHidden(it.track) && cooled[DiscoveryRotation.recording(it.track)]?.outcome?.isSkip != true }
         if (filtered.isEmpty()) return emptyList()
 
         // Collapse duplicate recordings while preserving the strongest source & combined sourceCount.
@@ -657,10 +675,10 @@ object RecommendationEngine {
             }
         }
         // Collapse cross-provider duplicate title+primaryArtist entries the same way so stronger provenance is kept.
-        val byTitle = LinkedHashMap<Pair<String, String>, GraphCandidate>()
-        val titleSourceSets = HashMap<Pair<String, String>, MutableSet<RecommendationSource>>()
+        val byTitle = LinkedHashMap<String, GraphCandidate>()
+        val titleSourceSets = HashMap<String, MutableSet<RecommendationSource>>()
         for ((idKey, c) in byTrack) {
-            val titleKey = normalizeSongKey(c.track.title) to primaryArtistKey(c.track.artist.name)
+            val titleKey = DiscoveryRotation.recording(c.track)
             val seen = titleSourceSets.getOrPut(titleKey) { LinkedHashSet() }
             seen.addAll(sourceSets[idKey].orEmpty())
             seen += c.source
@@ -705,7 +723,9 @@ object RecommendationEngine {
                 }
             ) 0.45 else 0.0
 
-            val total = saturatedAffinity + graphScore + consensusBonus + freshnessPenalty +
+            val fatigue = if (nowMs == null || listening.pauseHistory) 0.0 else rotation.penalty(track, nowMs) +
+                if (DiscoveryRotation.recording(track) in cooled && recentPos == null) 3.0 else 0.0
+            val total = saturatedAffinity + graphScore + consensusBonus + freshnessPenalty - fatigue +
                 alreadyFavouritePenalty + forgottenTrackBoost + forgottenArtistBoost +
                 replayBoost + searchBoost + qualityScore(track) - skipPenalty
             val isUnseen = rawAffinity <= 0.0
@@ -739,7 +759,10 @@ object RecommendationEngine {
                 val item = remaining[i]
                 val primary = primaryArtistKey(item.candidate.track.artist.name)
                 val repeatCount = artistCounts[primary] ?: 0
-                val diversityPenalty = repeatCount * 1.8
+                val consecutive = primary.isNotEmpty() && chosen.lastOrNull()?.let {
+                    primaryArtistKey(it.track.artist.name) == primary
+                } == true
+                val diversityPenalty = repeatCount * 1.8 + if (consecutive) 4.0 else 0.0
                 val balancePenalty = if (!item.isUnseenArtist && familiarChosen >= familiarSoftCap && hasUnseenLeft) 2.2 else 0.0
                 val adjusted = item.score - diversityPenalty - balancePenalty
                 if (adjusted > bestScore || (adjusted == bestScore && item.order < bestOrder)) {
