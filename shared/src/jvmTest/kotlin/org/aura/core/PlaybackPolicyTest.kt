@@ -415,4 +415,27 @@ class PlaybackPolicyTest {
             assertEquals(2, calls)
         }
     }
+
+    @Test fun aRouteChangeDuringResolutionCannotPublishTheOldUrl() = runBlocking<Unit> {
+        lateinit var provider: YouTubeProvider
+        var switch = true
+        client { request ->
+            when (request.url.encodedPath) {
+                "/sw.js_data" -> respond(visitor)
+                "/youtubei/v1/player" -> respond(allowed)
+                else -> {
+                    if (switch) {
+                        switch = false
+                        provider.onNetworkChanged()
+                    }
+                    respond("ok", HttpStatusCode.PartialContent, headersOf("Content-Type", "audio/webm"))
+                }
+            }
+        }.use { http ->
+            provider = YouTubeProvider(http, { 0 })
+            assertNull(provider.resolveStream(id))
+            assertEquals(StreamFailure.Network, provider.failure(id))
+            assertNotNull(provider.resolveStream(id))
+        }
+    }
 }
