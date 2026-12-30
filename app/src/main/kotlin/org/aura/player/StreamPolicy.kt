@@ -12,6 +12,11 @@ import org.aura.core.StreamFailure
 import org.aura.core.httpFailure
 import java.io.IOException
 
+/** A changed format needs a new extractor and a time-based seek, never the old byte offset. */
+internal class RenditionChanged : IOException("Stream format changed")
+
+internal fun Throwable.changedRendition() = generateSequence(this) { it.cause }.any { it is RenditionChanged }
+
 internal class StreamException(val failure: StreamFailure) : IOException(failure.message)
 
 internal data class FailedHttpInfo(val status: Int, val urlExpired: Boolean)
@@ -38,7 +43,7 @@ internal fun Throwable.providerFailure(): StreamFailure? = generateSequence(this
 @OptIn(UnstableApi::class)
 internal class StreamPolicy : DefaultLoadErrorHandlingPolicy(1) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo): Long {
-        if (loadErrorInfo.errorCount > 1) return C.TIME_UNSET
+        if (loadErrorInfo.errorCount > 1 || loadErrorInfo.exception.changedRendition()) return C.TIME_UNSET
         val status = loadErrorInfo.exception.httpStatus()
         if (status != null && !httpFailure(status).retryOnce) return C.TIME_UNSET
         if (loadErrorInfo.exception.providerFailure()?.retryOnce == false) return C.TIME_UNSET

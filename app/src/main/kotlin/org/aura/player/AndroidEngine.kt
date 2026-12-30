@@ -32,9 +32,9 @@ class AndroidEngine(
     private val app = context.applicationContext as AuraApp
     private var desiredCacheEnabled: Boolean = true
     private var desiredVideoMode: Boolean = false
-    private val connection = MediaController.Builder(
-        context, SessionToken(context, ComponentName(context, PlaybackService::class.java))
-    ).buildAsync()
+    private var connection: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
+    private var closed = false
+    private var reconnect: Job? = null
 
     init {
         scope.launch {
@@ -42,23 +42,55 @@ class AndroidEngine(
                 playback.value = playback.value.copy(signal = signal)
             }
         }
-        connection.addListener({
-            if (scope.isActive) {
-                try {
-                    player = connection.get().also {
-                        it.addListener(this)
-                        it.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
-                        applySkipSilence(it, desiredSkipSilence)
-                        applyLoudnessNorm(it, desiredLoudnessNorm)
-                        applyCacheEnabled(it, desiredCacheEnabled)
-                    }
-                    sync()
-                    while (pending.isNotEmpty()) pending.removeFirst().invoke()
-                } catch (_: Exception) {
-                    playback.value = Playback(error = "Could not connect to playback. Reopen Orphic.")
-                }
+        connect()
+    }
+
+    private fun connect() {
+        if (closed || connection != null || !scope.isActive) return
+        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+        val future = MediaController.Builder(app, token).setListener(object : MediaController.Listener {
+            override fun onDisconnected(controller: MediaController) {
+                if (closed || controller !== player) return
+                disconnected()
             }
-        }, ContextCompat.getMainExecutor(context))
+        }).buildAsync()
+        connection = future
+        future.addListener({
+            if (closed || !scope.isActive || connection !== future) return@addListener
+            val controller = try {
+                future.get()
+            } catch (_: Exception) {
+                disconnected()
+                return@addListener
+            }
+            player = controller
+            controller.addListener(this)
+            controller.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
+            applySkipSilence(controller, desiredSkipSilence)
+            applyLoudnessNorm(controller, desiredLoudnessNorm)
+            applyCacheEnabled(controller, desiredCacheEnabled)
+            sync()
+            while (pending.isNotEmpty() && controller === player) pending.removeFirst().invoke()
+        }, ContextCompat.getMainExecutor(app))
+    }
+
+    private fun disconnected() {
+        ticker?.cancel()
+        player?.removeListener(this)
+        player = null
+        val old = connection
+        connection = null
+        if (old != null) MediaController.releaseFuture(old)
+        playback.value = playback.value.copy(playing = false, buffering = false,
+            error = "Playback disconnected. Tap play to reconnect.")
+        if (reconnect?.isActive == true) return
+        reconnect = scope.launch {
+            for (wait in listOf(500L, 2_000L, 5_000L)) {
+                delay(wait)
+                if (player != null || closed) break
+                connect()
+            }
+        }
     }
 
     private fun applySkipSilence(controller: MediaController, enabled: Boolean) {
@@ -80,7 +112,12 @@ class AndroidEngine(
         app.videoActive.value = false
         ticker?.cancel()
         player?.removeListener(this)
-        MediaController.releaseFuture(connection)
+        closed = true
+        reconnect?.cancel()
+        pending.clear()
+        player = null
+        connection?.let { MediaController.releaseFuture(it) }
+        connection = null
     }
 
     override fun onEvents(player: Player, events: Player.Events) =
@@ -107,7 +144,8 @@ class AndroidEngine(
             order = if (refreshQueue || p.mediaItemCount != playback.value.order.size)
                 p.playOrder() else playback.value.order,
             index = p.currentMediaItemIndex,
-            playing = p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playerError == null,
+            playing = p.playWhenReady && p.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                p.playbackState != Player.STATE_ENDED && p.playerError == null,
             buffering = p.playbackState == Player.STATE_BUFFERING,
             elapsed = p.currentPosition.coerceAtLeast(0),
             duration = p.duration.coerceAtLeast(0),
@@ -139,6 +177,7 @@ class AndroidEngine(
         if (player == null) {
             pending.clear()
             pending.addLast { play(playlist, start, position) }
+            connect()
             return
         }
         val queue = playlist.resolveQueue(sources, start, position) ?: return
@@ -152,6 +191,7 @@ class AndroidEngine(
     override fun append(track: Track) {
         if (player == null) {
             pending.addLast { append(track) }
+            connect()
             return
         }
         if (!track.isPlayableWith(sources)) return
@@ -202,7 +242,27 @@ class AndroidEngine(
     }
 
     override fun toggle() {
-        val p = player ?: return
+        val p = player ?: run {
+            val previous = playback.value
+            if (pending.isEmpty() && previous.current != null) {
+                pending.addLast {
+                    val controller = player ?: return@addLast
+                    if (controller.mediaItemCount == 0) {
+                        controller.setMediaItems(previous.queue.map(::item), previous.index, previous.elapsed)
+                        controller.repeatMode = when (previous.repeat) {
+                            Repeat.One -> Player.REPEAT_MODE_ONE
+                            Repeat.All -> Player.REPEAT_MODE_ALL
+                            Repeat.Off -> Player.REPEAT_MODE_OFF
+                        }
+                        controller.shuffleModeEnabled = previous.shuffle
+                    }
+                    controller.prepare()
+                    controller.play()
+                }
+            }
+            connect()
+            return
+        }
         if (p.playerError != null || playback.value.error != null) {
             val track = playback.value.current
             track?.let { sources[it.provider]?.invalidate(it) }

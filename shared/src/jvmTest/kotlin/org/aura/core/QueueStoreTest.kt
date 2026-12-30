@@ -23,4 +23,30 @@ class QueueStoreTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun restoreRemapsDuplicatePositionsAndKeepsTheShuffleSuccessor() {
+        val song = Track("fixture0001", "YouTube", "Tone", Artist("Test"), availability = Availability.Stream)
+        val saved = SavedQueue(listOf(song, song.copy(id = "fixture0002"), song), listOf(1, 2, 0))
+        val point = QueueCursor(saved.revision, 2, 8700, true, 2)
+        val (kept, cursor) = assertNotNull(saved.restorable(point) { it != 1 })
+        assertEquals(listOf(song, song), kept.tracks)
+        assertEquals(listOf(1, 0), kept.order)
+        assertEquals(1, cursor.index)
+        assertEquals(8700L, cursor.positionMs)
+        val (_, next) = assertNotNull(saved.restorable(point.copy(index = 1)) { it != 1 })
+        assertEquals(1, next.index)
+        assertEquals(0L, next.positionMs)
+        assertNull(saved.restorable(point) { false })
+    }
+
+    @Test fun uncommittedQueueDoesNotDisplaceTheLastCheckpoint() {
+        val root = Files.createTempDirectory("queue").toFile()
+        try {
+            val saved = SavedQueue(listOf(Track("fixture0001", "YouTube", "Tone", Artist("Test"))), listOf(0))
+            val point = QueueCursor(saved.revision, 0, 2500, false, 0)
+            QueueStore(root).save(saved, point)
+            root.resolve("queue-next.json").writeText(root.resolve("queue.json").readText().replace(saved.revision, "pending"))
+            assertEquals(saved to point, QueueStore(root).read())
+        } finally { root.deleteRecursively() }
+    }
 }

@@ -176,6 +176,7 @@ class MainActivity : ComponentActivity() {
                 mixes = mixes,
                 outputSound = model.sound.state.collectAsStateWithLifecycle().value,
                 setSound = model.sound::update,
+                removeCurve = model.sound::removeCurve,
                 importAutoEq = { eqImporter.launch(arrayOf("text/plain", "application/octet-stream")) },
                 openSystemEq = {
                     val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
@@ -1914,7 +1915,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     AutoEq.import(text, name.removeSuffix(".txt"), before.profile)
                 }
                 check(before == sound.state.value)
-                sound.update(profile)
+                sound.importCurve(profile)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {

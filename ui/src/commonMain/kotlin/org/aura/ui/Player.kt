@@ -1075,6 +1075,7 @@ private fun TwinHarmonicBar(
 @Composable internal fun SignalSheet(track: Track?, signal: AudioSignal, onDismiss: () -> Unit) {
     val p = O
     val rows = buildList {
+        if (signal.localCopy) add("Playback source" to "Downloaded file")
         signal.sourceClient?.let { add("Stream client" to it) }
         add("Quality class" to signal.qualityClass)
         signal.mimeType?.let { add("Container / MIME" to it) }
@@ -1086,6 +1087,8 @@ private fun TwinHarmonicBar(
             val formatted = "${((it * 10).toInt()) / 10.0} dB"
             add("Source loudness" to formatted)
         }
+        signal.replayGainDb?.let { add("ReplayGain track tag" to "$it dB") }
+        signal.normalization?.let { add("Normalization" to it) }
         if (signal.audioSessionId > 0) add("Audio session" to "#${signal.audioSessionId}")
     }
     ModalBottomSheet(

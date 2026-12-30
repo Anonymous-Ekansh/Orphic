@@ -96,6 +96,7 @@ fun Orphic(
     mixes: Feed = Feed(),
     outputSound: OutputSound = OutputSound("Speaker", SoundProfile()),
     setSound: (SoundProfile) -> Unit = {},
+    removeCurve: (String) -> Unit = {},
     importAutoEq: () -> Unit = {},
     openSystemEq: () -> Unit = {},
     exportBackup: () -> Unit = {},
@@ -512,6 +513,7 @@ fun Orphic(
                     EqSheet(
                         sound = outputSound,
                         update = setSound,
+                        removeCurve = removeCurve,
                         importAutoEq = importAutoEq,
                         onOpenSystemEq = openSystemEq,
                         onDismiss = { showEq = false },

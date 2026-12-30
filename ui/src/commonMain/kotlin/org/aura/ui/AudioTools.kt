@@ -58,7 +58,7 @@ private fun Float.db() = "${(this * 10).roundToInt() / 10f} dB"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun EqSheet(
     sound: OutputSound, update: (SoundProfile) -> Unit, importAutoEq: () -> Unit,
-    onOpenSystemEq: () -> Unit, onDismiss: () -> Unit,
+    removeCurve: (String) -> Unit, onOpenSystemEq: () -> Unit, onDismiss: () -> Unit,
 ) {
     val p = O
     val s = sound.profile
@@ -104,6 +104,29 @@ private fun Float.db() = "${(this * 10).roundToInt() / 10f} dB"
                 SoundButton("System EQ") { onDismiss(); onOpenSystemEq() }
             }
             Label(s.headphone ?: "Load a headphone ParametricEQ.txt file or edit the bands below.", p.sub)
+            if (sound.headphones.isNotEmpty()) {
+                var removing by remember { mutableStateOf<String?>(null) }
+                Label("Saved headphones", p.sub)
+                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    sound.headphones.forEach { curve ->
+                        val name = curve.headphone ?: return@forEach
+                        val selected = s.headphone == name && s.bands == curve.bands &&
+                            s.preamp == curve.preamp && s.bass == curve.bass
+                        SoundButton(name, selected && s.enabled) { update(s.withHeadphone(curve)) }
+                        if (selected) SoundButton("Forget") { removing = name }
+                    }
+                }
+                removing?.let { name ->
+                    AlertDialog(
+                        onDismissRequest = { removing = null },
+                        title = { Heading("Forget headphones?", 22) },
+                        text = { Text("Remove $name from saved profiles? Current output settings stay in place.") },
+                        containerColor = p.sheetBg,
+                        dismissButton = { TextButton({ removing = null }) { Text("Cancel") } },
+                        confirmButton = { TextButton({ removeCurve(name); removing = null }) { Text("Forget") } },
+                    )
+                }
+            }
             Column(Modifier.fillMaxWidth().surfacePanel(SegmentPos.Single).padding(14.dp)) {
                 SoundSlider("Preamp", s.preamp, s.preamp.db(), -30f..6f) {
                     update(s.copy(enabled = true, preamp = (it * 10).roundToInt() / 10f))

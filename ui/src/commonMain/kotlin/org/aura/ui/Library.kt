@@ -1509,7 +1509,7 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsSwitchRow(
                         icon = Glyph.Volume,
                         title = "Loudness normalization",
-                        subtitle = "Attenuate loud tracks using source loudness metadata.",
+                        subtitle = "Use source loudness or ReplayGain. For untagged mono and stereo, soften loud audio on this device.",
                         checked = s.loudnessNormalization,
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(loudnessNormalization = v) } },

@@ -26,7 +26,10 @@ internal class BluetoothResume(
     init {
         app.sound.routeListener = { device ->
             val address = device.routeAddress()?.takeIf { device.type in SoundOutputs.bluetoothTypes }
-            if (muted && address == armed) reset()
+            if (muted && address == armed) {
+                if (!app.sound.state.value.profile.resumeBluetooth) player.pause()
+                reset()
+            }
         }
         player.addListener(this)
         audio.registerAudioDeviceCallback(this, handler)
@@ -36,7 +39,7 @@ internal class BluetoothResume(
         if (muted && playWhenReady) return
         reset()
         if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) {
-            armed = app.sound.lastBluetooth?.takeIf { app.sound.state.value.profile.resumeBluetooth }
+            armed = app.sound.reconnectTarget()
             at = SystemClock.elapsedRealtime()
         }
     }
@@ -50,7 +53,7 @@ internal class BluetoothResume(
         val expected = armed ?: return
         if (muted || addedDevices.none { it.routeAddress() == expected }) return
         handler.postDelayed({
-            if (armed != expected || SystemClock.elapsedRealtime() - at > 30_000 || muted ||
+            if (armed != expected || player.playerError != null || SystemClock.elapsedRealtime() - at > 30_000 || muted ||
                 player.playWhenReady || player.playbackState != Player.STATE_READY ||
                 app.sleepTimer.value == org.aura.core.SleepTimer.EndOfTrack) return@postDelayed
             if (audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).none { it.routeAddress() == expected }) return@postDelayed
