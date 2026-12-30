@@ -23,13 +23,26 @@ class AutoplayCoordinator(
     private var lastQueueHeadKey: String? = null
     private val attemptedTailKeys = LinkedHashSet<String>()
     private val continuations = HashMap<String, String>()
+    private var pinnedQueueKeys: List<String>? = null
+
+    /** Suppresses automatic radio appending for an explicit queue without altering global autoplay. */
+    fun pinQueue(tracks: List<Track>) {
+        inFlight = null
+        attemptedTailKeys.clear()
+        pinnedQueueKeys = tracks.takeIf { it.isNotEmpty() }?.map(RecommendationEngine::trackKey)
+    }
 
     /** Returns a [Request] when Autoplay should fetch the next batch, or `null` otherwise. */
     fun maybeRequest(playback: Playback, listening: Listening): Request? {
-        if (!listening.autoplayEnabled) return null
-        if (playback.repeat != Repeat.Off || playback.shuffle) return null
         val queue = playback.queue
         if (queue.isEmpty()) return null
+        val pinned = pinnedQueueKeys
+        if (pinned != null) {
+            if (queue.map(RecommendationEngine::trackKey) == pinned) return null
+            pinnedQueueKeys = null
+        }
+        if (!listening.autoplayEnabled) return null
+        if (playback.repeat != Repeat.Off || playback.shuffle) return null
         val headKey = RecommendationEngine.trackKey(queue.first())
         if (lastQueueHeadKey != null && lastQueueHeadKey != headKey) {
             // Queue switched to a different playlist/radio -> allow previously attempted tail tracks again.
@@ -157,6 +170,7 @@ class AutoplayCoordinator(
         attemptedTailKeys.clear()
         continuations.clear()
         recentSuggestions.clear()
+        pinnedQueueKeys = null
     }
 
     companion object {

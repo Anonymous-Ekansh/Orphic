@@ -39,6 +39,10 @@ Radio checks up to four pages within eight seconds when a full fresh batch is un
 
 For you keeps its shelves, Adventure level and feedback controls. The section shortcut chips, repetitive captions and in-feed quality panel are hidden. Recommendation quality remains available in listening stats.
 
+# Side B
+
+Any playable track's options menu includes "Start Side B" without adding a main navigation tab. Listeners pick a closing track from Library, Recent or Search without interrupting playback, edit the ordered middle tracks (move up/down or remove) with pinned exact endpoints, and view track count, known duration and connection notes. The planner runs deterministically in `shared` with bounded beam search using shared artists, cached genre/similar-artist edges, related-track edges and (when history is active) local co-occurrence, transitions and rotation; it never claims acoustic similarity, BPM or musical key. Online enrichment runs at most two bounded, cancellable related-track requests (`4.5s` timeout) when held candidates fall short, and manual edits cancel pending enrichment. Saving uses `uniquePlaylistName` plus the existing `saveQueueAsPlaylist` path so saving twice never overwrites another playlist. Explicit Play pins the exact queue against autoplay in `AutoplayCoordinator` without changing global autoplay, shuffle or repeat settings; the sheet explains what active shuffle or repeat will do.
+
 # Appearance and sharing
 
 Accent colour offers twelve swatches and custom six-digit hex input. The lyrics card editor previews one to eight nonblank source lines from a selected position. PNG export fits wrapped text to the available area.
