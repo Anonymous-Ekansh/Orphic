@@ -87,25 +87,39 @@ class DiscoveryMemoryStore(private val db: AuraDatabase) {
         }
     }
 
-    /** One-time idempotent backfill for users upgrading with existing history/library. */
+    /** Reconcile old partial imports and pre-memory history once. Commit the marker with the data. */
     fun backfillIfEmpty(history: HistoryStore, listening: Listening, nowMs: Long) {
-        if (listening.pauseHistory || q.entryCount().executeAsOne() > 0L) return
-        val existingEvents = history.recentEvents(5_000L)
-        val savedTracks = listening.favourites + listening.playlists.flatMap { it.tracks }
-        if (existingEvents.isEmpty() && savedTracks.isEmpty()) return
+        require(history.uses(db))
+        if (listening.pauseHistory || q.hasCheckpoint().executeAsOne() != 0L) return
         db.transaction {
-            if (q.entryCount().executeAsOne() > 0L) return@transaction
-            for (record in existingEvents) upsertPlay(record.track, record.playedAtMs, record.outcome)
-            for (track in savedTracks) upsertSaved(track, nowMs)
+            if (q.hasCheckpoint().executeAsOne() != 0L) return@transaction
+            val totals = mutableMapOf<String, LongArray>()
+            var cursor = 0L
+            while (true) {
+                val page = q.historyPage(cursor).executeAsList()
+                if (page.isEmpty()) break
+                for (row in page) {
+                    val track = Track(row.track_id, row.provider, row.title, Artist(row.artist))
+                    val key = DiscoveryVariant.recordingKey(track)
+                    val outcome = ListenOutcome.fromDb(row.outcome)
+                    val count = totals.getOrPut(key) { LongArray(2) }
+                    count[if (outcome.isSkip) 1 else 0]++
+                    upsertPlay(track, row.played_at_ms, outcome, reconcile = true)
+                }
+                cursor = page.last().id
+            }
+            for ((key, counts) in totals) q.preserveTotals(counts[0], counts[1], key)
+            for (track in listening.favourites + listening.playlists.flatMap { it.tracks }) upsertSaved(track, nowMs)
+            q.markReconciled()
         }
     }
 
-    private fun upsertPlay(track: Track, nowMs: Long, outcome: ListenOutcome) {
+    private fun upsertPlay(track: Track, nowMs: Long, outcome: ListenOutcome, reconcile: Boolean = false) {
         val key = DiscoveryVariant.recordingKey(track)
         val prev = q.findByKey(key).executeAsOneOrNull()
         val ids = mergeIds(prev?.provider_ids, track)
         val skipped = outcome.isSkip
-        val samePlay = prev != null && (prev.last_played_ms == nowMs || prev.last_skipped_ms == nowMs)
+        val samePlay = reconcile || prev != null && (prev.last_played_ms == nowMs || prev.last_skipped_ms == nowMs)
         q.upsert(
             recording_key = key,
             base_key = DiscoveryVariant.baseKey(track),
@@ -180,6 +194,11 @@ class DiscoveryMemoryStore(private val db: AuraDatabase) {
 
     fun entry(track: Track): DiscoveryMemoryEntry? =
         q.findByKey(DiscoveryVariant.recordingKey(track)).executeAsOneOrNull()?.toEntry()
+
+    fun lookup(tracks: List<Track>): Map<String, DiscoveryMemoryEntry> = db.transactionWithResult {
+        tracks.asSequence().map(DiscoveryVariant::recordingKey).distinct()
+            .mapNotNull { q.findByKey(it).executeAsOneOrNull()?.toEntry() }.associateBy { it.recordingKey }
+    }
 
     fun all(): List<DiscoveryMemoryEntry> = q.allEntries().executeAsList().map { it.toEntry() }
 

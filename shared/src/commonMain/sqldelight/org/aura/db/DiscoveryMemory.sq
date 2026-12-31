@@ -43,3 +43,21 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 clearAll:
 DELETE FROM discovery_memory;
+
+CREATE TABLE IF NOT EXISTS discovery_checkpoint (
+    revision INTEGER PRIMARY KEY NOT NULL
+);
+
+hasCheckpoint:
+SELECT COUNT(*) FROM discovery_checkpoint WHERE revision = 1;
+
+markReconciled:
+INSERT OR IGNORE INTO discovery_checkpoint(revision) VALUES (1);
+
+historyPage:
+SELECT id, provider, track_id, title, artist, played_at_ms, outcome
+FROM play_event WHERE id > ? ORDER BY id LIMIT 512;
+
+preserveTotals:
+UPDATE discovery_memory SET plays = MAX(plays, :minPlays), skips = MAX(skips, :minSkips)
+WHERE recording_key = :recordingKey;

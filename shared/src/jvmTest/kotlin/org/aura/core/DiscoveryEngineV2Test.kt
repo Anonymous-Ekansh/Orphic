@@ -123,6 +123,30 @@ class DiscoveryEngineV2Test {
         assertEquals(listOf("d1", "d2"), picks.map { it.id })
     }
 
+    @Test fun historyAndMemoryRollbackTogetherAndReconcileOlderPages() {
+        val db = freshDb()
+        val history = HistoryStore(db)
+        val memory = DiscoveryMemoryStore(db)
+        val metadata = song("source", "A", "Unknown").copy(provider = "Import", availability = Availability.MetadataOnly)
+        val row = PlayRecord(metadata, 1000, 40_000)
+        assertFails {
+            history.importRecords(listOf(row)) { records ->
+                memory.recordPlays(records)
+                error("interrupted")
+            }
+        }
+        assertTrue(history.recentEvents().isEmpty())
+        assertTrue(memory.familiarRecordingKeys().isEmpty())
+        history.importRecords(listOf(row))
+        assertFalse(history.recentEvents().single().track.hasPlaybackSource())
+        val recent = row.copy(track = song("second", "B", "Known"))
+        history.importRecords((1L..5001L).map { recent.copy(playedAtMs = 1000 + it) })
+        memory.recordPlay(recent.track, 6001, ListenOutcome.Legacy)
+        repeat(2) { memory.backfillIfEmpty(history, Listening(), 7000L) }
+        assertEquals(1L, memory.entry(metadata)?.plays)
+        assertEquals(5001L, memory.entry(recent.track)?.plays)
+    }
+
     @Test fun historyImportersParseAllFourFormatsRejectJunkAndDeduplicate() {
         val spotify = """[
             {"ts":"2026-01-02T10:15:30Z","ms_played":180000,"master_metadata_track_name":"One","master_metadata_album_artist_name":"Nova","master_metadata_album_album_name":"LP","spotify_track_uri":"spotify:track:sp1"},
@@ -131,6 +155,8 @@ class DiscoveryEngineV2Test {
         val spRes = HistoryImport.parse(spotify, "Streaming_History_Audio.json").getOrThrow()
         assertEquals(HistoryImportFormat.SpotifyExtended, spRes.format)
         assertEquals(2, spRes.records.size)
+        assertEquals(0L, spRes.records.first().track.durationMs)
+        assertEquals(180_000L, spRes.records.first().playTimeMs)
         assertEquals(ListenOutcome.InstantSkip, spRes.records[1].outcome)
 
         val yt = """[

@@ -16,7 +16,7 @@ enum class SmartSection(val id: String, val title: String, val subtitle: String)
     YourDailyMix("daily_mix", "Your Daily Mix", "Language and genre mixes for today"),
     ContinueTheVibe("continue_vibe", "Continue the Vibe", "Keeps your current session going"),
     BecauseYouPlayed("because_you_played", "Because You Played", "A song you love opens a new door"),
-    FreshReleases("fresh_releases", "Fresh Releases", "New music from artists you like"),
+    FreshReleases("fresh_releases", "Artist Picks", "Music from artists you like"),
 }
 
 /** One explainable recommendation shown to the listener. */

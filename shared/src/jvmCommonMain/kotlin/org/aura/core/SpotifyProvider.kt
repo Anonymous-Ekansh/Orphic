@@ -113,7 +113,7 @@ internal object SpotifyJson {
             .distinct()
             .joinToString(", ")
 
-    fun track(data: JsonObject, fallbackAlbum: String? = null, fallbackArt: String? = null): Track? {
+    fun track(data: JsonObject, fallbackAlbum: String? = null, fallbackArt: String? = null, albumYear: Int? = null): Track? {
         val uri = data.str("uri") ?: return null
         if (!uri.startsWith("spotify:track:")) return null
         val id = uri.substringAfterLast(':').takeIf(String::isNotBlank) ?: return null
@@ -132,7 +132,7 @@ internal object SpotifyJson {
             provider = SpotifyProvider.NAME,
             title = title,
             artist = Artist(artist),
-            album = albumName?.let { Album(it, artwork) },
+            album = albumName?.let { Album(it, artwork, albumObj?.obj("date")?.long("year")?.toInt() ?: albumYear) },
             durationMs = duration,
             artwork = artwork,
             availability = Availability.Stream,
@@ -268,7 +268,7 @@ internal object SpotifyJson {
         val tracksObj = album.obj("tracksV2") ?: return Page()
         val items = tracksObj.arr("items").orEmpty()
         val tracks = items.mapNotNull { item ->
-            (item as? JsonObject)?.obj("track")?.let { track(it, name, artwork) }
+            (item as? JsonObject)?.obj("track")?.let { track(it, name, artwork, album.obj("date")?.long("year")?.toInt()) }
         }
         val total = tracksObj.long("totalCount") ?: 0L
         val next = if (tracks.isNotEmpty() && offset + items.size < total) offset + items.size else null

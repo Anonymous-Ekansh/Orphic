@@ -69,7 +69,15 @@ data class PlayRecord(
 )
 
 /** SQLDelight-backed play-event store powering Forgotten Favourites, stats, recaps, and taste seeds. */
+private fun historyAvailability(provider: String, id: String): Availability = when {
+    provider == "Device" -> Availability.Local
+    provider == "Import" || (provider == "YouTube" && id.startsWith("yt-") && id.length != 11) ||
+        (provider == "Spotify" && id.startsWith("sp-")) -> Availability.MetadataOnly
+    else -> Availability.Stream
+}
+
 class HistoryStore(private val db: AuraDatabase) {
+    internal fun uses(database: AuraDatabase) = database === db
     private val queries get() = db.historyQueries
 
     fun recordPlay(
@@ -177,7 +185,7 @@ class HistoryStore(private val db: AuraDatabase) {
             album = album?.let { Album(it, artwork) },
             durationMs = durationMs,
             artwork = artwork,
-            availability = if (provider == "Device") Availability.Local else Availability.Stream,
+            availability = historyAvailability(provider, trackId),
         ),
         playedAtMs = playedAtMs,
         playTimeMs = playTimeMs,
@@ -256,7 +264,7 @@ class HistoryStore(private val db: AuraDatabase) {
                 Track(row.track_id, row.provider, row.title, Artist(row.artist),
                     album = row.album?.let { Album(it, row.artwork) }, durationMs = row.duration_ms,
                     artwork = row.artwork,
-                    availability = if (row.provider == "Device") Availability.Local else Availability.Stream),
+                    availability = historyAvailability(row.provider, row.track_id)),
                 row.active_days.toInt(), row.last_play ?: 0L,
             )
         }
@@ -280,7 +288,7 @@ class HistoryStore(private val db: AuraDatabase) {
                     album = row.album?.let { Album(it, row.artwork) },
                     durationMs = row.duration_ms,
                     artwork = row.artwork,
-                    availability = if (row.provider == "Device") Availability.Local else Availability.Stream,
+                    availability = historyAvailability(row.provider, row.track_id),
                 ),
                 plays = row.plays,
                 totalMs = row.total_ms,
@@ -314,7 +322,7 @@ class HistoryStore(private val db: AuraDatabase) {
                 album = row.album?.let { Album(it, row.artwork) },
                 durationMs = row.duration_ms,
                 artwork = row.artwork,
-                availability = if (row.provider == "Device") Availability.Local else Availability.Stream,
+                availability = historyAvailability(row.provider, row.track_id),
             )
         }
     }
@@ -323,7 +331,7 @@ class HistoryStore(private val db: AuraDatabase) {
      * Atomically imports historical records, skipping duplicates matching (provider, track_id, played_at_ms).
      * Returns only the newly inserted records so downstream stores stay in sync without double-counting.
      */
-    fun importRecords(records: List<PlayRecord>): List<PlayRecord> {
+    fun importRecords(records: List<PlayRecord>, onInserted: (List<PlayRecord>) -> Unit = {}): List<PlayRecord> {
         if (records.isEmpty()) return emptyList()
         val eligible = records.filter { it.outcome == ListenOutcome.InstantSkip || it.playTimeMs >= MIN_RECORDED_PLAY_MS }
         if (eligible.isEmpty()) return emptyList()
@@ -354,6 +362,7 @@ class HistoryStore(private val db: AuraDatabase) {
                 )
                 inserted += record
             }
+            onInserted(inserted)
         }
         return inserted
     }
