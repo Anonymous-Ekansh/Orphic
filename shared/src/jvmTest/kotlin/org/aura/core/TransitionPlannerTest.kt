@@ -18,5 +18,10 @@ class TransitionPlannerTest {
         // Without measured data, SmartMix falls back honestly to the configured crossfade (0 = gapless).
         assertEquals(0L, TransitionPlanner.overlapMs(TransitionMode.SmartMix, 0, null, null))
         assertEquals(3_000L, TransitionPlanner.overlapMs(TransitionMode.SmartMix, 3, null, null))
+
+        assertTrue(SoundProfile(transitionMode = TransitionMode.Gapless, fadeSeconds = 0).isGaplessActive)
+        assertTrue(SoundProfile(transitionMode = TransitionMode.Crossfade, fadeSeconds = 0).isGaplessActive)
+        assertFalse(SoundProfile(transitionMode = TransitionMode.Crossfade, fadeSeconds = 3).isGaplessActive)
+        assertFalse(SoundProfile(transitionMode = TransitionMode.SmartMix, fadeSeconds = 0).isGaplessActive)
     }
 }

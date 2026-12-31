@@ -62,7 +62,7 @@ internal class SoundOutputs(context: Context) {
         val profile = active.value.profile
         val usb = track?.routedDevice?.takeIf { it.type in usbTypes }
         if (!eligible || track == null || usb == null || track.audioSessionId != session ||
-            profile.enabled || profile.balance != 0 || profile.mono || profile.effectiveTransitionMode != org.aura.core.TransitionMode.Gapless) {
+            profile.enabled || profile.balance != 0 || profile.mono || profile.vocalReduction || !profile.isGaplessActive) {
             clearBitPerfect()
             return
         }

@@ -1,14 +1,18 @@
 package org.aura.player
 
+import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.os.Build
 import org.aura.core.AcousticAnalyzer
 import org.aura.core.AcousticProfile
 import org.aura.core.Track
 import org.aura.core.downloadKey
 import java.io.File
 import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -30,11 +34,10 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
 
     fun analyzeFile(track: Track, file: File): AcousticProfile? {
         if (!file.isFile || file.length() < 4_096L) return null
-        val key = "${downloadKey(track)}:${file.length()}:${file.lastModified()}"
-        cache[key]?.let { return it }
         val trackKey = downloadKey(track)
+        val existing = cache[trackKey]
+        if (existing != null && existing.analyzedAtMs >= file.lastModified()) return existing
         val measured = runCatching { decodeAndAnalyze(file, track.durationMs) }.getOrNull() ?: return null
-        cache[key] = measured
         cache[trackKey] = measured
         persist()
         return measured
@@ -42,12 +45,33 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
 
     private fun persist() {
         runCatching {
-            val trimmed = if (cache.size > 400) cache.entries.toList().takeLast(400).associate { it.toPair() } else cache.toMap()
+            val trimmed = if (cache.size > MAX_CACHE_ENTRIES) {
+                cache.entries.sortedBy { it.value.analyzedAtMs }.takeLast(MAX_CACHE_ENTRIES).associate { it.toPair() }
+            } else cache.toMap()
             cacheFile.parentFile?.mkdirs()
             val tmp = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
             tmp.writeText(AcousticAnalyzer.encodeCache(trimmed), Charsets.UTF_8)
-            tmp.renameTo(cacheFile)
+            Files.move(tmp.toPath(), cacheFile.toPath(), REPLACE_EXISTING)
         }
+    }
+
+    private fun readSample(buf: java.nio.ByteBuffer, offset: Int, encoding: Int): Float = when {
+        encoding == AudioFormat.ENCODING_PCM_FLOAT -> buf.getFloat(offset).takeIf { it.isFinite() } ?: 0f
+        Build.VERSION.SDK_INT >= 31 && encoding == AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
+            val b0 = buf.get(offset).toInt() and 0xFF
+            val b1 = buf.get(offset + 1).toInt() and 0xFF
+            val b2 = buf.get(offset + 2).toInt()
+            ((b2 shl 16) or (b1 shl 8) or b0) / 8_388_608f
+        }
+        Build.VERSION.SDK_INT >= 31 && encoding == AudioFormat.ENCODING_PCM_32BIT -> buf.getInt(offset) / 2_147_483_648f
+        else -> buf.getShort(offset) / 32_768f
+    }
+
+    private fun bytesPerSample(encoding: Int): Int = when {
+        encoding == AudioFormat.ENCODING_PCM_FLOAT -> 4
+        Build.VERSION.SDK_INT >= 31 && encoding == AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+        Build.VERSION.SDK_INT >= 31 && encoding == AudioFormat.ENCODING_PCM_32BIT -> 4
+        else -> 2
     }
 
     private fun decodeAndAnalyze(file: File, fullDurationMs: Long): AcousticProfile? {
@@ -70,6 +94,7 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
             val samples = FloatArray(maxSamples)
             var outCount = 0
             var frameIdx = 0
+            var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
 
             codec = MediaCodec.createDecoderByType(mime).apply {
                 configure(format, null, null, 0)
@@ -93,10 +118,16 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
                     }
                 }
                 val outIdx = codec.dequeueOutputBuffer(info, 10_000L)
-                if (outIdx >= 0) {
+                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val outFmt = codec.outputFormat
+                    if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                        pcmEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                    }
+                } else if (outIdx >= 0) {
+                    val sampleBytes = bytesPerSample(pcmEncoding)
+                    val frameBytes = sampleBytes * channels
                     val buf = codec.getOutputBuffer(outIdx)?.order(ByteOrder.LITTLE_ENDIAN)
-                    if (buf != null && info.size >= 2 * channels) {
-                        val frameBytes = 2 * channels
+                    if (buf != null && info.size >= frameBytes) {
                         val totalFrames = info.size / frameBytes
                         var f = 0
                         while (f < totalFrames && outCount < maxSamples) {
@@ -104,7 +135,7 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
                                 var sum = 0f
                                 val base = info.offset + f * frameBytes
                                 for (c in 0 until channels) {
-                                    sum += buf.getShort(base + c * 2) / 32768f
+                                    sum += readSample(buf, base + c * sampleBytes, pcmEncoding)
                                 }
                                 samples[outCount++] = sum / channels
                             }
@@ -130,5 +161,9 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
             runCatching { codec?.release() }
             runCatching { extractor.release() }
         }
+    }
+
+    private companion object {
+        const val MAX_CACHE_ENTRIES = 400
     }
 }

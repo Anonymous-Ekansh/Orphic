@@ -1137,7 +1137,12 @@ private class QueuePreview(tracks: List<Track>) {
     }
 }
 
-@Composable internal fun Queue(state: Playback, engine: AudioEngine) {
+@Composable internal fun Queue(
+    state: Playback,
+    engine: AudioEngine,
+    canHarmonicSort: Boolean = false,
+    onHarmonicSort: () -> Unit = {},
+) {
     val p = O
     val a = LocalActions.current
     val bottomPad = LocalBottomPadding.current
@@ -1237,6 +1242,17 @@ private class QueuePreview(tracks: List<Track>) {
             }
             if (state.queue.isNotEmpty()) {
                 DownloadListTool("Queue") { a.downloadPlaylist(Playlist("Queue", state.queue)) }
+                if (canHarmonicSort) {
+                    Box(
+                        Modifier
+                            .pressScale(target = 0.96f, onClick = onHarmonicSort)
+                            .surfacePanel(SegmentPos.Single, shape = EdgePill)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Text("Harmonic", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
                 Box(
                     Modifier
                         .pressScale(target = 0.96f) {
@@ -1376,6 +1392,8 @@ private class QueuePreview(tracks: List<Track>) {
     openEq: () -> Unit = {},
     openListenBrainz: () -> Unit = {},
     listenBrainzUser: String? = null,
+    openLastFm: () -> Unit = {},
+    lastFmConnected: Boolean = false,
     cacheSizeLabel: String = "",
     clearMediaCache: () -> Unit = {},
     downloadsLabel: String = "",
@@ -1793,6 +1811,14 @@ private class QueuePreview(tracks: List<Track>) {
                         pos = SegmentPos.Middle,
                         onClick = openListenBrainz,
                     )
+                    SettingsValueRow(
+                        icon = Glyph.Spark,
+                        title = "Last.fm",
+                        subtitle = if (lastFmConnected) "Using your saved Last.fm API credentials." else "Optional scrobbling with your own API keys.",
+                        value = if (lastFmConnected) (if (s.lastFmEnabled) "On" else "Paused") else "Off",
+                        pos = SegmentPos.Middle,
+                        onClick = openLastFm,
+                    )
                     SettingsSwitchRow(
                         icon = Glyph.Download,
                         title = "Cache streamed audio",
@@ -1850,14 +1876,6 @@ private class QueuePreview(tracks: List<Track>) {
                         checked = s.smartOfflineCleanup,
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(smartOfflineCleanup = v) } },
-                    )
-                    SettingsSwitchRow(
-                        icon = Glyph.Spark,
-                        title = "Predictive offline mixes",
-                        subtitle = "Opt-in flag for preparing mixes when Wi-Fi and storage budget allow.",
-                        checked = s.predictiveOfflineMixes,
-                        pos = SegmentPos.Middle,
-                        onChange = { v -> a.change { it.copy(predictiveOfflineMixes = v) } },
                     )
                     SettingsSwitchRow(
                         icon = Glyph.History,

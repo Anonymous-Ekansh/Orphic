@@ -185,6 +185,12 @@ fun Orphic(
     listenBrainzError: String? = null,
     onConnectListenBrainz: (String) -> Unit = {},
     onDisconnectListenBrainz: () -> Unit = {},
+    lastFmConnected: Boolean = false,
+    lastFmError: String? = null,
+    onConnectLastFm: (String, String, String) -> Unit = { _, _, _ -> },
+    onDisconnectLastFm: () -> Unit = {},
+    canHarmonicSort: Boolean = false,
+    onHarmonicSortQueue: () -> Unit = {},
     installedVersion: String,
     listener: ListenerProfile?,
     savingListener: Boolean,
@@ -243,6 +249,7 @@ fun Orphic(
     var showStats by rememberSaveable { mutableStateOf(false) }
     var showEq by rememberSaveable { mutableStateOf(false) }
     var showListenBrainz by rememberSaveable { mutableStateOf(false) }
+    var showLastFm by rememberSaveable { mutableStateOf(false) }
     var replay by remember { mutableStateOf(false) }
     var settings by rememberSaveable { mutableStateOf(false) }
     var pendingDownload by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
@@ -462,6 +469,8 @@ fun Orphic(
                                         openEq = { showEq = true },
                                         openListenBrainz = { showListenBrainz = true },
                                         listenBrainzUser = listenBrainzUser,
+                                        openLastFm = { showLastFm = true },
+                                        lastFmConnected = lastFmConnected,
                                         cacheSizeLabel = cacheSizeLabel,
                                         clearMediaCache = clearMediaCache,
                                         downloadsLabel = downloadsLabel,
@@ -626,7 +635,7 @@ fun Orphic(
                                     )
                                 )
                                 .heightIn(max = (LocalWindowInfo.current.containerSize.height / LocalDensity.current.density * 0.78f).dp)
-                        ) { Queue(state, engine) }
+                        ) { Queue(state, engine, canHarmonicSort, onHarmonicSortQueue) }
                     }
                 }
                 options?.let {
@@ -687,6 +696,17 @@ fun Orphic(
                         onToggleEnabled = { enabled -> change { it.copy(listenBrainzEnabled = enabled) } },
                         onDisconnect = onDisconnectListenBrainz,
                         onDismiss = { showListenBrainz = false },
+                    )
+                }
+                if (showLastFm) {
+                    LastFmSheet(
+                        connected = lastFmConnected,
+                        enabled = listening.lastFmEnabled,
+                        error = lastFmError,
+                        onConnect = onConnectLastFm,
+                        onToggleEnabled = { enabled -> change { it.copy(lastFmEnabled = enabled) } },
+                        onDisconnect = onDisconnectLastFm,
+                        onDismiss = { showLastFm = false },
                     )
                 }
                 if (showStats) {
