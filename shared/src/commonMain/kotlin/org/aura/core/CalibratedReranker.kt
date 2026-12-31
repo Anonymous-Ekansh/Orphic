@@ -31,6 +31,7 @@ data class ScoreBreakdown(
  * - **Diversity (MMR):** discourages clumping tracks from the same artist *or* identical subgenre.
  */
 object CalibratedReranker {
+    const val HIGH_SKIP_RATE_THRESHOLD = 0.45
     private const val MAX_AFFINITY = 4.2
     private const val AFFINITY_SCALE = 4.0
     private const val CONSENSUS_BONUS = 0.85
@@ -56,6 +57,8 @@ object CalibratedReranker {
         banditWeight: Double = 0.85,
         seed: Long = 42L,
         rotation: RotationHistory = RotationHistory(),
+        adventure: AdventureLevel = listening.adventure,
+        qualitySkipRate: Double = 0.0,
     ): List<RankedRecommendation> {
         val (profile, _) = RecommendationEngine.buildProfile(
             listening = listening,
@@ -107,6 +110,10 @@ object CalibratedReranker {
         if (pool.isEmpty()) return emptyList()
 
         val targetDist = TasteProfileV3.targetGenreDistribution(profile, artistGenres)
+        val highSkipBrake = qualitySkipRate >= HIGH_SKIP_RATE_THRESHOLD
+        val effectiveBanditWeight = if (highSkipBrake) banditWeight * 0.5 else banditWeight
+        val effectiveLambdaCal = if (highSkipBrake) lambdaCal * 0.6 else lambdaCal
+        val preferredLanguages = listening.preferredLanguages.mapNotNull { MusicLanguage.fromKey(it) }.toSet()
         val rng = Random(seed)
         val samples = mutableMapOf<BanditArm, Double>()
 
@@ -149,7 +156,22 @@ object CalibratedReranker {
                 gMom + aMom
             } else 0.0
 
-            val contextScore = if (primary in periodArtists) 0.45 else 0.0
+            val isDiscovery = rawAff <= 0.0
+            val adventureAdjustment = when {
+                !isDiscovery -> adventure.familiarityBias + if (highSkipBrake) 0.35 else 0.0
+                adventure == AdventureLevel.Explore && !highSkipBrake -> 0.75
+                adventure == AdventureLevel.Comfort || highSkipBrake -> -0.25
+                else -> 0.0
+            }
+            val languageAdjustment = if (preferredLanguages.isEmpty()) 0.0 else {
+                val langs = TasteTagger.languagesIn("${track.title} ${track.artist.name} ${track.album?.title.orEmpty()}")
+                when {
+                    langs.any { it in preferredLanguages } -> 0.75
+                    langs.all { it == MusicLanguage.Other } -> 0.0
+                    else -> -0.45
+                }
+            }
+            val contextScore = (if (primary in periodArtists) 0.45 else 0.0) + adventureAdjustment + languageAdjustment
 
             val recentPos = profile.recentTrackKeys[tk]
             val repeatBoost = when {
@@ -183,9 +205,9 @@ object CalibratedReranker {
                 (if (lowQuality) -2.5 else 0.0)
 
             val clusterBucket = TasteProfileV3.clusterBucketFor(track, genres, clusters)
-            val arm = BanditArm(clusterBucket = clusterBucket, source = c.source, isDiscovery = rawAff <= 0.0)
+            val arm = BanditArm(clusterBucket = clusterBucket, source = c.source, isDiscovery = isDiscovery)
             // One draw per arm per slate, so big candidate pools do not get more lottery tickets.
-            val bandit = samples.getOrPut(arm) { ContextualBandit.sample(banditState, arm, rng) } * banditWeight
+            val bandit = samples.getOrPut(arm) { ContextualBandit.sample(banditState, arm, rng) } * effectiveBanditWeight
             val exposure = if (nowMs == null || listening.pauseHistory) 0.0 else rotation.penalty(track, nowMs)
             val alias = if (recentPos == null && track.dedupKey() in recentlyPlayed) 3.0 else 0.0
 
@@ -218,8 +240,8 @@ object CalibratedReranker {
         val minRel = items.minOf { it.breakdown.total }
         val maxRel = items.maxOf { it.breakdown.total }
         val span = (maxRel - minRel).takeIf { it > 1e-6 } ?: 1.0
-        val useCal = targetDist.isNotEmpty() && lambdaCal > 0.0
-        val relWeight = (1.0 - lambdaMmr - if (useCal) lambdaCal else 0.0).coerceAtLeast(0.2)
+        val useCal = targetDist.isNotEmpty() && effectiveLambdaCal > 0.0
+        val relWeight = (1.0 - lambdaMmr - if (useCal) effectiveLambdaCal else 0.0).coerceAtLeast(0.2)
 
         val remaining = items.toMutableList()
         val chosen = ArrayList<Item>(minOf(limit, remaining.size))
@@ -262,7 +284,7 @@ object CalibratedReranker {
                 val maxSim = if (chosen.isEmpty()) 0.0 else chosen.maxOf { similarity(item, it) }
                 val klPenalty = klWithCandidate(item)
                 val adjacent = item.primaryKey.isNotBlank() && item.primaryKey == chosen.lastOrNull()?.primaryKey
-                val obj = relWeight * normRel - (if (adjacent) 0.35 else 0.0) - lambdaMmr * maxSim - (if (useCal) lambdaCal * klPenalty else 0.0)
+                val obj = relWeight * normRel - (if (adjacent) 0.35 else 0.0) - lambdaMmr * maxSim - (if (useCal) effectiveLambdaCal * klPenalty else 0.0)
                 if (obj > bestObjective || (obj == bestObjective && item.order < bestOrder)) {
                     bestObjective = obj
                     bestOrder = item.order

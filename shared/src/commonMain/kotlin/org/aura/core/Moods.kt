@@ -128,7 +128,7 @@ enum class Mood(
             "quiet warm synthesizer sleep",
         ),
         preferredGenres = setOf("ambient", "classical", "piano", "new age", "acoustic", "downtempo"),
-        excludedGenres = setOf("metal", "heavy metal", "trap", "punk", "hardcore", "dubstep", "rap", "rock"),
+        excludedGenres = setOf("metal", "heavy metal", "hard rock", "punk rock", "alternative rock", "garage rock", "trap", "punk", "hardcore", "dubstep", "rap"),
     ),
     Morning(
         id = "morning",

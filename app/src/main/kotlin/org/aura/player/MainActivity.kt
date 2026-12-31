@@ -1294,7 +1294,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         events: List<PlayRecord>,
         nowMs: Long,
         hour: Int,
-    ): TasteSnapshot = TasteEngine.snapshot(listeningNow, events, nowMs, hour)
+        artistGenres: Map<String, Set<String>> = emptyMap(),
+    ): TasteSnapshot = TasteEngine.snapshot(listeningNow, events, nowMs, hour, artistGenres = artistGenres)
 
     fun visibleRecommendations(tracks: List<Track>) {
         if (foreground) rememberRotation(tracks, queued = false)
@@ -1393,13 +1394,17 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 forYouSections.value.flatMap { section -> section.cards.map { it.track } } +
                 saved.favourites.take(60) + saved.playlists.asSequence().flatMap { it.tracks.asSequence() }.take(80)
             try {
-                val (history, model) = withContext(Dispatchers.IO) {
-                    SessionPicks.settled(historyStore.recentHistoryForRanking(now - TasteEngine.WEEK_MS,
-                        positiveLimit = 120, skipLimit = 60), pending) to recommendationStore.load()
+                val (history, model, artistGenres) = withContext(Dispatchers.IO) {
+                    Triple(
+                        SessionPicks.settled(historyStore.recentHistoryForRanking(now - TasteEngine.WEEK_MS,
+                            positiveLimit = 120, skipLimit = 60), pending),
+                        recommendationStore.load(),
+                        graphCache.allFreshGenres(),
+                    )
                 }
                 val hour = currentHour()
                 val (snapshot, section) = withContext(Dispatchers.Default) {
-                    val snapshot = tasteSnapshotFor(saved, history, now, hour).copy(rotation = model.rotation)
+                    val snapshot = tasteSnapshotFor(saved, history, now, hour, artistGenres).copy(rotation = model.rotation)
                     snapshot to SessionPicks.build(anchor, neighbours, pool, saved, snapshot, model)
                 }
                 if (listening.value.pauseHistory || sessionSeed != anchor) return@launch
@@ -1502,12 +1507,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     }.getOrDefault(emptyList())
                 }
                 val pending = pendingPlay
-                val (state, durable) = withContext(Dispatchers.IO) {
-                    recommendationStore.load() to historyStore.durableTracks(now)
+                val (state, durable, artistGenres) = withContext(Dispatchers.IO) {
+                    Triple(recommendationStore.load(), historyStore.durableTracks(now), graphCache.allFreshGenres())
                 }
                 val (snapshot, requests) = withContext(Dispatchers.Default) {
                     val taste = TasteEngine.snapshot(listeningNow, SessionPicks.settled(events, pending), now, hour,
-                        durable = durable, rotation = state.rotation)
+                        durable = durable, rotation = state.rotation, artistGenres = artistGenres)
                     taste to SmartSectionPlanner.requests(taste, listeningNow, now, hour)
                 }
                 lastTasteSnapshot = snapshot
@@ -1764,17 +1769,34 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
             }
             val nowMs = System.currentTimeMillis()
-            val events = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
-                runCatching {
+            val currentListening = listening.value
+            val (events, rotation, artistGenres) = withContext(Dispatchers.IO) {
+                val loadedEvents = if (currentListening.pauseHistory) emptyList() else runCatching {
                     historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
                 }.getOrDefault(emptyList())
+                val loadedRotation = if (currentListening.pauseHistory) RotationHistory() else runCatching {
+                    recommendationStore.load().rotation
+                }.getOrDefault(RotationHistory())
+                Triple(loadedEvents, loadedRotation, graphCache.allFreshGenres())
             }
             val recentEvents = SessionPicks.settled(events, pendingPlay)
-            val artistGenres = withContext(Dispatchers.IO) { graphCache.allFreshGenres() }
             val stats = allStats.value
-            val ranked = RecommendationEngine.rank(
-                candidates = combined,
-                listening = listening.value,
+            val qSkipRate = recommendationQuality.value.overall.let { if (it.plays >= 6) it.skipRate else 0.0 }
+            val candidates = combined.map { track ->
+                val pk = RecommendationEngine.primaryArtistKey(track.artist.name)
+                val alignment = mood.genreAlignment(artistGenres[pk].orEmpty())
+                GraphCandidate(
+                    track = track,
+                    source = RecommendationSource.SearchFallback,
+                    edgeWeight = (0.5 + alignment * 0.35).coerceIn(0.05, 1.0),
+                    seedLabel = mood.label,
+                )
+            }
+            val ranked = CalibratedReranker.rank(
+                candidates = candidates,
+                listening = currentListening,
+                artistGenres = artistGenres,
+                banditState = banditState,
                 topArtists = stats.topArtists,
                 topTracks = stats.topTracks,
                 forgotten = stats.forgotten,
@@ -1782,7 +1804,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 nowMs = nowMs,
                 limit = 24,
                 maxPerArtist = 2,
-            ).let { list ->
+                lambdaCal = 0.0,
+                seed = nowMs / (15L * 60L * 1000L) + mood.ordinal,
+                rotation = rotation,
+                adventure = currentListening.adventure,
+                qualitySkipRate = qSkipRate,
+            ).map { it.track }.let { list ->
                 if (artistGenres.isEmpty()) list else {
                     // Tag-verified mood ordering: push conflicting genres below neutral/matching songs.
                     list.mapIndexed { idx, track ->
@@ -2090,6 +2117,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     nowMs = nowMs,
                     currentHour = currentHour,
                 )
+                val qSkipRate = recommendationQuality.value.overall.let { if (it.plays >= 6) it.skipRate else 0.0 }
                 val ranked = CalibratedReranker.rank(
                     candidates = candidatePool,
                     listening = currentListening,
@@ -2106,6 +2134,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     limit = 16,
                     maxPerArtist = 2,
                     seed = nowMs / (15L * 60L * 1000L),
+                    adventure = currentListening.adventure,
+                    qualitySkipRate = qSkipRate,
                 )
                 val arms = ranked.associate { rec ->
                     val pk = RecommendationEngine.primaryArtistKey(rec.track.artist.name)
@@ -2311,7 +2341,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }
             refreshMixes()
         }
-        if (updated.discoveryQuery() != previous.discoveryQuery() || updated.pauseHistory != previous.pauseHistory) {
+        if (updated.discoveryQuery() != previous.discoveryQuery() ||
+            updated.pauseHistory != previous.pauseHistory ||
+            updated.adventure != previous.adventure ||
+            updated.preferredLanguages != previous.preferredLanguages ||
+            updated.preferredGenres != previous.preferredGenres
+        ) {
+            moodCache.clear()
             refreshPicks()
         }
         if (updated.adventure != previous.adventure ||
@@ -2643,10 +2679,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         val hour = currentHour()
                         val nowMs = System.currentTimeMillis()
                         val pending = pendingPlay
-                        val rankerState = if (listenNow.pauseHistory) RecommendationTasteState()
-                            else withContext(Dispatchers.IO) { recommendationStore.load() }
+                        val (rankerState, artistGenres) = if (listenNow.pauseHistory) {
+                            RecommendationTasteState() to emptyMap()
+                        } else withContext(Dispatchers.IO) {
+                            recommendationStore.load() to graphCache.allFreshGenres()
+                        }
                         val snapshot = withContext(Dispatchers.Default) {
-                            tasteSnapshotFor(listenNow, SessionPicks.settled(recentEvents, pending), nowMs, hour)
+                            tasteSnapshotFor(listenNow, SessionPicks.settled(recentEvents, pending), nowMs, hour, artistGenres)
                                 .copy(rotation = rankerState.rotation)
                         }
                         if (!autoplay.isCurrent(req, engine.state.value)) return@launch

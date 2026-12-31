@@ -292,7 +292,7 @@ object TasteProfileV3 {
         val used = hashSetOf<String>()
         val latest = recentEvents.filter { it.playedAtMs in (nowMs - TasteEngine.DAY_MS)..nowMs }
             .sortedBy { it.playedAtMs }.associateBy { it.track.dedupKey() }
-        fun eligible(track: Track) = track.availability == Availability.Stream && track.hasPlaybackSource() &&
+        fun eligible(track: Track) = track.availability != Availability.MetadataOnly && track.hasPlaybackSource() &&
             !track.isCompilationSpam() && !listening.isHidden(track) && track.dedupKey() !in used &&
             latest[track.dedupKey()]?.outcome?.isSkip != true
         val mixes = ArrayList<DailyMix>(maxMixes)
