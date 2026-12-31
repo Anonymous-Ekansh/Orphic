@@ -60,6 +60,7 @@ internal class Actions(
     val defaultLyricsLanguage: String = "en",
     val chooseTranslation: (String?) -> Unit = {},
     val showTranslation: (Boolean) -> Unit = {},
+    val startSideB: (Track) -> Unit = {},
     val options: (Track, Pair<Playlist, Int>?) -> Unit,
 )
 
@@ -200,6 +201,8 @@ fun Orphic(
     defaultLyricsLanguage: String = "en",
     chooseTranslation: (String?) -> Unit = {},
     showTranslation: (Boolean) -> Unit = {},
+    sideB: SideBState = SideBState(),
+    sideBActions: SideBActions = SideBActions(),
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var showForYou by rememberSaveable { mutableStateOf(false) }
@@ -249,6 +252,7 @@ fun Orphic(
             defaultLyricsLanguage = defaultLyricsLanguage,
             chooseTranslation = chooseTranslation,
             showTranslation = showTranslation,
+            startSideB = sideBActions.onStart,
         ) { track, from ->
             origin = from
             options = track
@@ -616,6 +620,15 @@ fun Orphic(
                             results.openAlbum(track)
                         },
                     ) { options = null }
+                }
+                if (sideB.open) {
+                    SideBSheet(
+                        state = sideB,
+                        playback = state,
+                        listening = listening,
+                        libraryTracks = library.tracks,
+                        actions = sideBActions,
+                    )
                 }
                 if (showEq) {
                     EqSheet(
