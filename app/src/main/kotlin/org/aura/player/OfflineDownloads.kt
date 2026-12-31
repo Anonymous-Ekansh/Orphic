@@ -41,6 +41,7 @@ class OfflineDownloads(
     private val local: LocalAudio,
     private val artworkLoader: ArtworkLoader,
     private val diagnostics: (String) -> Unit = {},
+    private val onFileSaved: ((Track, File) -> Unit)? = null,
 ) {
     private val httpClient: OkHttpClient = baseClient.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -71,14 +72,14 @@ class OfflineDownloads(
         }
     }
 
+    private fun stemFor(track: Track): String? {
+        if (!track.isDownloadedLocal()) return fileStem(downloadKey(track))
+        val file = runCatching { File(Uri.parse(track.id).path.orEmpty()) }.getOrNull() ?: return null
+        return if (isOwnedFile(dir, file)) file.nameWithoutExtension else null
+    }
+
     fun existingArtworkUri(track: Track): String? {
-        val stem = if (track.isDownloadedLocal()) {
-            val file = runCatching { File(Uri.parse(track.id).path.orEmpty()) }.getOrNull() ?: return null
-            if (!isOwnedFile(dir, file)) return null
-            file.nameWithoutExtension
-        } else {
-            fileStem(downloadKey(track))
-        }
+        val stem = stemFor(track) ?: return null
         val art = File(dir, "$stem.art")
         return if (isOwnedFile(dir, art) && art.isFile && art.canRead() && art.length() > 0L) {
             Uri.fromFile(art).toString()
@@ -99,6 +100,28 @@ class OfflineDownloads(
         val mb = storageBytes() / (1024.0 * 1024.0)
         val size = if (mb < 0.1) "0 MB" else String.format(Locale.US, "%.1f MB", mb)
         return if (files == 0) "No offline downloads" else "$files song${if (files == 1) "" else "s"} · $size"
+    }
+
+    /** Removes stale `.tmp` files and, when [limitMb] > 0, oldest non-protected app-owned files. */
+    fun cleanupWithinBudget(protectedTracks: List<Track>, limitMb: Int): Int {
+        val protectedStems = protectedTracks.mapNotNullTo(HashSet()) { stemFor(it) }
+        val files = dir.listFiles()?.filter { it.isFile && isOwnedFile(dir, it) }.orEmpty()
+        val entries = files.map { file ->
+            val isTemp = file.name.endsWith(".tmp")
+            val stem = file.name.substringBefore('.')
+            OfflineFileEntry(key = stem, sizeBytes = file.length(), lastModifiedMs = file.lastModified(), isTemp = isTemp)
+        }
+        val toRemove = OfflineStoragePlanner.selectEvictable(entries, protectedStems, limitMb)
+        var removed = 0
+        for (entry in toRemove) {
+            files.filter { file ->
+                if (entry.isTemp) file.name.endsWith(".tmp") && file.name.substringBefore('.') == entry.key
+                else file.name.substringBefore('.') == entry.key && !file.name.endsWith(".tmp")
+            }.forEach { file ->
+                if (file.delete()) removed++
+            }
+        }
+        return removed
     }
 
     fun clearFailed(key: String) {
@@ -163,6 +186,7 @@ class OfflineDownloads(
 
                 val artUri = saveCover(stem, track.artwork)
                 val uriString = Uri.fromFile(target).toString()
+                onFileSaved?.invoke(track, target)
                 local.library.save(
                     uri = uriString,
                     title = track.title,

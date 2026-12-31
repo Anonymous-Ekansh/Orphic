@@ -138,6 +138,11 @@ class MainActivity : ComponentActivity() {
             val lbUser by model.listenBrainzUser.collectAsStateWithLifecycle()
             val lbBusy by model.listenBrainzBusy.collectAsStateWithLifecycle()
             val lbError by model.listenBrainzError.collectAsStateWithLifecycle()
+            val lastFmConnected by model.lastFmConnected.collectAsStateWithLifecycle()
+            val lastFmError by model.lastFmError.collectAsStateWithLifecycle()
+            val canHarmonicSort = remember(playback.queue, playback.index) {
+                model.canHarmonicSortQueue(playback)
+            }
             val update by model.update.collectAsStateWithLifecycle()
             val updateLabel by model.updateLabel.collectAsStateWithLifecycle()
             val home by model.discovery.feed.collectAsStateWithLifecycle()
@@ -345,6 +350,12 @@ class MainActivity : ComponentActivity() {
                 listenBrainzError = lbError,
                 onConnectListenBrainz = model::connectListenBrainz,
                 onDisconnectListenBrainz = model::disconnectListenBrainz,
+                lastFmConnected = lastFmConnected,
+                lastFmError = lastFmError,
+                onConnectLastFm = model::connectLastFm,
+                onDisconnectLastFm = model::disconnectLastFm,
+                canHarmonicSort = canHarmonicSort,
+                onHarmonicSortQueue = { model.harmonicSortQueue(playback) },
                 updateLabel = updateLabel,
                 installedVersion = model.version,
                 onCheckUpdates = { model.checkUpdates() },
@@ -475,6 +486,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val spotifyConnect by inject<SpotifyConnectClient>()
     private val scrobbleAuthStore by inject<ScrobbleAuthStore>()
     private val listenBrainz by inject<ListenBrainzClient>()
+    private val lastFmAuthStore by inject<LastFmAuthStore>()
+    private val lastFm by inject<LastFmClient>()
     private val graphCache by inject<GraphCache>()
     private val banditStore by inject<BanditStore>()
     private val wikidataClient by inject<WikidataMbidClient>()
@@ -517,6 +530,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val listenBrainzUser = MutableStateFlow<String?>(null)
     val listenBrainzBusy = MutableStateFlow(false)
     val listenBrainzError = MutableStateFlow<String?>(null)
+    val lastFmConnected = MutableStateFlow(false)
+    val lastFmError = MutableStateFlow<String?>(null)
+    private var activeLastFmCreds: LastFmCredentials? = null
     val updateLabel = MutableStateFlow("Check for updates")
     val version = BuildConfig.VERSION_NAME
     val update = MutableStateFlow<UpdateStatus.Available?>(null)
@@ -555,11 +571,37 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun clearDownloadError(key: String) = downloader.clearFailed(key)
 
+    private fun isNetworkMetered(): Boolean = runCatching {
+        getApplication<AuraApp>().getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+    }.getOrDefault(false)
+
+    private fun checkDownloadBudget(): Boolean {
+        val s = listening.value
+        val check = OfflineStoragePlanner.canStartDownload(
+            offlineMode = s.offlineMode,
+            wifiOnly = s.wifiOnlyDownloads,
+            metered = isNetworkMetered(),
+            currentBytes = downloader.storageBytes(),
+            limitMb = s.downloadStorageLimitMb,
+        )
+        if (!check.allowed) message.value = check.reason
+        return check.allowed
+    }
+
+    private fun maybeRunSmartCleanup() {
+        val s = listening.value
+        if (!s.smartOfflineCleanup || s.downloadStorageLimitMb <= 0) return
+        val protected = s.favourites + s.playlists.flatMap { it.tracks }
+        downloader.cleanupWithinBudget(protected, s.downloadStorageLimitMb)
+    }
+
     fun downloadTrack(track: Track) {
+        if (!checkDownloadBudget()) return
         message.value = "Downloading “${track.title}”…"
         viewModelScope.launch {
             val result = downloader.download(track)
             result.onSuccess {
+                withContext(Dispatchers.IO) { maybeRunSmartCleanup() }
                 refresh()
                 refreshDownloadsLabel()
                 message.value = "Saved “${track.title}” to On device."
@@ -662,6 +704,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     // Keep one transfer per playlist and serialize batches so overlapping mixes reuse completed files.
     private val playlistTransfer = Mutex()
     private fun downloadBatch(key: String, saveList: Boolean = false, load: suspend () -> Playlist) {
+        if (!checkDownloadBudget()) return
         if (playlistDownloadJobs.containsKey(key)) {
             message.value = "A download named “$key” is already in progress."
             return
@@ -794,6 +837,54 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         message.value = "Disconnected ListenBrainz."
     }
 
+    fun connectLastFm(apiKey: String, apiSecret: String, sessionKey: String) {
+        val creds = LastFmCredentials(apiKey.trim(), apiSecret.trim(), sessionKey.trim())
+        if (!creds.isValid) {
+            lastFmError.value = "Fill in API key, API secret, and session key."
+            return
+        }
+        lastFmError.value = null
+        activeLastFmCreds = creds
+        lastFmConnected.value = true
+        viewModelScope.launch(Dispatchers.IO) { lastFmAuthStore.save(creds) }
+        change { it.copy(lastFmEnabled = true) }
+        message.value = "Last.fm scrobbling enabled."
+    }
+
+    fun disconnectLastFm() {
+        viewModelScope.launch(Dispatchers.IO) { lastFmAuthStore.clear() }
+        activeLastFmCreds = null
+        lastFmConnected.value = false
+        lastFmError.value = null
+        change { it.copy(lastFmEnabled = false) }
+        message.value = "Disconnected Last.fm."
+    }
+
+    fun canHarmonicSortQueue(state: Playback): Boolean =
+        HarmonicQueue.countMeasuredUpcoming(state.queue, applicationState.acoustics.cachedMap(), state.index) >= 2
+
+    fun harmonicSortQueue(state: Playback) {
+        val desired = HarmonicQueue.order(state.queue, applicationState.acoustics.cachedMap(), state.index)
+        if (desired == state.queue) return
+        val working = state.queue.toMutableList()
+        for (targetIdx in (state.index + 1) until desired.size) {
+            val want = desired[targetIdx]
+            var foundIdx = -1
+            for (j in targetIdx until working.size) {
+                if (working[j].sameAs(want)) {
+                    foundIdx = j
+                    break
+                }
+            }
+            if (foundIdx > targetIdx) {
+                engine.move(foundIdx, targetIdx)
+                val moved = working.removeAt(foundIdx)
+                working.add(targetIdx, moved)
+            }
+        }
+        message.value = "Upcoming queue sorted by key and tempo."
+    }
+
     fun dismissUpdate() {
         // Dismiss for this visit only so users are prompted again on the next app open.
         update.value = null
@@ -870,6 +961,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun checkUpdates(automatic: Boolean = false) {
+        if (automatic && listening.value.offlineMode) return
         if (!automatic) manualCheck = true
         if (checking) return
         checking = true
@@ -1342,7 +1434,24 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     // The primary catalogue starts in discovery until the first explicit search.
     val feed get() = if (results.started) results.feed else discovery.feed
-    fun search(query: String) = results.search(query)
+    fun search(query: String) {
+        if (listening.value.offlineMode) {
+            val s = listening.value
+            val pool = s.favourites + s.playlists.flatMap { it.tracks } + s.recent + library.value.tracks
+            val page = OfflineLibrarySearch.search(query, pool, s.playlists)
+            results.showLocal(
+                Feed(
+                    query = query,
+                    source = "Device",
+                    tracks = page.tracks,
+                    collections = page.collections,
+                    notice = if (page.tracks.isEmpty()) "Offline mode: no matching saved songs." else "Offline mode: showing saved music.",
+                ),
+            )
+            return
+        }
+        results.search(query)
+    }
     val library = MutableStateFlow(Page(emptyList()))
     val message = MutableStateFlow<String?>(null)
     val pendingBackup = MutableStateFlow<BackupPreview?>(null)
@@ -1682,6 +1791,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun refreshForYou() {
         val now = System.currentTimeMillis()
         val listeningNow = listening.value
+        if (listeningNow.offlineMode) {
+            forYouJob?.cancel()
+            forYouNotice.value = "Offline mode is on. Turn it off to load new recommendations."
+            forYouLoading.value = false
+            return
+        }
         if (listeningNow.pauseHistory) {
             forYouJob?.cancel()
             forYouSections.value = emptyList()
@@ -1819,7 +1934,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             val base = SmartSectionPlanner.rankLocal(request, snapshot, listeningNow, now, hour, ranker, limit = 12, quality = quality)
             if (request.kind == SmartSection.HiddenGems && base.size < 12 && !listeningNow.pauseHistory) {
                 val loved = (listeningNow.favourites.map { it.artist.name } + snapshot.topArtists).toSet()
-                val topKeys = allStats.value.topTracks.mapTo(HashSet()) { RecommendationEngine.trackKey(it.track) }
+                val topKeys = allStats.value.topTracks.mapTo(HashSet()) { RecommendationEngine.trackKey(it.track) } +
+                    snapshot.trackSignals.values.filter { it.plays >= 2 }.mapTo(HashSet()) { RecommendationEngine.trackKey(it.track) }
                 val memMap = withContext(Dispatchers.IO) { runCatching { discoveryMemory.all().associateBy { it.recordingKey } }.getOrDefault(emptyMap()) }
                 val localPool = listeningNow.playlists.flatMap { it.tracks } + listeningNow.recent
                 val used = base.mapTo(HashSet()) { DiscoveryVariant.recordingKey(it.track) }
@@ -2196,6 +2312,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val similar = sideBSimilarEdges
         sideB.value = current.copy(refreshing = true, enriching = false)
         sideBRefreshJob = viewModelScope.launch {
+            val acousticMap = withContext(Dispatchers.IO) { applicationState.acoustics.cachedMap() }
+            val offlineCheck: (Track) -> Boolean = { track ->
+                track.availability == Availability.Local || downloader.isDownloaded(track)
+            }
             val result = withContext(Dispatchers.Default) {
                 SideBPlanner.swapOne(
                     plan = plan,
@@ -2208,6 +2328,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     graphEdges = graph,
                     similarArtistEdges = similar,
                     excludedRecordings = current.excludedRecordings,
+                    acoustic = acousticMap,
+                    isOfflineAvailable = offlineCheck,
                 )
             }
             sideB.update { latest ->
@@ -2325,6 +2447,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     graphEdges = graphSnapshot,
                     similarArtistEdges = similarSnapshot,
                     excludedRecordings = excludedSnapshot,
+                    acoustic = applicationState.acoustics.cachedMap(),
+                    isOfflineAvailable = { track ->
+                        track.availability == Availability.Local || downloader.isDownloaded(track)
+                    },
                 )
             }
             ensureActive()
@@ -2628,6 +2754,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val nowMs = System.currentTimeMillis()
         val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val snapshotListening = listening.value
+        if (snapshotListening.offlineMode) {
+            picks.value = Feed("", loading = false)
+            pickReasons.value = emptyList()
+            dailyMixes.value = emptyList()
+            homeArms = emptyMap()
+            return
+        }
         if (snapshotListening.pauseHistory) {
             picks.value = Feed("", loading = false)
             pickReasons.value = emptyList()
@@ -3210,6 +3343,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (!pendingBackup.compareAndSet(preview, null)) return
         // An imported preference must never enable submissions with this device’s credentials.
         val restored = preview.library.copy(listenBrainzEnabled = expected.listenBrainzEnabled,
+            lastFmEnabled = expected.lastFmEnabled,
             sponsorBlockEnabled = expected.sponsorBlockEnabled,
             cachePermissionConfirmed = expected.cachePermissionConfirmed)
         change(
@@ -3347,6 +3481,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     activeScrobbleToken = session.token
                     listenBrainzUser.value = session.username
                 }
+                lastFmAuthStore.load()?.let { creds ->
+                    activeLastFmCreds = creds
+                    lastFmConnected.value = true
+                }
             }
             val playTracker = PlayTracker()
             var lastTrackKey: String? = null
@@ -3447,17 +3585,33 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         }
                         is PlayAction.NotifyNowPlaying -> {
                             val token = activeScrobbleToken
-                            if (state.queueMode != QueueMode.Offline && !token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
-                                viewModelScope.launch(Dispatchers.IO) {
-                                    if (listening.value.canScrobble()) listenBrainz.submitNowPlaying(token, action.track)
+                            val lfm = activeLastFmCreds
+                            if (state.queueMode != QueueMode.Offline && !listening.value.offlineMode) {
+                                if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
+                                    viewModelScope.launch(Dispatchers.IO) {
+                                        if (listening.value.canScrobble()) listenBrainz.submitNowPlaying(token, action.track)
+                                    }
+                                }
+                                if (lfm != null && listening.value.lastFmEnabled) {
+                                    viewModelScope.launch(Dispatchers.IO) {
+                                        if (listening.value.canScrobbleLastFm()) lastFm.updateNowPlaying(lfm, action.track)
+                                    }
                                 }
                             }
                         }
                         is PlayAction.NotifyScrobble -> {
                             val token = activeScrobbleToken
-                            if (state.queueMode != QueueMode.Offline && !token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
-                                viewModelScope.launch(Dispatchers.IO) {
-                                    if (listening.value.canScrobble()) listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
+                            val lfm = activeLastFmCreds
+                            if (state.queueMode != QueueMode.Offline && !listening.value.offlineMode) {
+                                if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
+                                    viewModelScope.launch(Dispatchers.IO) {
+                                        if (listening.value.canScrobble()) listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
+                                    }
+                                }
+                                if (lfm != null && listening.value.lastFmEnabled) {
+                                    viewModelScope.launch(Dispatchers.IO) {
+                                        if (listening.value.canScrobbleLastFm()) lastFm.scrobble(lfm, action.track, action.listenedAtEpochSec)
+                                    }
                                 }
                             }
                         }
@@ -3740,6 +3894,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         private var albumLookup: Track? = null
         private val collectionParents = ArrayDeque<Feed>()
         private val opened get() = feed.value.collection
+
+        fun showLocal(value: Feed) {
+            searching?.cancel()
+            started = true
+            feed.value = value
+        }
 
         fun page(snapshot: Feed) = BrowsePage(snapshot, ::moreResults, ::openCollection, ::closeCollection, ::retry, ::openArtistByName, ::openAlbum)
 

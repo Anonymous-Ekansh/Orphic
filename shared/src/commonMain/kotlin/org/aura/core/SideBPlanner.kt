@@ -387,6 +387,8 @@ object SideBPlanner {
         graphEdges: Map<String, Set<String>> = emptyMap(),
         similarArtistEdges: Map<String, Set<String>> = emptyMap(),
         excludedRecordings: Set<String> = emptySet(),
+        acoustic: Map<String, AcousticProfile> = emptyMap(),
+        isOfflineAvailable: (Track) -> Boolean = { true },
     ): SideBSwapResult {
         val mids = plan.intermediates
         if (intermediateIndex !in mids.indices) {
@@ -395,6 +397,7 @@ object SideBPlanner {
         val context = prepare(
             plan.opener, plan.closer, candidates, listening, snapshot, nowMs,
             artistGenres, graphEdges, similarArtistEdges, plan.targetSize,
+            plan.options, acoustic, isOfflineAvailable,
         ) ?: return SideBSwapResult.Unavailable("No eligible replacement is available right now.")
 
         val previous = mids[intermediateIndex]
@@ -455,12 +458,15 @@ object SideBPlanner {
         graphEdges: Map<String, Set<String>> = emptyMap(),
         similarArtistEdges: Map<String, Set<String>> = emptyMap(),
         excludedRecordings: Set<String> = emptySet(),
+        acoustic: Map<String, AcousticProfile> = emptyMap(),
+        isOfflineAvailable: (Track) -> Boolean = { true },
     ): SideBPlan {
         val mids = plan.intermediates
         if (mids.isEmpty()) return plan
         val context = prepare(
             plan.opener, plan.closer, candidates, listening, snapshot, nowMs,
             artistGenres, graphEdges, similarArtistEdges, plan.targetSize,
+            plan.options, acoustic, isOfflineAvailable,
         ) ?: return plan
 
         val result = mids.toMutableList()

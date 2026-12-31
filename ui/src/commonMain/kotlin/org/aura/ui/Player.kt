@@ -778,9 +778,9 @@ private fun TwinHarmonicBar(
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 592.dp && maxWidth > maxHeight
                 val smallTransport = maxWidth < 330.dp || wide
-                val extra = (if (s.inlineLyrics) 22 else 0) +
+                val extra = (if (s.inlineLyrics) 28 else 0) +
                     (if (track.album != null) 18 else 0)
-                val reserve = (384 + extra + (fontScale - 1f).coerceAtLeast(0f) * 105).dp
+                val reserve = (424 + extra + (fontScale - 1f).coerceAtLeast(0f) * 105).dp
                 val side = if (wide) minOf(maxHeight - 88.dp, maxWidth * .43f).coerceAtLeast(100.dp)
                     else minOf(maxWidth - 56.dp, 444.dp, (maxHeight - reserve).coerceAtLeast(160.dp))
                 val canPlayVideo = state.queueMode != QueueMode.Offline && track.provider != "Device" && track.availability == Availability.Stream
@@ -934,24 +934,28 @@ private fun TwinHarmonicBar(
                                 Box(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
                                     contentAlignment = Alignment.Center) { cover() }
                             }
-                            if (s.inlineLyrics && activeLyricLine != null) {
-                                Crossfade(activeLyricLine, animationSpec = tween(if (motion) 180 else 0), label = "inlineLine") { line ->
-                                    Text(
-                                        line,
-                                        color = p.limeInk,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .padding(top = 12.dp)
-                                            .clip(EdgeSmall)
-                                            .clickable { showLyrics = true }
-                                            .padding(vertical = 2.dp),
-                                    )
+                            if (s.inlineLyrics) {
+                                Box(Modifier.fillMaxWidth().height(28.dp).padding(top = 6.dp), contentAlignment = Alignment.CenterStart) {
+                                    activeLyricLine?.let { lyric ->
+                                        Crossfade(lyric, animationSpec = tween(if (motion) 180 else 0), label = "inlineLine") { line ->
+                                            Text(
+                                                line,
+                                                color = p.limeInk,
+                                                fontSize = 13.sp,
+                                                lineHeight = 18.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .clip(EdgeSmall)
+                                                    .clickable { showLyrics = true }
+                                                    .padding(vertical = 2.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            Row(Modifier.padding(top = if (s.inlineLyrics && activeLyricLine != null) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.padding(top = if (s.inlineLyrics) 4.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TrackChange(track, state.index, Modifier.weight(1f).padding(end = 6.dp)) { item ->
                                     Column(Modifier.fillMaxWidth()) {
                                         Text(
@@ -1329,6 +1333,28 @@ private fun ActiveWordLyricText(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun RomanizeChip(active: Boolean, onClick: () -> Unit) {
+    val p = O
+    Row(
+        Modifier
+            .clip(EdgePill)
+            .background(if (active) p.lime.copy(alpha = if (p.dark) 0.16f else 0.24f) else p.raised)
+            .border(0.8.dp, if (active) p.limeInk.copy(alpha = 0.36f) else p.hairlineStrong, EdgePill)
+            .clickable(onClickLabel = "Toggle romanized lyrics", onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (active) "Romanized" else "Romanize",
+            color = if (active) p.limeInk else p.ink,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun LyricsPanel(
     lyrics: Lyrics?,
     loading: Boolean,
@@ -1352,6 +1378,12 @@ private fun LyricsPanel(
     val p = O
     val translatedLines = (translation as? LyricsTranslationResult.Translated)?.lines
     val statusText = lyricsTranslationStatus(translationLanguage, translating, translation)
+    val canRomanize = remember(lyrics) { lyrics != null && LyricRomanizer.hasNonLatinScript(lyrics) }
+    var romanize by remember(lyrics) { mutableStateOf(false) }
+    val romanizedLines = remember(lyrics, romanize) {
+        if (!romanize || lyrics == null) null
+        else lyrics.lines.map { l -> LyricRomanizer.romanize(l.text).takeIf { it.isNotBlank() && it != l.text } }
+    }
     Column(modifier) {
         when {
             lyrics != null && lyrics.synced && lyrics.lines.any { it.timeMs != null } -> {
@@ -1405,6 +1437,7 @@ private fun LyricsPanel(
                                 else (.955f - (dist * .014f).coerceAtMost(.06f)),
                                 tween(if (motion) 240 else 0), label = "lyricScale")
                             val translated = translatedLines?.getOrNull(index)?.takeIf { it.isNotBlank() && it != line.text }
+                            val romanized = romanizedLines?.getOrNull(index)
                             Column(
                                 Modifier
                                     .fillMaxWidth()
@@ -1451,6 +1484,16 @@ private fun LyricsPanel(
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                                     )
                                 }
+                                if (romanized != null) {
+                                    Text(
+                                        romanized,
+                                        color = tint.copy(alpha = (tint.alpha * 0.76f).coerceAtLeast(0.28f)),
+                                        fontSize = (if (active) size.activeSp + 1 else size.inactiveSp + 1).sp,
+                                        lineHeight = (if (active) size.activeSp + 6 else size.inactiveSp + 7).sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(top = 3.dp),
+                                    )
+                                }
                                 if (translated != null) {
                                     Text(
                                         translated,
@@ -1489,6 +1532,7 @@ private fun LyricsPanel(
                                     Text("Follow", color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
                             }
+                            if (canRomanize) RomanizeChip(romanize) { romanize = !romanize }
                             LyricsTranslateChip(translationLanguage, translating) { onChooseTranslation() }
                             if (!shareableLine.isNullOrBlank()) {
                                 Row(Modifier
@@ -1515,6 +1559,7 @@ private fun LyricsPanel(
                 ) {
                     itemsIndexed(lyrics.lines) { index, line ->
                         val translated = translatedLines?.getOrNull(index)?.takeIf { it.isNotBlank() && it != line.text }
+                        val romanized = romanizedLines?.getOrNull(index)
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -1533,6 +1578,16 @@ private fun LyricsPanel(
                                 fontSize = (size.inactiveSp + 5).sp,
                                 lineHeight = (size.inactiveSp + 12).sp,
                             )
+                            if (romanized != null) {
+                                Text(
+                                    romanized,
+                                    color = p.sub,
+                                    fontSize = (size.inactiveSp + 1).sp,
+                                    lineHeight = (size.inactiveSp + 7).sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
                             if (translated != null) {
                                 Text(
                                     translated,
@@ -1556,7 +1611,14 @@ private fun LyricsPanel(
                             translation is LyricsTranslationResult.RateLimited,
                         onRetryTranslation,
                     )
-                    LyricsTranslateChip(translationLanguage, translating) { onChooseTranslation() }
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (canRomanize) RomanizeChip(romanize) { romanize = !romanize }
+                        LyricsTranslateChip(translationLanguage, translating) { onChooseTranslation() }
+                    }
                 }
             }
             loading -> Column(
