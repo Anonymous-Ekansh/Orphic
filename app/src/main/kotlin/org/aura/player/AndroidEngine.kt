@@ -35,6 +35,7 @@ class AndroidEngine(
     private var connection: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
     private var closed = false
     private var reconnect: Job? = null
+    private var queueGeneration = 0L
 
     init {
         scope.launch {
@@ -81,7 +82,7 @@ class AndroidEngine(
         val old = connection
         connection = null
         if (old != null) MediaController.releaseFuture(old)
-        playback.value = playback.value.copy(playing = false, buffering = false,
+        playback.value = playback.value.copy(playing = false, buffering = false, queueGeneration = ++queueGeneration,
             error = "Playback disconnected. Tap play to reconnect.")
         if (reconnect?.isActive == true) return
         reconnect = scope.launch {
@@ -120,15 +121,17 @@ class AndroidEngine(
         connection = null
     }
 
+    override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+        if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) queueGeneration++
+    }
+
     override fun onEvents(player: Player, events: Player.Events) =
         sync(events.contains(Player.EVENT_TIMELINE_CHANGED) || events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED))
 
-    // StreamPolicy owns automatic recovery. Never restart an item on an HTTP refusal.
+    // PlaybackService owns HTTP stream invalidation atomically with its exact MediaItem.
+    // Never invalidate from the Binder-delayed controller callback (could hit a newer track).
     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
         sync()
-        if (error.httpStatus() in listOf(401, 403, 410, 451)) {
-            playback.value.current?.let { sources[it.provider]?.invalidate(it) }
-        }
     }
 
     private fun sync(refreshQueue: Boolean = true) {
@@ -155,6 +158,8 @@ class AndroidEngine(
             error = p.playerError?.userMessage(),
             signal = PlaybackService.activeSignal.value,
             videoMode = desiredVideoMode,
+            queueGeneration = queueGeneration,
+            queueMode = p.currentMediaItem?.queueMode() ?: QueueMode.Standard,
         )
         if (!p.isPlaying) ticker?.cancel()
         else if (ticker?.isActive != true) ticker = scope.launch {
@@ -173,18 +178,25 @@ class AndroidEngine(
             p.playbackState == Player.STATE_READY)
     }
 
-    override fun play(playlist: Playlist, start: Track, position: Int) {
+    override fun play(playlist: Playlist, start: Track, position: Int) =
+        playQueue(playlist, start, position, QueueMode.Standard)
+
+    fun playQueue(playlist: Playlist, start: Track, position: Int, mode: QueueMode) {
         if (player == null) {
             pending.clear()
-            pending.addLast { play(playlist, start, position) }
+            pending.addLast { playQueue(playlist, start, position, mode) }
             connect()
             return
         }
         val queue = playlist.resolveQueue(sources, start, position) ?: return
         player?.apply {
-            setMediaItems(queue.items.map(::item), queue.startIndex, 0)
+            // An identical playlist replacement need not notify a controller of a timeline change.
+            queueGeneration++
+            if (mode == QueueMode.Offline) setVideoMode(false)
+            setMediaItems(queue.items.map { item(it, null, mode) }, queue.startIndex, 0)
             prepare()
             play()
+            if (playback.value.queueGeneration != queueGeneration) sync()
         }
     }
 
@@ -217,10 +229,9 @@ class AndroidEngine(
             return
         }
         if (!track.isPlayableWith(sources)) return
-        val media = item(track)
         player?.apply {
             if (mediaItemCount == 0) this@AndroidEngine.play(Playlist("Queue", listOf(track)), track)
-            else addMediaItem(media)
+            else addMediaItem(item(track, null, currentMediaItem?.queueMode() ?: QueueMode.Standard))
         }
     }
 
@@ -270,7 +281,7 @@ class AndroidEngine(
                 pending.addLast {
                     val controller = player ?: return@addLast
                     if (controller.mediaItemCount == 0) {
-                        controller.setMediaItems(previous.queue.map(::item), previous.index, previous.elapsed)
+                        controller.setMediaItems(previous.queue.map { item(it, null, previous.queueMode) }, previous.index, previous.elapsed)
                         controller.repeatMode = when (previous.repeat) {
                             Repeat.One -> Player.REPEAT_MODE_ONE
                             Repeat.All -> Player.REPEAT_MODE_ALL
@@ -347,6 +358,7 @@ class AndroidEngine(
     }
 
     override fun setVideoMode(enabled: Boolean) {
+        if (enabled && playback.value.queueMode == QueueMode.Offline) return
         if (desiredVideoMode == enabled) return
         desiredVideoMode = enabled
         app.videoActive.value = enabled

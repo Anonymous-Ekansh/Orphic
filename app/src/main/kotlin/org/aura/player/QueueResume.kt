@@ -43,7 +43,7 @@ internal class QueueResume(private val app: AuraApp, private val player: ExoPlay
             runCatching {
                 val (saved, point) = store.read() ?: return@withContext null
                 val root = app.filesDir.resolve("downloads")
-                val items = saved.tracks.map { item(it).playable(root) }
+                val items = saved.tracks.map { item(it, null, saved.mode).playable(root) }
                 val restored = saved.restorable(point) { index ->
                     val row = items[index]
                     val uri = row?.requestMetadata?.mediaUri
@@ -51,7 +51,7 @@ internal class QueueResume(private val app: AuraApp, private val player: ExoPlay
                 } ?: return@withContext null
                 val (queue, cursor) = restored
                 Triple(if (queue === saved) items.filterNotNull() else queue.tracks.map {
-                    requireNotNull(item(it).playable(root))
+                    requireNotNull(item(it, null, saved.mode).playable(root))
                 }, cursor, queue)
             }.getOrNull()
         } ?: return
@@ -91,7 +91,7 @@ internal class QueueResume(private val app: AuraApp, private val player: ExoPlay
             return
         }
         val saved = queue ?: SavedQueue(List(player.mediaItemCount) { player.getMediaItemAt(it).asTrack() },
-            player.playOrder(true)).also { queue = it }
+            player.playOrder(true), mode = player.currentMediaItem?.queueMode() ?: QueueMode.Standard).also { queue = it }
         val point = QueueCursor(saved.revision, player.currentMediaItemIndex,
             if (player.playbackState == Player.STATE_ENDED) 0 else player.currentPosition.coerceAtLeast(0),
             player.shuffleModeEnabled, player.repeatMode)

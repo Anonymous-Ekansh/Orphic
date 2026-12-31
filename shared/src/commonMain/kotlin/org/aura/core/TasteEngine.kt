@@ -223,6 +223,45 @@ object TasteTagger {
 
     fun tagsFor(track: Track): TrackTags = tagsFor(textOf(track))
 
+    /** Maps normalized Wikidata `P136` genre labels into Orphic's [MusicGenre] taxonomy. */
+    fun mapWikidataGenres(rawGenres: Collection<String>): Set<MusicGenre> {
+        if (rawGenres.isEmpty()) return emptySet()
+        val out = LinkedHashSet<MusicGenre>()
+        for (raw in rawGenres) {
+            val g = raw.lowercase()
+            when {
+                "indian hip" in g || "desi hip" in g -> { out += MusicGenre.IndianHipHop; out += MusicGenre.HipHop }
+                "hindi indie" in g || "indian indie" in g -> out += MusicGenre.HindiIndie
+                "bollywood" in g || "filmi" in g -> out += MusicGenre.Bollywood
+                "punjabi" in g || "bhangra" in g -> out += MusicGenre.Punjabi
+                "indian classical" in g || "carnatic" in g || "hindustani" in g || "classical" in g || "opera" in g -> out += MusicGenre.Classical
+                "devotional" in g || "bhakti" in g || "qawwali" in g || "sufi" in g -> out += MusicGenre.Devotional
+                "k-pop" in g || "kpop" in g -> out += MusicGenre.KPop
+                "hip-hop" in g || "hip hop" in g || "trap" in g || "rap" in g || "drill" in g -> out += MusicGenre.HipHop
+                "lo-fi" in g || "lofi" in g || "ambient" in g || "downtempo" in g || "new age" in g -> out += MusicGenre.Lofi
+                "jazz" in g || "bebop" in g || "swing" in g || "blues" in g || "bossa nova" in g -> out += MusicGenre.Jazz
+                "r&b" in g || "rnb" in g || "soul" in g || "funk" in g || "motown" in g -> out += MusicGenre.RnB
+                "electronic" in g || "edm" in g || "house" in g || "techno" in g || "synthwave" in g || "synth-pop" in g || "trance" in g || "dubstep" in g -> out += MusicGenre.Electronic
+                "indie" in g || "psychedel" in g || "shoegaze" in g || "dream pop" in g || "alternative" in g -> out += MusicGenre.Indie
+                "rock" in g || "metal" in g || "punk" in g || "grunge" in g -> out += MusicGenre.Rock
+                "folk" in g || "acoustic" in g || "country" in g || "singer-songwriter" in g -> out += MusicGenre.Folk
+                "pop" in g || "disco" in g -> out += MusicGenre.Pop
+            }
+        }
+        return out
+    }
+
+    /** Infers track tags enriched with cached Wikidata `P136` artist genres when available. */
+    fun tagsFor(track: Track, artistGenres: Map<String, Set<String>>): TrackTags {
+        val base = tagsFor(track)
+        if (artistGenres.isEmpty()) return base
+        val primary = RecommendationEngine.primaryArtistKey(track.artist.name)
+        val mapped = mapWikidataGenres(artistGenres[primary].orEmpty())
+        if (mapped.isEmpty()) return base
+        val mergedGenres = (base.genres.filterNot { it == MusicGenre.World } + mapped).toSet()
+        return base.copy(genres = mergedGenres)
+    }
+
     fun tagsFor(raw: String): TrackTags {
         val text = raw.trim()
         if (text.isEmpty()) return TrackTags(emptySet(), emptySet())
@@ -533,6 +572,7 @@ object TasteEngine {
         hourOfDay: Int = -1,
         durable: List<DurableTrack> = emptyList(),
         rotation: RotationHistory = RotationHistory(),
+        artistGenres: Map<String, Set<String>> = emptyMap(),
     ): TasteSnapshot {
         val historyOn = !listening.pauseHistory
         val artistWeights = LinkedHashMap<String, Double>()
@@ -554,7 +594,7 @@ object TasteEngine {
         val recentRecordings = mutableMapOf<String, PlayRecord>()
         val durableDays = mutableMapOf<String, Int>()
         val tagsByKey = mutableMapOf<String, TrackTags>()
-        fun tagsFor(track: Track) = tagsByKey.getOrPut(RecommendationEngine.trackKey(track)) { TasteTagger.tagsFor(track) }
+        fun tagsFor(track: Track) = tagsByKey.getOrPut(RecommendationEngine.trackKey(track)) { TasteTagger.tagsFor(track, artistGenres) }
 
         val preferredLanguages = listening.preferredLanguages.mapNotNull { MusicLanguage.fromKey(it) }.toSet()
         val preferredGenres = listening.preferredGenres.mapNotNull { MusicGenre.fromKey(it) }.toSet()

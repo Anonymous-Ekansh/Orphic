@@ -37,6 +37,12 @@ class MusicVideoTest {
         )))
     }
 
+    @Test fun officialVideoWithAnExtendedEditNeedsAnExplicitProviderLink() {
+        val studio = song.copy(durationMs = 226_000)
+        val extended = MusicVideoItem(studio.copy(id = "visual00001", durationMs = 244_000), official, 0)
+        assertNull(matchOfficialVideo(studio, listOf(extended)))
+    }
+
     @Test fun rejectsIncompatibleFormatsBeforeProbing() {
         val response = Json.parseToJsonElement("""{"streamingData":{"adaptiveFormats":[
             {"itag":1,"width":640,"height":360,"mimeType":"audio/mp4","url":"a"},

@@ -326,6 +326,7 @@ internal fun displayLicense(raw: String?): String? {
                     if (playable) {
                         add(Triple(Glyph.Queue, "Add to queue") { a.engine.append(track); close() })
                         add(Triple(Glyph.Add, "Add to playlist") { choosing = true })
+                        add(Triple(Glyph.Spark, "Start Side B") { a.startSideB(track); close() })
                     }
                     if (onGoToAlbum != null) {
                         track.album?.title?.takeIf { it.isNotBlank() }?.let {
@@ -848,6 +849,10 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                                     },
                                     onClick = { a.downloadPlaylist(playlist) },
                                 )
+                                Spacer(Modifier.width(8.dp))
+                                TextButton(onClick = { a.checkOfflineReadiness(playlist) }) {
+                                    Text("Available offline", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                             Spacer(Modifier.weight(1f))
                             TextButton({ sorting = true }) { Text("Sort by · " + a.saved.librarySort.label, color = p.sub) }

@@ -58,6 +58,7 @@ import org.aura.ui.BrowsePage
 import org.aura.ui.ImportSheetState
 import org.aura.ui.OrphicOpening
 import org.aura.ui.PendingImportConflict
+import org.aura.ui.SideBActions
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -126,6 +127,7 @@ class MainActivity : ComponentActivity() {
             val downloadsLabel by model.downloadsLabel.collectAsStateWithLifecycle()
             val downloadStates by model.downloadStates.collectAsStateWithLifecycle()
             val playlistDownloads by model.playlistDownloads.collectAsStateWithLifecycle()
+            val offlineReadiness by model.offlineReadiness.collectAsStateWithLifecycle()
             val lbUser by model.listenBrainzUser.collectAsStateWithLifecycle()
             val lbBusy by model.listenBrainzBusy.collectAsStateWithLifecycle()
             val lbError by model.listenBrainzError.collectAsStateWithLifecycle()
@@ -155,6 +157,27 @@ class MainActivity : ComponentActivity() {
             val listening by model.listening.collectAsStateWithLifecycle()
             val pending by model.pendingBackup.collectAsStateWithLifecycle()
             val sleepTimer by model.sleepTimer.collectAsStateWithLifecycle()
+            val sideB by model.sideB.collectAsStateWithLifecycle()
+            val sideBActions = remember {
+                SideBActions(
+                    onStart = model::startSideB,
+                    onSelectCloser = model::selectSideBCloser,
+                    onChangeCloser = model::changeSideBCloser,
+                    onSourceTab = model::setSideBSourceTab,
+                    onSearch = model::searchSideB,
+                    onMoveIntermediate = model::moveSideBIntermediate,
+                    onRemoveIntermediate = model::removeSideBIntermediate,
+                    onSwap = model::swapSideBSong,
+                    onToggleKeep = model::toggleKeepSideBSong,
+                    onRefreshRemaining = model::refreshSideBRemaining,
+                    onUndo = model::undoSideB,
+                    onToggleWhy = model::toggleSideBWhy,
+                    onDismissNotice = model::dismissSideBNotice,
+                    onPlay = model::playSideB,
+                    onSave = model::saveSideBPlaylist,
+                    onDismiss = model::closeSideB,
+                )
+            }
             val defaultLyricsLanguage = remember {
                 defaultLyricsTranslationLanguage(resources.configuration.locales[0].toLanguageTag())
             }
@@ -294,6 +317,10 @@ class MainActivity : ComponentActivity() {
                 isTrackDownloaded = model::isTrackDownloaded,
                 onDownloadTrack = model::downloadTrack,
                 onDownloadPlaylist = model::downloadPlaylist,
+                offlineReadiness = offlineReadiness,
+                onCheckOfflineReadiness = model::checkPlaylistOffline,
+                onPlayOfflineAvailable = model::playPlaylistOffline,
+                onDismissOfflineReadiness = model::closeOfflineReadiness,
                 onRemoveDownload = model::removeDownload,
                 onClearDownloadError = model::clearDownloadError,
                 listenBrainzUser = lbUser,
@@ -349,6 +376,8 @@ class MainActivity : ComponentActivity() {
                 defaultLyricsLanguage = defaultLyricsLanguage,
                 chooseTranslation = model::chooseTranslation,
                 showTranslation = model::showTranslation,
+                sideB = sideB,
+                sideBActions = sideBActions,
             )
             // One-shot launch intro honors explicit Off / OS animator scale == 0,
             // while still playing cleanly when Battery Saver is enabled.
@@ -464,6 +493,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val downloadStates get() = downloader.states
     val playlistDownloads = MutableStateFlow<Map<String, PlaylistDownloadProgress>>(emptyMap())
     private val playlistDownloadJobs = mutableMapOf<String, Job>()
+    val offlineReadiness = MutableStateFlow(OfflineReadinessState())
+    private var offlineScanJob: Job? = null
     val listenBrainzUser = MutableStateFlow<String?>(null)
     val listenBrainzBusy = MutableStateFlow(false)
     val listenBrainzError = MutableStateFlow<String?>(null)
@@ -512,6 +543,78 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }.onFailure { err ->
                 message.value = err.message ?: "Couldn’t download “${track.title}”."
             }
+        }
+    }
+
+    fun checkPlaylistOffline(playlist: Playlist) {
+        offlineScanJob?.cancel()
+        offlineReadiness.value = OfflineReadinessState(open = true, playlist = playlist, scanning = true)
+        offlineScanJob = viewModelScope.launch {
+            val providers = catalogue.providers.associateBy { it.name }
+            val report = withContext(Dispatchers.IO) {
+                playlist.offlineReadiness(
+                    providers = providers,
+                    localReadable = { track -> track.provider == local.library.name && local.isReadable(track.id) },
+                    isCompletedDownload = downloader::isDownloaded,
+                    isIncompleteDownload = downloader::isIncomplete,
+                    onCheck = { coroutineContext.ensureActive() },
+                )
+            }
+            ensureActive()
+            offlineReadiness.update { current ->
+                if (!current.open || current.playlist?.name != playlist.name) current
+                else current.copy(scanning = false, revalidating = false, report = report)
+            }
+        }
+    }
+
+    fun closeOfflineReadiness() {
+        offlineScanJob?.cancel()
+        offlineReadiness.value = OfflineReadinessState()
+    }
+
+    /** Revalidates offline files off the UI thread and plays only verified ready occurrences. */
+    fun playPlaylistOffline(playlist: Playlist) {
+        offlineScanJob?.cancel()
+        offlineReadiness.update { it.copy(revalidating = true) }
+        offlineScanJob = viewModelScope.launch {
+            val providers = catalogue.providers.associateBy { it.name }
+            val report = withContext(Dispatchers.IO) {
+                playlist.offlineReadiness(
+                    providers = providers,
+                    localReadable = { track -> track.provider == local.library.name && local.isReadable(track.id) },
+                    isCompletedDownload = downloader::isDownloaded,
+                    isIncompleteDownload = downloader::isIncomplete,
+                    onCheck = { coroutineContext.ensureActive() },
+                )
+            }
+            ensureActive()
+            if (report.readyTracks.isEmpty()) {
+                offlineReadiness.update {
+                    it.copy(scanning = false, revalidating = false, report = report)
+                }
+                message.value = "No tracks in “${playlist.name}” are available offline right now."
+                return@launch
+            }
+            val offlineQueue = withContext(Dispatchers.IO) {
+                report.readyTracks.map { track ->
+                    val localArt = track.artwork?.takeIf {
+                        it.startsWith("file://") || it.startsWith("content://")
+                    } ?: downloader.existingArtworkUri(track)
+                    track.copy(artwork = localArt)
+                }
+            }
+            ensureActive()
+            autoplayJob?.cancel()
+            lyricJob?.cancel()
+            relatedJob?.cancel()
+            lyrics.value = null
+            lyricsTranslation.value = null
+            lyricsLoading.value = false
+            related.value = emptyList()
+            warmGraphJob?.cancel()
+            closeOfflineReadiness()
+            engine.playQueue(Playlist("${playlist.name} (Offline)", offlineQueue), offlineQueue.first(), 0, QueueMode.Offline)
         }
     }
 
@@ -1188,6 +1291,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val lyricsTranslation = MutableStateFlow<LyricsTranslationResult?>(null)
     val lyricsTranslating = MutableStateFlow(false)
     private val lyricsTranslationAttempt = MutableStateFlow(0)
+    @Volatile private var forcedTranslationRetry = false
     private val translationForeground = MutableStateFlow(false)
     private val translationVisible = MutableStateFlow(false)
     // Consent is local to this installation. A restored language alone never enables uploads.
@@ -1227,6 +1331,16 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val forYouNotice = MutableStateFlow<String?>(null)
     val recommendationQuality = MutableStateFlow(RecommendationQuality())
     val sessionSection = MutableStateFlow<RecommendationSection?>(null)
+    val sideB = MutableStateFlow(SideBState())
+    private var sideBPlanJob: Job? = null
+    private var sideBRefreshJob: Job? = null
+    private var sideBSearchJob: Job? = null
+    private var sideBCandidates: List<Track> = emptyList()
+    private var sideBSnapshot: TasteSnapshot? = null
+    private var sideBNowMs: Long = 0L
+    private var sideBArtistGenres: Map<String, Set<String>> = emptyMap()
+    private var sideBGraphEdges: Map<String, Set<String>> = emptyMap()
+    private var sideBSimilarEdges: Map<String, Set<String>> = emptyMap()
     private var pendingPlay: PlayRecord? = null
     private var sessionJob: Job? = null
     private var sessionSeed: Track? = null
@@ -1294,7 +1408,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         events: List<PlayRecord>,
         nowMs: Long,
         hour: Int,
-    ): TasteSnapshot = TasteEngine.snapshot(listeningNow, events, nowMs, hour)
+        artistGenres: Map<String, Set<String>> = emptyMap(),
+    ): TasteSnapshot = TasteEngine.snapshot(listeningNow, events, nowMs, hour, artistGenres = artistGenres)
 
     fun visibleRecommendations(tracks: List<Track>) {
         if (foreground) rememberRotation(tracks, queued = false)
@@ -1393,13 +1508,17 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 forYouSections.value.flatMap { section -> section.cards.map { it.track } } +
                 saved.favourites.take(60) + saved.playlists.asSequence().flatMap { it.tracks.asSequence() }.take(80)
             try {
-                val (history, model) = withContext(Dispatchers.IO) {
-                    SessionPicks.settled(historyStore.recentHistoryForRanking(now - TasteEngine.WEEK_MS,
-                        positiveLimit = 120, skipLimit = 60), pending) to recommendationStore.load()
+                val (history, model, artistGenres) = withContext(Dispatchers.IO) {
+                    Triple(
+                        SessionPicks.settled(historyStore.recentHistoryForRanking(now - TasteEngine.WEEK_MS,
+                            positiveLimit = 120, skipLimit = 60), pending),
+                        recommendationStore.load(),
+                        graphCache.allFreshGenres(),
+                    )
                 }
                 val hour = currentHour()
                 val (snapshot, section) = withContext(Dispatchers.Default) {
-                    val snapshot = tasteSnapshotFor(saved, history, now, hour).copy(rotation = model.rotation)
+                    val snapshot = tasteSnapshotFor(saved, history, now, hour, artistGenres).copy(rotation = model.rotation)
                     snapshot to SessionPicks.build(anchor, neighbours, pool, saved, snapshot, model)
                 }
                 if (listening.value.pauseHistory || sessionSeed != anchor) return@launch
@@ -1502,12 +1621,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     }.getOrDefault(emptyList())
                 }
                 val pending = pendingPlay
-                val (state, durable) = withContext(Dispatchers.IO) {
-                    recommendationStore.load() to historyStore.durableTracks(now)
+                val (state, durable, artistGenres) = withContext(Dispatchers.IO) {
+                    Triple(recommendationStore.load(), historyStore.durableTracks(now), graphCache.allFreshGenres())
                 }
                 val (snapshot, requests) = withContext(Dispatchers.Default) {
                     val taste = TasteEngine.snapshot(listeningNow, SessionPicks.settled(events, pending), now, hour,
-                        durable = durable, rotation = state.rotation)
+                        durable = durable, rotation = state.rotation, artistGenres = artistGenres)
                     taste to SmartSectionPlanner.requests(taste, listeningNow, now, hour)
                 }
                 lastTasteSnapshot = snapshot
@@ -1645,6 +1764,494 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         return result(ranked, if (ranked.isEmpty()) notice else null)
     }
 
+    fun startSideB(opener: Track) {
+        if (!opener.hasPlaybackSource()) {
+            message.value = "This track cannot be played directly."
+            return
+        }
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        sideBSearchJob?.cancel()
+        sideBCandidates = emptyList()
+        sideBSnapshot = null
+        sideBArtistGenres = emptyMap()
+        sideBGraphEdges = emptyMap()
+        sideBSimilarEdges = emptyMap()
+        sideB.update { SideBState(open = true, opener = opener, revision = it.revision + 1) }
+    }
+
+    fun closeSideB() {
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        sideBSearchJob?.cancel()
+        sideBCandidates = emptyList()
+        sideBSnapshot = null
+        sideBArtistGenres = emptyMap()
+        sideBGraphEdges = emptyMap()
+        sideBSimilarEdges = emptyMap()
+        sideB.update { SideBState(revision = it.revision + 1) }
+    }
+
+    fun changeSideBCloser() {
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        sideB.update {
+            it.copy(
+                closer = null, plan = null, error = null, notice = null,
+                planning = false, enriching = false, refreshing = false,
+                keptKeys = emptySet(), manualKeys = emptySet(),
+                excludedRecordings = emptySet(), undo = null, expandedWhyKey = null,
+                revision = it.revision + 1,
+            )
+        }
+    }
+
+    fun setSideBSourceTab(tab: SideBSourceTab) {
+        sideB.update { it.copy(sourceTab = tab) }
+    }
+
+    fun searchSideB(query: String) {
+        sideBSearchJob?.cancel()
+        val trimmed = query.take(80)
+        sideB.update { it.copy(searchQuery = trimmed, searching = trimmed.isNotBlank()) }
+        if (trimmed.isBlank()) {
+            sideB.update { it.copy(searchResults = emptyList(), searching = false) }
+            return
+        }
+        sideBSearchJob = viewModelScope.launch {
+            delay(250)
+            val feed = try {
+                withTimeoutOrNull(6_000L) { catalogue.load(trimmed.trim()) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+            ensureActive()
+            val tracks = feed?.tracks.orEmpty().filter { it.hasPlaybackSource() }
+            sideB.update {
+                if (it.searchQuery != trimmed) it else it.copy(searchResults = tracks, searching = false)
+            }
+        }
+    }
+
+    fun selectSideBCloser(closer: Track) {
+        val opener = sideB.value.opener ?: return
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        var expectedRevision = 0L
+        sideB.update {
+            expectedRevision = it.revision + 1
+            it.copy(
+                closer = closer, plan = null, error = null, notice = null,
+                planning = true, enriching = false, refreshing = false,
+                keptKeys = emptySet(), manualKeys = emptySet(),
+                excludedRecordings = emptySet(), undo = null, expandedWhyKey = null,
+                revision = expectedRevision,
+            )
+        }
+        sideBPlanJob = viewModelScope.launch {
+            val saved = listening.value
+            val nowMs = System.currentTimeMillis()
+            val hour = currentHour()
+            val baseCandidates = buildList {
+                if (!saved.pauseHistory) {
+                    addAll(related.value)
+                    addAll(picks.value.tracks)
+                    addAll(forYouSections.value.flatMap { s -> s.cards.map { it.track } })
+                }
+                addAll(saved.favourites)
+                saved.playlists.forEach { addAll(it.tracks) }
+                addAll(library.value.tracks)
+                if (!saved.pauseHistory) addAll(saved.recent)
+                addAll(discovery.feed.value.tracks)
+            }
+            val recentEvents = if (saved.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
+                runCatching {
+                    historyStore.recentHistoryForRanking(
+                        skipSinceMs = nowMs - RecommendationEngine.WEEK_MS,
+                        positiveLimit = 180L,
+                        skipLimit = 80L,
+                    )
+                }.getOrDefault(emptyList())
+            }
+            val pending = pendingPlay
+            val rankerState = if (saved.pauseHistory) RecommendationTasteState()
+                else withContext(Dispatchers.IO) { recommendationStore.load() }
+            val (snapshot, cachedGenres, cachedSimilar) = withContext(Dispatchers.Default) {
+                val snap = if (saved.pauseHistory) null else tasteSnapshotFor(
+                    saved,
+                    SessionPicks.settled(recentEvents, pending),
+                    nowMs,
+                    hour,
+                ).copy(rotation = rankerState.rotation)
+                val artistKeys = (baseCandidates + opener + closer)
+                    .map(Track::artist)
+                    .map { RecommendationEngine.primaryArtistKey(it.name) }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                val genres = mutableMapOf<String, Set<String>>()
+                val similar = mutableMapOf<String, Set<String>>()
+                for (key in artistKeys) {
+                    graphCache.getMbid(key)?.genres?.takeIf { it.isNotEmpty() }?.let { genres[key] = it.toSet() }
+                    graphCache.getSimilarEdges(key)?.takeIf { it.isNotEmpty() }?.let { edges ->
+                        similar[key] = edges.map { RecommendationEngine.primaryArtistKey(it.targetName) }
+                            .filter { it.isNotEmpty() }.toSet()
+                    }
+                }
+                Triple(snap, genres, similar)
+            }
+            ensureActive()
+
+            sideBCandidates = baseCandidates
+            sideBSnapshot = snapshot
+            sideBNowMs = nowMs
+            sideBArtistGenres = cachedGenres
+            sideBGraphEdges = emptyMap()
+            sideBSimilarEdges = cachedSimilar
+
+            val firstOutcome = withContext(Dispatchers.Default) {
+                SideBPlanner.plan(
+                    opener = opener,
+                    closer = closer,
+                    candidates = baseCandidates,
+                    listening = saved,
+                    snapshot = snapshot,
+                    nowMs = nowMs,
+                    artistGenres = cachedGenres,
+                    similarArtistEdges = cachedSimilar,
+                )
+            }
+            ensureActive()
+            when (firstOutcome) {
+                is SideBOutcome.Rejected -> {
+                    sideB.update {
+                        if (it.revision != expectedRevision) it
+                        else it.copy(plan = null, error = firstOutcome.reason, planning = false, enriching = false)
+                    }
+                    return@launch
+                }
+                is SideBOutcome.Ready -> {
+                    sideB.update {
+                        if (it.revision != expectedRevision) it
+                        else it.copy(plan = firstOutcome.plan, error = null, planning = false)
+                    }
+                }
+            }
+
+            val initialPlan = firstOutcome.plan
+            val needsEnrichment = initialPlan.tracks.size < SideBPlanner.DEFAULT_TARGET ||
+                initialPlan.connection == SideBConnection.Weak ||
+                initialPlan.connection == SideBConnection.Insufficient
+            val enrichOpener = opener.provider == youtube.name && opener.availability == Availability.Stream
+            val enrichCloser = closer.provider == youtube.name && closer.availability == Availability.Stream
+            if (saved.pauseHistory || !needsEnrichment || (!enrichOpener && !enrichCloser)) return@launch
+
+            sideB.update { if (it.revision != expectedRevision) it else it.copy(enriching = true) }
+            val (openerRelated, closerRelated) = try {
+                withTimeoutOrNull(4_500L) {
+                    coroutineScope {
+                        val a: Deferred<List<Track>>? = if (enrichOpener) async(Dispatchers.IO) {
+                            runCatching { youtube.related(opener) }.getOrDefault(emptyList())
+                        } else null
+                        val b: Deferred<List<Track>>? = if (enrichCloser) async(Dispatchers.IO) {
+                            runCatching { youtube.related(closer) }.getOrDefault(emptyList())
+                        } else null
+                        (a?.await().orEmpty()) to (b?.await().orEmpty())
+                    }
+                } ?: (emptyList<Track>() to emptyList())
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                emptyList<Track>() to emptyList()
+            }
+            ensureActive()
+            if (openerRelated.isEmpty() && closerRelated.isEmpty()) {
+                sideB.update { if (it.revision != expectedRevision) it else it.copy(enriching = false) }
+                return@launch
+            }
+            val graphEdges = mutableMapOf<String, Set<String>>()
+            if (openerRelated.isNotEmpty()) {
+                graphEdges[recTrackKey(opener)] = openerRelated.mapTo(HashSet(), ::recTrackKey)
+            }
+            if (closerRelated.isNotEmpty()) {
+                graphEdges[recTrackKey(closer)] = closerRelated.mapTo(HashSet(), ::recTrackKey)
+            }
+            val mergedCandidates = openerRelated + closerRelated + baseCandidates
+            val enrichedOutcome = withContext(Dispatchers.Default) {
+                SideBPlanner.plan(
+                    opener = opener,
+                    closer = closer,
+                    candidates = mergedCandidates,
+                    listening = listening.value,
+                    snapshot = snapshot,
+                    nowMs = nowMs,
+                    artistGenres = cachedGenres,
+                    graphEdges = graphEdges,
+                    similarArtistEdges = cachedSimilar,
+                    usedOnlineEnrichment = true,
+                )
+            }
+            ensureActive()
+            if (enrichedOutcome is SideBOutcome.Ready) {
+                sideB.update {
+                    if (it.revision != expectedRevision || it.opener != opener || it.closer != closer) it
+                    else {
+                        sideBCandidates = mergedCandidates
+                        sideBGraphEdges = graphEdges
+                        it.copy(plan = enrichedOutcome.plan, enriching = false)
+                    }
+                }
+            } else {
+                sideB.update { if (it.revision != expectedRevision) it else it.copy(enriching = false) }
+            }
+        }
+    }
+
+    fun moveSideBIntermediate(from: Int, to: Int) {
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        sideB.update { current ->
+            val plan = current.plan ?: return@update current
+            val mids = plan.intermediates.toMutableList()
+            if (from !in mids.indices || to !in mids.indices || from == to) return@update current
+            val undo = SideBUndo(plan, current.keptKeys, current.manualKeys, current.excludedRecordings)
+            val moved = mids.removeAt(from)
+            mids.add(to, moved)
+            current.copy(
+                plan = SideBPlanner.edited(plan, mids, listening.value, sideBSnapshot, sideBNowMs,
+                    sideBArtistGenres, sideBGraphEdges, sideBSimilarEdges),
+                manualKeys = current.manualKeys + DiscoveryRotation.recording(moved),
+                undo = undo,
+                notice = null,
+                enriching = false,
+                refreshing = false,
+                revision = current.revision + 1,
+            )
+        }
+    }
+
+    fun removeSideBIntermediate(index: Int) {
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        sideB.update { current ->
+            val plan = current.plan ?: return@update current
+            val mids = plan.intermediates.toMutableList()
+            if (index !in mids.indices) return@update current
+            val undo = SideBUndo(plan, current.keptKeys, current.manualKeys, current.excludedRecordings)
+            val removed = mids.removeAt(index)
+            val removedKey = DiscoveryRotation.recording(removed)
+            current.copy(
+                plan = SideBPlanner.edited(plan, mids, listening.value, sideBSnapshot, sideBNowMs,
+                    sideBArtistGenres, sideBGraphEdges, sideBSimilarEdges),
+                keptKeys = current.keptKeys - removedKey,
+                manualKeys = current.manualKeys - removedKey,
+                excludedRecordings = current.excludedRecordings + removedKey,
+                expandedWhyKey = if (current.expandedWhyKey == removedKey) null else current.expandedWhyKey,
+                undo = undo,
+                notice = "Removed ${removed.title}.",
+                enriching = false,
+                refreshing = false,
+                revision = current.revision + 1,
+            )
+        }
+    }
+
+    fun swapSideBSong(intermediateIndex: Int) {
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        val current = sideB.value
+        val plan = current.plan ?: return
+        val candidates = sideBCandidates
+        val saved = listening.value
+        val snap = sideBSnapshot
+        val now = sideBNowMs
+        val genres = sideBArtistGenres
+        val graph = sideBGraphEdges
+        val similar = sideBSimilarEdges
+        sideB.value = current.copy(refreshing = true, enriching = false)
+        sideBRefreshJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.Default) {
+                SideBPlanner.swapOne(
+                    plan = plan,
+                    intermediateIndex = intermediateIndex,
+                    candidates = candidates,
+                    listening = saved,
+                    snapshot = snap,
+                    nowMs = now,
+                    artistGenres = genres,
+                    graphEdges = graph,
+                    similarArtistEdges = similar,
+                    excludedRecordings = current.excludedRecordings,
+                )
+            }
+            sideB.update { latest ->
+                if (latest.revision != current.revision) return@update latest
+                when (result) {
+                    is SideBSwapResult.Unavailable -> current.copy(notice = result.message, enriching = false, refreshing = false)
+                    is SideBSwapResult.Replaced -> {
+                        val prevKey = DiscoveryRotation.recording(result.previous)
+                        val undo = SideBUndo(plan, current.keptKeys, current.manualKeys, current.excludedRecordings)
+                        current.copy(
+                            plan = result.plan,
+                            keptKeys = current.keptKeys - prevKey,
+                            manualKeys = current.manualKeys - prevKey,
+                            excludedRecordings = current.excludedRecordings + prevKey,
+                            expandedWhyKey = if (current.expandedWhyKey == prevKey) null else current.expandedWhyKey,
+                            undo = undo,
+                            notice = "Swapped ${result.previous.title} for ${result.replacement.title}.",
+                            enriching = false,
+                            refreshing = false,
+                            revision = current.revision + 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleKeepSideBSong(intermediateIndex: Int) {
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        sideB.update { current ->
+            val plan = current.plan ?: return@update current
+            val track = plan.intermediates.getOrNull(intermediateIndex) ?: return@update current
+            val key = DiscoveryRotation.recording(track)
+            val next = if (key in current.keptKeys) current.keptKeys - key else current.keptKeys + key
+            current.copy(keptKeys = next, refreshing = false, enriching = false, revision = current.revision + 1)
+        }
+    }
+
+    fun toggleSideBWhy(intermediateIndex: Int) {
+        sideB.update { current ->
+            val plan = current.plan ?: return@update current
+            val track = plan.intermediates.getOrNull(intermediateIndex) ?: return@update current
+            val key = DiscoveryRotation.recording(track)
+            current.copy(expandedWhyKey = if (current.expandedWhyKey == key) null else key)
+        }
+    }
+
+    fun dismissSideBNotice() {
+        sideB.update { it.copy(notice = null) }
+    }
+
+    fun undoSideB() {
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        sideB.update { current ->
+            val undo = current.undo ?: return@update current
+            current.copy(
+                plan = undo.plan,
+                keptKeys = undo.keptKeys,
+                manualKeys = undo.manualKeys,
+                excludedRecordings = undo.excludedRecordings,
+                undo = null,
+                notice = null,
+                expandedWhyKey = null,
+                enriching = false,
+                refreshing = false,
+                revision = current.revision + 1,
+            )
+        }
+    }
+
+    fun refreshSideBRemaining() {
+        val current = sideB.value
+        val plan = current.plan ?: return
+        if (current.refreshing) return
+        val expectedRevision = current.revision
+        val expectedOpener = current.opener
+        val expectedCloser = current.closer
+        val saved = listening.value
+        val playbackNow = engine.state.value
+        val sameQueue = playbackNow.queue.map(::recTrackKey) == plan.tracks.map(::recTrackKey)
+        val locked = HashSet<Int>()
+        plan.intermediates.forEachIndexed { idx, track ->
+            val recKey = DiscoveryRotation.recording(track)
+            val alreadyPlayedOrPlaying = sameQueue && (idx + 1) <= playbackNow.index
+            if (recKey in current.keptKeys || recKey in current.manualKeys || alreadyPlayedOrPlaying) {
+                locked += idx
+            }
+        }
+        val undoSnapshot = SideBUndo(plan, current.keptKeys, current.manualKeys, current.excludedRecordings)
+        val candidatesSnapshot = sideBCandidates
+        val snapSnapshot = sideBSnapshot
+        val nowSnapshot = sideBNowMs
+        val genresSnapshot = sideBArtistGenres
+        val graphSnapshot = sideBGraphEdges
+        val similarSnapshot = sideBSimilarEdges
+        val excludedSnapshot = current.excludedRecordings
+
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        sideB.update {
+            if (it.revision != expectedRevision) it else it.copy(refreshing = true, enriching = false, notice = null)
+        }
+        sideBRefreshJob = viewModelScope.launch {
+            val refreshed = withContext(Dispatchers.Default) {
+                SideBPlanner.refreshRemaining(
+                    plan = plan,
+                    lockedIntermediateIndices = locked,
+                    candidates = candidatesSnapshot,
+                    listening = saved,
+                    snapshot = snapSnapshot,
+                    nowMs = nowSnapshot,
+                    artistGenres = genresSnapshot,
+                    graphEdges = graphSnapshot,
+                    similarArtistEdges = similarSnapshot,
+                    excludedRecordings = excludedSnapshot,
+                )
+            }
+            ensureActive()
+            val latestPlayback = engine.state.value
+            val playbackAdvanced = latestPlayback.queueGeneration != playbackNow.queueGeneration || sameQueue && (
+                latestPlayback.queue.map(::recTrackKey) != plan.tracks.map(::recTrackKey) ||
+                    latestPlayback.index != playbackNow.index
+                )
+            sideB.update { latest ->
+                // Discard stale results if the user edited, swapped, closed, changed destination, or the active Side B queue changed mid-refresh.
+                if (playbackAdvanced || latest.revision != expectedRevision || latest.opener != expectedOpener || latest.closer != expectedCloser) {
+                    if (latest.revision == expectedRevision && playbackAdvanced) latest.copy(refreshing = false) else latest
+                } else if (refreshed == plan) {
+                    latest.copy(refreshing = false, notice = "No newer matching tracks available right now.")
+                } else {
+                    latest.copy(
+                        plan = refreshed,
+                        undo = undoSnapshot,
+                        refreshing = false,
+                        expandedWhyKey = null,
+                        notice = "Refreshed unlocked songs.",
+                        revision = latest.revision + 1,
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveSideBPlaylist(requestedName: String) {
+        val plan = sideB.value.plan ?: return
+        val base = requestedName.trim().ifBlank { plan.defaultPlaylistName() }
+        var savedName = ""
+        change(
+            edit = { current ->
+                savedName = current.uniquePlaylistName(base)
+                current.saveQueueAsPlaylist(savedName, plan.tracks)
+            },
+            onSaved = {
+                if (savedName.isNotEmpty()) message.value = "Saved \"$savedName\"."
+            },
+        )
+    }
+
+    fun playSideB() {
+        val plan = sideB.value.plan ?: return
+        if (plan.tracks.isEmpty()) return
+        val name = plan.defaultPlaylistName()
+        autoplayJob?.cancel()
+        engine.playQueue(Playlist(name, plan.tracks), plan.tracks.first(), 0, QueueMode.SideB)
+        closeSideB()
+    }
+
     private var searchQueueJob: Job? = null
 
     /** Plays a search result with a queue of related songs, not other versions of the same song. */
@@ -1764,36 +2371,63 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
             }
             val nowMs = System.currentTimeMillis()
-            val events = if (listening.value.pauseHistory) emptyList() else withContext(Dispatchers.IO) {
-                runCatching {
+            val currentListening = listening.value
+            val (events, rotation, artistGenres) = withContext(Dispatchers.IO) {
+                val loadedEvents = if (currentListening.pauseHistory) emptyList() else runCatching {
                     historyStore.recentHistoryForRanking(skipSinceMs = nowMs - RecommendationEngine.WEEK_MS)
                 }.getOrDefault(emptyList())
+                val loadedRotation = if (currentListening.pauseHistory) RotationHistory() else runCatching {
+                    recommendationStore.load().rotation
+                }.getOrDefault(RotationHistory())
+                Triple(loadedEvents, loadedRotation, graphCache.allFreshGenres())
             }
             val recentEvents = SessionPicks.settled(events, pendingPlay)
-            val artistGenres = withContext(Dispatchers.IO) { graphCache.allFreshGenres() }
             val stats = allStats.value
-            val ranked = RecommendationEngine.rank(
-                candidates = combined,
-                listening = listening.value,
-                topArtists = stats.topArtists,
-                topTracks = stats.topTracks,
-                forgotten = stats.forgotten,
-                recentEvents = recentEvents,
-                nowMs = nowMs,
-                limit = 24,
-                maxPerArtist = 2,
-            ).let { list ->
-                if (artistGenres.isEmpty()) list else {
-                    // Tag-verified mood ordering: push conflicting genres below neutral/matching songs.
-                    list.mapIndexed { idx, track ->
-                        val pk = RecommendationEngine.primaryArtistKey(track.artist.name)
-                        val alignment = mood.genreAlignment(artistGenres[pk].orEmpty())
-                        Triple(track, alignment, idx)
-                    }.sortedWith(
-                        compareByDescending<Triple<Track, Double, Int>> { it.second >= 0.0 }
-                            .thenByDescending { it.second }
-                            .thenBy { it.third }
-                    ).map { it.first }
+            val paused = currentListening.pauseHistory
+            val qSkipRate = recommendationQuality.value.overall.let { if (!paused && it.plays >= 6) it.skipRate else 0.0 }
+            val bandit = if (paused) BanditState() else banditState
+            val ranked = withContext(Dispatchers.Default) {
+                val candidates = combined.map { track ->
+                    val pk = RecommendationEngine.primaryArtistKey(track.artist.name)
+                    val alignment = mood.genreAlignment(artistGenres[pk].orEmpty())
+                    GraphCandidate(
+                        track = track,
+                        source = RecommendationSource.SearchFallback,
+                        edgeWeight = (0.5 + alignment * 0.35).coerceIn(0.05, 1.0),
+                        seedLabel = mood.label,
+                    )
+                }
+                CalibratedReranker.rank(
+                    candidates = candidates,
+                    listening = if (paused) Listening(pauseHistory = true, hiddenTrackKeys = currentListening.hiddenTrackKeys,
+                        hiddenArtists = currentListening.hiddenArtists) else currentListening,
+                    artistGenres = artistGenres,
+                    banditState = bandit,
+                    topArtists = if (paused) emptyList() else stats.topArtists,
+                    topTracks = if (paused) emptyList() else stats.topTracks,
+                    forgotten = if (paused) emptyList() else stats.forgotten,
+                    recentEvents = recentEvents,
+                    nowMs = nowMs,
+                    limit = 24,
+                    maxPerArtist = 2,
+                    lambdaCal = 0.0,
+                    seed = nowMs / (15L * 60L * 1000L) + mood.ordinal,
+                    rotation = rotation,
+                    adventure = currentListening.adventure,
+                    qualitySkipRate = qSkipRate,
+                ).map { it.track }.let { list ->
+                    if (artistGenres.isEmpty()) list else {
+                        // Tag-verified mood ordering: push conflicting genres below neutral/matching songs.
+                        list.mapIndexed { idx, track ->
+                            val pk = RecommendationEngine.primaryArtistKey(track.artist.name)
+                            val alignment = mood.genreAlignment(artistGenres[pk].orEmpty())
+                            Triple(track, alignment, idx)
+                        }.sortedWith(
+                            compareByDescending<Triple<Track, Double, Int>> { it.second >= 0.0 }
+                                .thenByDescending { it.second }
+                                .thenBy { it.third }
+                        ).map { it.first }
+                    }
                 }
             }
             val notice = loaded.mapNotNull { it.notice }.distinct().joinToString(" ")
@@ -2090,6 +2724,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     nowMs = nowMs,
                     currentHour = currentHour,
                 )
+                val qSkipRate = recommendationQuality.value.overall.let { if (it.plays >= 6) it.skipRate else 0.0 }
                 val ranked = CalibratedReranker.rank(
                     candidates = candidatePool,
                     listening = currentListening,
@@ -2106,6 +2741,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     limit = 16,
                     maxPerArtist = 2,
                     seed = nowMs / (15L * 60L * 1000L),
+                    adventure = currentListening.adventure,
+                    qualitySkipRate = qSkipRate,
                 )
                 val arms = ranked.associate { rec ->
                     val pk = RecommendationEngine.primaryArtistKey(rec.track.artist.name)
@@ -2302,6 +2939,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (updated.pauseHistory != previous.pauseHistory) {
             rotationGeneration++
             applicationState.pauseHistory.value = updated.pauseHistory
+            if (sideB.value.open) closeSideB()
+            moodJob?.cancel()
+            moodFeed.value = Feed()
             warmGraphJob?.cancel()
             autoplayJob?.cancel()
             autoplay.reset()
@@ -2311,7 +2951,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }
             refreshMixes()
         }
-        if (updated.discoveryQuery() != previous.discoveryQuery() || updated.pauseHistory != previous.pauseHistory) {
+        if (updated.discoveryQuery() != previous.discoveryQuery() ||
+            updated.pauseHistory != previous.pauseHistory ||
+            updated.adventure != previous.adventure ||
+            updated.preferredLanguages != previous.preferredLanguages ||
+            updated.preferredGenres != previous.preferredGenres
+        ) {
+            moodCache.clear()
             refreshPicks()
         }
         if (updated.adventure != previous.adventure ||
@@ -2429,7 +3075,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     init {
         checkUpdates(automatic = true)
         viewModelScope.launch {
-            engine.state.map { if (it.videoMode) it.current else null }
+            engine.state.map { if (it.videoMode && it.queueMode != QueueMode.Offline) it.current else null }
                 .distinctUntilChanged()
                 .collect { videoDeck.select(it) }
         }
@@ -2567,7 +3213,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         }
                         is PlayAction.NotifyNowPlaying -> {
                             val token = activeScrobbleToken
-                            if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
+                            if (state.queueMode != QueueMode.Offline && !token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
                                 viewModelScope.launch(Dispatchers.IO) {
                                     if (listening.value.canScrobble()) listenBrainz.submitNowPlaying(token, action.track)
                                 }
@@ -2575,7 +3221,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         }
                         is PlayAction.NotifyScrobble -> {
                             val token = activeScrobbleToken
-                            if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
+                            if (state.queueMode != QueueMode.Offline && !token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
                                 viewModelScope.launch(Dispatchers.IO) {
                                     if (listening.value.canScrobble()) listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
                                 }
@@ -2584,7 +3230,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         is PlayAction.TrackCompleted -> {
                             handleRecommendationOutcome(action.track, ListenOutcome.Substantial, false)
                             completedSincePicksRefresh++
-                            if (RecommendationEngine.needsTasteRefresh(picksRefreshedAtMs, System.currentTimeMillis(), completedSincePicksRefresh)) {
+                            if (state.queueMode != QueueMode.Offline &&
+                                RecommendationEngine.needsTasteRefresh(picksRefreshedAtMs, System.currentTimeMillis(), completedSincePicksRefresh)) {
                                 refreshPicks()
                             }
                         }
@@ -2623,6 +3270,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch {
             engine.state.collect { state ->
                 if (!profileReady.value || !state.playing || state.buffering || state.error != null) return@collect
+                if (state.queueMode != QueueMode.Standard) return@collect
                 if (listening.value.pauseHistory && state.current?.provider != youtube.name) return@collect
                 val req = autoplay.maybeRequest(state, listening.value) ?: return@collect
                 autoplayJob?.cancel()
@@ -2643,10 +3291,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         val hour = currentHour()
                         val nowMs = System.currentTimeMillis()
                         val pending = pendingPlay
-                        val rankerState = if (listenNow.pauseHistory) RecommendationTasteState()
-                            else withContext(Dispatchers.IO) { recommendationStore.load() }
+                        val (rankerState, artistGenres) = if (listenNow.pauseHistory) {
+                            RecommendationTasteState() to emptyMap()
+                        } else withContext(Dispatchers.IO) {
+                            recommendationStore.load() to graphCache.allFreshGenres()
+                        }
                         val snapshot = withContext(Dispatchers.Default) {
-                            tasteSnapshotFor(listenNow, SessionPicks.settled(recentEvents, pending), nowMs, hour)
+                            tasteSnapshotFor(listenNow, SessionPicks.settled(recentEvents, pending), nowMs, hour, artistGenres)
                                 .copy(rotation = rankerState.rotation)
                         }
                         if (!autoplay.isCurrent(req, engine.state.value)) return@launch
@@ -2661,7 +3312,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 val start = android.os.SystemClock.elapsedRealtime()
                                 val result = withContext(Dispatchers.Default) {
                                     selectRadioPage(seed, current.queue, listenNow, snapshot, recent, excluded, cached,
-                                        token, isCurrent = { isActive && engine.state.value.queue == current.queue }) { next ->
+                                        token, isCurrent = { isActive && req.matches(engine.state.value) }) { next ->
                                         val remaining = 8_000L - (android.os.SystemClock.elapsedRealtime() - start)
                                         try {
                                             withTimeoutOrNull(minOf(remaining, 6_000L)) { youtube.radio(seed, next) }
@@ -2684,6 +3335,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 } else emptyList()
                             }
                         }
+                        if (!autoplay.isCurrent(req, engine.state.value)) return@launch
                         lastTasteSnapshot = snapshot
                         val vibeRequest = SectionRequest(
                             kind = SmartSection.ContinueTheVibe,
@@ -2753,7 +3405,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private fun observeNowPlaying() {
         viewModelScope.launch {
             engine.state
-                .map { it.current?.let { track -> track.provider + ":" + track.id } }
+                .map { it.current?.let { track -> recTrackKey(track) to it.queueMode } }
                 .distinctUntilChanged()
                 .collect {
                     lyricJob?.cancel()
@@ -2763,6 +3415,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     related.value = emptyList()
                     lyricsLoading.value = false
                     val track = engine.state.value.current ?: return@collect
+                    if (engine.state.value.queueMode == QueueMode.Offline) return@collect
                     val target = if (track.durationMs > 0) track else {
                         track.copy(durationMs = engine.state.value.duration)
                     }
@@ -2798,6 +3451,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun retryLyricsTranslation() {
+        forcedTranslationRetry = true
         lyricsTranslationAttempt.value++
     }
 
@@ -2823,11 +3477,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     return@collectLatest
                 }
                 val lineTexts = currentLyrics.lines.map { it.text }
+                val force = forcedTranslationRetry
+                forcedTranslationRetry = false
                 lyricsTranslation.value = null
                 lyricsTranslating.value = true
                 try {
                     val result = withContext(Dispatchers.IO) {
-                        lyricsTranslator.translate(lineTexts, language)
+                        lyricsTranslator.translate(lineTexts, language, force = force)
                     }
                     lyricsTranslation.value = result
                 } catch (cancel: CancellationException) {

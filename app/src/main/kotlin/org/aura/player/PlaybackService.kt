@@ -88,7 +88,7 @@ class PlaybackService : MediaLibraryService() {
         val resolving = ResolvingDataSource.Factory(direct) resolve@{ spec ->
             val uri = spec.uri
             when {
-                uri.scheme == "aura" && uri.host in setOf("youtube", "youtube-video") -> {
+                uri.scheme == "aura" && uri.host in setOf("youtube", "youtube-video", "offline") -> {
                     val id = uri.lastPathSegment.orEmpty()
                     val key = "${YouTubeProvider.NAME}:$id"
                     OfflineDownloads.existingAudio(filesDir.resolve("downloads"), key)?.let { file ->
@@ -98,6 +98,8 @@ class PlaybackService : MediaLibraryService() {
                         if (previous != null && spec.position != 0L) throw RenditionChanged()
                         return@resolve spec.withUri(Uri.fromFile(file))
                     }
+                    // A file can disappear after a successful scan or before a restored queue plays.
+                    if (uri.host == "offline") throw java.io.FileNotFoundException("Offline copy unavailable")
                     val stream = runBlocking(Dispatchers.IO) { youtube.resolveStream(id) }
                     if (stream == null) {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
@@ -260,7 +262,11 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
         }
+        var timing: PlaybackTiming? = null
         fun bind(deck: Deck) {
+            if (BuildConfig.DEBUG) {
+                timing = PlaybackTiming(player, localCopies, app::recordDiagnostic).also(player::addAnalyticsListener)
+            }
             player.addListener(listener)
             continuity = PlaybackContinuity(app, player, deck.buffer, serviceScope)
             resume = QueueResume(app, player)
@@ -268,6 +274,7 @@ class PlaybackService : MediaLibraryService() {
         }
         fade = Crossfade(app, serviceScope, { player }, { buildDeck(false) }, { deck ->
             player.removeListener(listener)
+            timing?.let(player::removeAnalyticsListener)
             continuity.close()
             resume.close()
             bluetooth.close()

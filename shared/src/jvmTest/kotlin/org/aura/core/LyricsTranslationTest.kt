@@ -257,22 +257,27 @@ class LyricsTranslationTest {
         }
 
         val calls = AtomicInteger()
+        val fallbackStarted = CompletableDeferred<Unit>()
         val partial = HttpClient(MockEngine { request ->
-            calls.incrementAndGet()
+            val call = calls.incrementAndGet()
             val q = formField(formBody(request), "q").orEmpty()
-            if (calls.get() == 1) {
+            if (call == 1) {
+                // Force a late success after a parallel request has put the primary on cooldown.
+                kotlinx.coroutines.withTimeout(5_000) { fallbackStarted.await() }
                 respond(googleResponse(translatedPayload(q), "en"), HttpStatusCode.OK, jsonHeaders())
             } else {
+                if (request.url.host == "clients5.google.com") fallbackStarted.complete(Unit)
                 respond("", HttpStatusCode.ServiceUnavailable)
             }
         }) { install(HttpTimeout) }
         try {
             val lines = (1..50).map { "Line $it " + "x".repeat(100) }
+            // Batch 2 gets 503 on primary, fails over once to clients5 (also 503), and returns RateLimited.
             assertEquals(
-                LyricsTranslationResult.Unavailable,
+                LyricsTranslationResult.RateLimited,
                 LyricsTranslator(partial).translate(lines, "hi"),
             )
-            assertEquals(2, calls.get())
+            assertEquals(3, calls.get())
         } finally {
             partial.close()
         }
@@ -374,7 +379,163 @@ class LyricsTranslationTest {
             assertEquals(LyricsTranslationResult.Unavailable, translator.translate(listOf("a".repeat(3501)), "hi"))
             assertEquals(0, calls.get())
             assertEquals(LyricsTranslationResult.Unavailable, translator.translate(List(40) { "Line $it" }, "hi"))
-            assertEquals(1, calls.get())
+            // At most primary + one multi-q batch request; never 40 single-line calls.
+            assertEquals(2, calls.get())
+        } finally { client.close() }
+    }
+
+    @Test fun providerRefusalsBlockAlternateRoutesAndRespectRetryAfter() = runBlocking<Unit> {
+        for (status in listOf(HttpStatusCode.Forbidden, HttpStatusCode.TooManyRequests)) {
+            var nowMs = 0L
+            val hosts = mutableListOf<String>()
+            val client = HttpClient(MockEngine { request ->
+                hosts += request.url.host
+                respond("", status, headersOf(HttpHeaders.RetryAfter, "120"))
+            }) { install(HttpTimeout) }
+            try {
+                val translator = LyricsTranslator(client, now = { nowMs })
+                assertEquals(LyricsTranslationResult.RateLimited, translator.translate(listOf("A", "B"), "es"))
+                nowMs += 90_000L
+                assertEquals(LyricsTranslationResult.RateLimited, translator.translate(listOf("A", "B"), "es", force = true))
+                assertEquals(listOf("translate.googleapis.com"), hosts)
+            } finally { client.close() }
+        }
+    }
+
+    @Test fun failsOverToMultiQEndpointOnServerFailureAndBacksOffUntilRetry() = runBlocking<Unit> {
+        var nowMs = 10_000L
+        val primaryCalls = AtomicInteger()
+        val fallbackCalls = AtomicInteger()
+        var failFallback = false
+        val client = HttpClient(MockEngine { request ->
+            when {
+                request.url.host == "clients5.google.com" -> {
+                    fallbackCalls.incrementAndGet()
+                    if (failFallback) respond("", HttpStatusCode.ServiceUnavailable)
+                    else {
+                        val qs = formBody(request).split('&')
+                            .filter { it.startsWith("q=") }
+                            .map { URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
+                        val body = buildJsonArray {
+                            qs.forEach { q ->
+                                add(buildJsonArray {
+                                    add(JsonPrimitive("tr:$q"))
+                                    add(JsonPrimitive("en"))
+                                })
+                            }
+                        }.toString()
+                        respond(body, HttpStatusCode.OK, jsonHeaders())
+                    }
+                }
+                else -> {
+                    primaryCalls.incrementAndGet()
+                    respond("", HttpStatusCode.ServiceUnavailable)
+                }
+            }
+        }) { install(HttpTimeout) }
+        try {
+            val translator = LyricsTranslator(client, now = { nowMs })
+            val first = assertIs<LyricsTranslationResult.Translated>(
+                translator.translate(listOf("One", "Two"), "es"),
+            )
+            assertEquals(listOf("tr:One", "tr:Two"), first.lines)
+            assertEquals(1, primaryCalls.get())
+            assertEquals(1, fallbackCalls.get())
+
+            // Both endpoints refuse -> RateLimited, and subsequent call skips network during backoff.
+            failFallback = true
+            assertEquals(LyricsTranslationResult.RateLimited, translator.translate(listOf("Three", "Four"), "es"))
+            assertEquals(1, primaryCalls.get())
+            assertEquals(2, fallbackCalls.get())
+            assertEquals(LyricsTranslationResult.RateLimited, translator.translate(listOf("Three", "Four"), "es"))
+            assertEquals(1, primaryCalls.get())
+            assertEquals(2, fallbackCalls.get())
+
+            // Explicit retry wakes resting endpoints.
+            failFallback = false
+            val retried = assertIs<LyricsTranslationResult.Translated>(
+                translator.translate(listOf("Three", "Four"), "es", force = true),
+            )
+            assertEquals(listOf("tr:Three", "tr:Four"), retried.lines)
+            assertEquals(2, primaryCalls.get())
+            assertEquals(3, fallbackCalls.get())
+        } finally { client.close() }
+    }
+
+    @Test fun retriesLargeBatchWithMultiQEndpointWhenMarkersAreLost() = runBlocking<Unit> {
+        val primaryCalls = AtomicInteger()
+        val fallbackCalls = AtomicInteger()
+        val client = HttpClient(MockEngine { request ->
+            if (request.url.host == "clients5.google.com") {
+                fallbackCalls.incrementAndGet()
+                val qs = formBody(request).split('&')
+                    .filter { it.startsWith("q=") }
+                    .map { URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
+                val body = buildJsonArray {
+                    qs.forEach { q ->
+                        add(buildJsonArray {
+                            add(JsonPrimitive("es:$q"))
+                            add(JsonPrimitive("en"))
+                        })
+                    }
+                }.toString()
+                respond(body, HttpStatusCode.OK, jsonHeaders())
+            } else {
+                primaryCalls.incrementAndGet()
+                respond(googleResponse("markers vanished", "en"), HttpStatusCode.OK, jsonHeaders())
+            }
+        }) { install(HttpTimeout) }
+        try {
+            val lines = List(20) { "Line $it" }
+            val result = assertIs<LyricsTranslationResult.Translated>(
+                LyricsTranslator(client).translate(lines, "es"),
+            )
+            assertEquals(lines.map { "es:$it" }, result.lines)
+            assertEquals(1, primaryCalls.get())
+            assertEquals(1, fallbackCalls.get())
+        } finally { client.close() }
+    }
+
+    @Test fun retriesLatinScriptRomanizedLyricsViaInputToolsOnlyWhenBetter() = runBlocking<Unit> {
+        var inputToolsCalls = 0
+        val client = HttpClient(MockEngine { request ->
+            val form = formBody(request)
+            when {
+                request.url.host == "inputtools.google.com" -> {
+                    inputToolsCalls++
+                    val text = formField(form, "text").orEmpty()
+                    val marker = "\uE0000001\uE001"
+                    val native = if (marker in text) "तेरा होने लगा हूँ\n$marker\nदिल धड़कने लगा" else "तेरा होने लगा हूँ"
+                    val body = buildJsonArray {
+                        add(JsonPrimitive("SUCCESS"))
+                        add(buildJsonArray {
+                            add(buildJsonArray {
+                                add(JsonPrimitive(text))
+                                add(buildJsonArray { add(JsonPrimitive(native)) })
+                            })
+                        })
+                    }.toString()
+                    respond(body, HttpStatusCode.OK, jsonHeaders())
+                }
+                else -> {
+                    val q = formField(form, "q").orEmpty()
+                    if (q.any { it in '\u0900'..'\u097F' }) {
+                        val marker = "\uE0000001\uE001"
+                        respond(googleResponse("I am becoming yours\n$marker\nMy heart started beating", "hi"), HttpStatusCode.OK, jsonHeaders())
+                    } else {
+                        // Simulate Latin-script Hinglish surviving untouched.
+                        respond(googleResponse(q, "hi"), HttpStatusCode.OK, jsonHeaders())
+                    }
+                }
+            }
+        }) { install(HttpTimeout) }
+        try {
+            val result = assertIs<LyricsTranslationResult.Translated>(
+                LyricsTranslator(client).translate(listOf("tera hone laga hoon", "dil dhadakne laga"), "en"),
+            )
+            assertEquals(1, inputToolsCalls)
+            assertEquals(listOf("I am becoming yours", "My heart started beating"), result.lines)
+            assertEquals("hi", result.sourceLanguage)
         } finally { client.close() }
     }
 }

@@ -11,6 +11,7 @@ data class SavedQueue(
     val tracks: List<Track>,
     val order: List<Int>,
     val revision: String = UUID.randomUUID().toString(),
+    val mode: QueueMode = QueueMode.Standard,
 )
 
 @Serializable
@@ -27,7 +28,7 @@ fun SavedQueue.restorable(point: QueueCursor, usable: (Int) -> Boolean): Pair<Sa
     val sequence = if (point.shuffle) order else tracks.indices.toList()
     val target = sequence.drop(sequence.indexOf(point.index)).firstOrNull { mapped[it] >= 0 }
         ?: sequence.last { mapped[it] >= 0 }
-    val saved = SavedQueue(indices.map(tracks::get), order.map { mapped[it] }.filter { it >= 0 })
+    val saved = SavedQueue(indices.map(tracks::get), order.map { mapped[it] }.filter { it >= 0 }, mode = mode)
     return saved to point.copy(revision = saved.revision, index = mapped[target],
         positionMs = if (target == point.index) point.positionMs else 0L)
 }

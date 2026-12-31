@@ -114,4 +114,108 @@ class LyricsTest {
         }
         Unit
     }
+
+    @Test fun parsesEnhancedWordTimingAndPreservesUnicodeAndRtl() {
+        val lrc = """
+            [00:10.00]<00:10.00>Quiet <00:10.50>lanterns, <00:11.10>bright!
+            [00:14.00]<00:14.00>مرحبا <00:14.60>بالليل
+            [00:18.00]<00:18.00>धीमी <00:18.55>धुन
+        """.trimIndent()
+        val lines = LrcParser.parse(lrc)
+        assertEquals(3, lines.size)
+        val first = lines[0]
+        assertEquals("Quiet lanterns, bright!", first.text)
+        assertEquals(3, first.words.size)
+        assertEquals(0, first.reachedCharOffset(9_999L))
+        assertEquals("Quiet", first.text.substring(0, first.reachedCharOffset(10_200L)))
+        assertEquals("Quiet lanterns,", first.text.substring(0, first.reachedCharOffset(10_700L)))
+        assertEquals("Quiet lanterns, bright!", first.text.substring(0, first.reachedCharOffset(11_500L)))
+        assertEquals("مرحبا بالليل", lines[1].text)
+        assertEquals(2, lines[1].words.size)
+        assertEquals("धीमी धुन", lines[2].text)
+        assertEquals(2, lines[2].words.size)
+    }
+
+    @Test fun malformedWordTimingsFallBackCleanlyToLineSync() {
+        val lrc = """
+            [00:10.00]<00:11.00>Back <00:10.20>order
+            [00:15.00]<00:12.00>Too <00:15.50>early
+            [00:20.00]<00:20.00>Clean <00:20.40>line
+            [00:25.00][00:40.00]<00:25.00>Repeated <00:25.50>line
+        """.trimIndent()
+        val lines = LrcParser.parse(lrc)
+        assertEquals(5, lines.size)
+        assertEquals("Back order", lines[0].text)
+        assertTrue(lines[0].words.isEmpty(), "Descending word timestamps must fall back to line sync")
+        assertEquals("Too early", lines[1].text)
+        assertTrue(lines[1].words.isEmpty(), "Word timestamp earlier than line must fall back")
+        assertEquals(2, lines[2].words.size)
+        assertEquals("Repeated line", lines[3].text)
+        assertTrue(lines[3].words.isEmpty(), "Multi-stamp repeated line must not reuse one word clock")
+        assertEquals("Repeated line", lines[4].text)
+        assertTrue(lines[4].words.isEmpty())
+    }
+
+    @Test fun diskCacheReadsLegacyJsonWithoutWordsField() {
+        val dir = Files.createTempDirectory("orphic-lyrics-legacy").toFile()
+        val file = dir.resolve("lyrics_cache.json")
+        try {
+            file.writeText("""{"YouTube:old":{"lines":[{"timeMs":1000,"text":"Legacy line"}],"synced":true,"plain":"Legacy line"}}""")
+            val cached = assertNotNull(LyricsDiskCache(file).get("YouTube:old"))
+            assertTrue(cached.synced)
+            assertEquals("Legacy line", cached.lines.single().text)
+            assertTrue(cached.lines.single().words.isEmpty())
+        } finally {
+            file.delete()
+            dir.delete()
+        }
+    }
+
+    @Test fun fetchesRealWordTimingsFromLyricsPlusSyllabusAndRejectsMalformed() = runBlocking {
+        val engine = MockEngine { request ->
+            if (request.url.host.contains("lrclib")) {
+                respond("[]", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+            } else {
+                respond(
+                    """{
+                      "lyrics": [
+                        {
+                          "time": 1000,
+                          "text": "Silver rain",
+                          "syllabus": [
+                            {"time": 1000, "duration": 400, "text": "Silver "},
+                            {"time": 1400, "duration": 500, "text": "rain"}
+                          ]
+                        },
+                        {
+                          "time": 3000,
+                          "text": "Broken order",
+                          "syllabus": [
+                            {"time": 3500, "duration": 300, "text": "Broken "},
+                            {"time": 3100, "duration": 300, "text": "order"}
+                          ]
+                        }
+                      ]
+                    }""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, "application/json"),
+                )
+            }
+        }
+        val client = HttpClient(engine) { install(HttpTimeout) }
+        try {
+            val track = Track("lp1", "YouTube", "Original Song", Artist("Synthetic Artist"),
+                durationMs = 60_000L, availability = Availability.Stream)
+            val result = assertNotNull(LyricsClient(client, { 0L }).forTrack(track))
+            assertTrue(result.synced)
+            assertTrue(result.hasWordTiming)
+            assertEquals(2, result.lines[0].words.size)
+            assertEquals("Silver", result.lines[0].text.substring(0, result.lines[0].reachedCharOffset(1_200L)))
+            assertEquals("Silver rain", result.lines[0].text.substring(0, result.lines[0].reachedCharOffset(1_500L)))
+            assertTrue(result.lines[1].words.isEmpty(), "Malformed syllabus must fall back cleanly to line sync")
+        } finally {
+            client.close()
+        }
+        Unit
+    }
 }
