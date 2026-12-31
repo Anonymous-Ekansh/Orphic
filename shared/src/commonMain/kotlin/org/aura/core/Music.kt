@@ -82,7 +82,7 @@ fun List<Track>.page(query: String, offset: Int, limit: Int = 24): Page {
 data class PlayQueue(val items: List<Track>, val startIndex: Int)
 
 fun Track.isPlayableWith(providers: Map<String, MusicProvider>): Boolean =
-    availability != Availability.MetadataOnly &&
+    (availability != Availability.MetadataOnly || provider == "Spotify") &&
         Capability.Playback in (providers[provider]?.capabilities ?: emptySet())
 
 /** Queue building never resolves streams. Resolution happens on demand for the exact track. */
@@ -124,10 +124,16 @@ data class AudioSignal(
     val localCopy: Boolean = false,
     val outputDevice: String? = null,
     val bitPerfect: Boolean = false,
+    val bitDepth: Int? = null,
+    val floatPcm: Boolean = false,
+    val eqActive: Boolean = false,
 ) {
-    val qualityClass: String get() = when (mimeType?.substringBefore(';')?.lowercase()) {
-        "audio/flac", "audio/x-flac", "audio/alac" -> "Lossless source"
-        "audio/raw" -> "PCM"
+    private val mime get() = mimeType?.substringBefore(';')?.lowercase()
+    val isLossless get() = mime in setOf("audio/flac", "audio/x-flac", "audio/alac", "audio/raw")
+    val isHiRes get() = isLossless && (bitDepth ?: 0) >= 24 && (sampleRateHz ?: 0) > 48_000
+    val qualityClass: String get() = when (mime) {
+        "audio/flac", "audio/x-flac", "audio/alac", "audio/raw" ->
+            if (isHiRes) "Hi-Res lossless source" else if (mime == "audio/raw") "PCM" else "Lossless source"
         "audio/opus", "audio/vorbis", "audio/mpeg", "audio/mp4a-latm", "audio/aac" -> "Lossy source"
         null -> "Waiting for decoder"
         else -> "Unknown"
@@ -149,6 +155,8 @@ data class AudioSignal(
             val v = it / 1000.0
             if (v % 1.0 == 0.0) "${v.toInt()} kHz" else "${((v * 10).toInt()) / 10.0} kHz"
         }
+        if (isLossless) return listOfNotNull(if (isHiRes) "HI-RES $label" else label,
+            bitDepth?.let { "$it-bit" }, khz ?: kbps).joinToString(" · ")
         return listOfNotNull(label, kbps ?: khz).joinToString(" · ")
     }
 }
@@ -234,10 +242,11 @@ fun Track.isDownloadedLocal(): Boolean = provider == "Device" && id.startsWith("
 
 /** Technical eligibility only. The user must separately confirm permission before starting a download. */
 fun Track.canDownloadOffline(source: MusicProvider): Boolean =
-    availability == Availability.Stream && provider == source.name && Capability.Download in source.capabilities
+    (availability == Availability.Stream || provider == "Spotify") &&
+        provider == source.name && Capability.Download in source.capabilities
 
-// Legacy Spotify library entries still carry Stream. Keep their IDs and order without offering playback.
-fun Track.hasPlaybackSource() = provider != "Spotify" && availability != Availability.MetadataOnly
+// Allow legacy saved Spotify library entries (previously stamped MetadataOnly) to resolve via YouTube.
+fun Track.hasPlaybackSource() = provider == "Spotify" || availability != Availability.MetadataOnly
 
 /** Parses total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-524287/3456789`). */
 fun parseContentRangeTotal(header: String?): Long {

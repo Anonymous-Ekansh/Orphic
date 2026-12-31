@@ -144,7 +144,7 @@ class SideBPlannerTest {
     @Test fun rejectsIdenticalAliasAndUnavailableEndpointsAndRespectsPauseHistory() {
         val opener = song("a1", "Artist A", "Song One")
         val alias = song("a2", "Artist A", "Song One (Official Video)")
-        val meta = song("sp1", "Artist B", "Song Two", provider = "Spotify", availability = Availability.MetadataOnly)
+        val meta = song("sp1", "Artist B", "Song Two", provider = "Catalogue", availability = Availability.MetadataOnly)
         val closer = song("c1", "Artist C", "Song Three")
 
         assertIs<SideBOutcome.Rejected>(SideBPlanner.plan(opener, opener, emptyList(), Listening()))

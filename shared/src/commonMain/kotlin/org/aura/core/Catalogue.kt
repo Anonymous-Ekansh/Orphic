@@ -71,7 +71,10 @@ class Catalogue(
             val batch = interleave(ordered.map { it.tracks }, query.trim())
             val collections = mixCollections(ordered.map { it.collections })
             val tracks = (prior?.tracks.orEmpty() + batch).distinctBy { it.provider to it.id }
-            val allCollections = dedupeCollections(prior?.collections.orEmpty() + collections)
+            val combined = dedupeCollections(prior?.collections.orEmpty() + collections)
+            val target = normalizeArtistName(query)
+            val allCollections = if (filter == SearchFilter.Artists && target.isNotEmpty())
+                combined.sortedByDescending { artistRank(it, target) } else combined
             val next = pages.mapNotNull { (name, page) -> page.next?.let { name to it } }.toMap()
             val notice = ordered.mapNotNull { it.notice }.distinct().joinToString(" ").ifBlank { null }
             return Feed(query, filter, null, tracks, allCollections, next, notice, loading, source)
@@ -154,19 +157,21 @@ class Catalogue(
         if (target.isEmpty()) return null
         val feed = load(name.trim(), filter = SearchFilter.Artists)
         val candidates = feed.collections.filter { it.kind == CollectionKind.Artist }
-        return candidates.maxByOrNull { item ->
-            val key = normalizeArtistName(item.title)
-            val matchRank = when {
-                key == target -> 4
-                key.startsWith(target) -> 2
-                key.contains(target) -> 1
-                else -> 0
-            }
-            val artRank = if (!item.artwork.isNullOrBlank()) 2 else 0
-            // Prefer Spotify metadata (clean square photos + top tracks) when tied.
-            val providerRank = if (item.provider == "Spotify") 1 else 0
-            matchRank * 10 + artRank + providerRank
-        }?.takeIf { normalizeArtistName(it.title).contains(target) || target.contains(normalizeArtistName(it.title)) }
+        return candidates.maxByOrNull { artistRank(it, target) }
+            ?.takeIf { normalizeArtistName(it.title).contains(target) || target.contains(normalizeArtistName(it.title)) }
+    }
+
+    private fun artistRank(item: MusicCollection, target: String): Int {
+        val key = normalizeArtistName(item.title)
+        val match = when {
+            key == target -> 4
+            key.startsWith(target) -> 3
+            key.contains(target) -> 2
+            else -> 0
+        }
+        val playable = providers.any { it.name == item.provider && Capability.Playback in it.capabilities }
+        return match * 10 + (if (playable) 4 else 0) + (if (item.artwork.isNullOrBlank()) 0 else 2) +
+            (if (item.provider == "Spotify") 1 else 0)
     }
 
     /** Finds an album collection whose title and credited artist match the given track album. */
@@ -211,7 +216,7 @@ class Catalogue(
 
     /**
      * Deduplicates artist cards across providers (so "Arijit Singh" appears once instead of twice),
-     * preferring entries with artwork while keeping non-artist collections keyed by provider + URL.
+     * preferring playable providers, then artwork while keeping non-artist collections keyed by provider + URL.
      */
     internal fun dedupeCollections(items: List<MusicCollection>): List<MusicCollection> {
         val byProviderUrl = items.distinctBy { it.provider to it.url }
@@ -229,10 +234,7 @@ class Catalogue(
                 result += item
             } else {
                 val existing = result[existingIdx]
-                val betterArt = existing.artwork.isNullOrBlank() && !item.artwork.isNullOrBlank()
-                val sameArtPreferSpotify = (existing.artwork.isNullOrBlank() == item.artwork.isNullOrBlank()) &&
-                    existing.provider != "Spotify" && item.provider == "Spotify"
-                if (betterArt || sameArtPreferSpotify) {
+                if (artistRank(item, key) > artistRank(existing, key)) {
                     result[existingIdx] = item
                 }
             }

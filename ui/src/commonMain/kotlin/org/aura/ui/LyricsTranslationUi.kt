@@ -23,6 +23,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.aura.core.LyricsTranslationLanguages
 import org.aura.core.LyricsTranslationResult
+import org.aura.core.TranslationOptions
+import org.aura.core.TranslationProvider
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 
 internal fun lyricsTranslationLanguageLabel(code: String?): String =
     if (code == null) "Off" else LyricsTranslationLanguages.label(code)
@@ -39,6 +43,7 @@ internal fun lyricsTranslationStatus(
         "Lyrics are already in " +
             (LyricsTranslationLanguages.find(translation.language)?.name ?: translation.language) + "."
     translation is LyricsTranslationResult.RateLimited -> "Translation is paused briefly after a rate limit. Tap Retry shortly."
+    translation is LyricsTranslationResult.ProviderError -> translation.message
     translation is LyricsTranslationResult.Unavailable -> "Translation unavailable. Check your connection."
     else -> null
 }
@@ -124,20 +129,34 @@ internal fun LyricsTranslateChip(
 internal fun LyricsLanguageSheet(
     current: String?,
     defaultLanguage: String,
-    onSelect: (String?) -> Unit,
+    options: TranslationOptions,
+    onSelect: (String?, TranslationOptions, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val p = O
     var query by remember { mutableStateOf("") }
+    var provider by remember { mutableStateOf(options.provider) }
+    var source by remember { mutableStateOf(options.source) }
+    var choosingSource by remember { mutableStateOf(false) }
+    var token by remember { mutableStateOf("") }
+    val deepL = provider == TranslationProvider.DeepL
+    val ready = !deepL || options.hasKey || token.isNotBlank()
     var pending by remember { mutableStateOf<String?>(null) }
-    pending?.let { code ->
+    if (pending == "") {
+        AlertDialog(onDismissRequest = { pending = null },
+            title = { Text("DeepL key needed") },
+            text = { Text("Enter a DeepL API Free key first, or choose Google to translate without a key.") },
+            confirmButton = { TextButton({ pending = null }) { Text("OK") } })
+    }
+    pending?.takeIf { it.isNotBlank() }?.let { code ->
         AlertDialog(
             onDismissRequest = { pending = null },
             title = { Heading("Translate into " + LyricsTranslationLanguages.label(code) + "?", 21) },
-            text = { Text("When you view lyrics, including inline lyrics, Orphic sends the words and target language to Google Translate. For romanized lyrics, Google Input Tools may also receive the text and language. Translations are cached on this device. Choose Original only to stop.") },
+            text = { Text(if (deepL) "When you view lyrics, DeepL receives the lyrics, language selection and your API key. Translations are cached locally. No automatic fallback to Google. Original only removes the saved key."
+                else "When you view lyrics, including inline lyrics, Orphic sends the words and target language to Google Translate. For romanized lyrics, Google Input Tools may also receive the text and language. Translations are cached on this device. Choose Original only to stop.") },
             containerColor = p.sheetBg,
             dismissButton = { TextButton({ pending = null }) { Text("Cancel") } },
-            confirmButton = { TextButton({ pending = null; onSelect(code); onDismiss() }) { Text("Allow translation") } },
+            confirmButton = { TextButton({ pending = null; onSelect(code, TranslationOptions(provider, source), token.trim()); onDismiss() }) { Text("Allow translation") } },
         )
     }
     val languages = remember(defaultLanguage) {
@@ -174,11 +193,34 @@ internal fun LyricsLanguageSheet(
             Column(Modifier.fillMaxWidth().padding(horizontal = Gut).padding(bottom = 26.dp)) {
                 Heading("Translate lyrics", 22, Modifier.padding(top = 10.dp, bottom = 4.dp))
                 Text(
-                    "Online translation uses Google Translate. Saved translations work offline.",
+                    if (choosingSource) "Choose the original language. This applies to all songs until changed."
+                    else if (deepL) "Choose a target language. DeepL needs your API Free key."
+                    else "Choose a target language. Google needs no key.",
                     color = p.sub,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TranslationProvider.entries.forEach { option ->
+                        FilterChip(selected = provider == option, onClick = { provider = option },
+                            label = { Text(option.name) })
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    TextButton(onClick = { choosingSource = !choosingSource; query = "" }) {
+                        Text(if (choosingSource) "Back" else "From " + if (source == "auto") "auto" else source)
+                    }
+                }
+                if (deepL && !choosingSource) {
+                    OutlinedTextField(
+                        value = token,
+                        onValueChange = { token = it.trim().take(256) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(if (options.hasKey) "Key saved · type to replace" else "DeepL API Free key") },
+                    )
+                }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it.take(60) },
@@ -203,11 +245,14 @@ internal fun LyricsLanguageSheet(
                 ) {
                     if (query.isBlank()) {
                         LanguageRow(
-                            title = "Original only",
-                            subtitle = "Turn translation off.",
-                            selected = current == null,
+                            title = if (choosingSource) "Auto-detect" else "Original only",
+                            subtitle = if (choosingSource) "Detect for each song." else "Turn off and forget any stored API key.",
+                            selected = if (choosingSource) source == "auto" else current == null,
                             pos = SegmentPos.First,
-                            onClick = { onSelect(null); onDismiss() },
+                            onClick = {
+                                if (choosingSource) { source = "auto"; choosingSource = false }
+                                else { onSelect(null, TranslationOptions(), ""); onDismiss() }
+                            },
                         )
                     }
                     filtered.forEachIndexed { index, language ->
@@ -220,9 +265,16 @@ internal fun LyricsLanguageSheet(
                         LanguageRow(
                             title = language.name,
                             subtitle = language.nativeName.takeIf { !it.equals(language.name, ignoreCase = true) },
-                            selected = current != null && language.code.equals(current, ignoreCase = true),
+                            selected = language.code.equals(if (choosingSource) source else current, ignoreCase = true),
                             pos = pos,
-                            onClick = { pending = language.code },
+                            onClick = {
+                                if (choosingSource) {
+                                    source = language.code
+                                    query = ""
+                                    choosingSource = false
+                                } else if (ready) pending = language.code
+                                else pending = ""
+                            },
                         )
                     }
                     if (filtered.isEmpty()) {

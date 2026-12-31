@@ -22,7 +22,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
-internal const val LYRICS_TRANSLATION_CACHE_VERSION = 2
+internal const val LYRICS_TRANSLATION_CACHE_VERSION = 3
+
+enum class TranslationProvider { Google, DeepL }
+
+/** Local choice only. No tokens in the UI model, library, backups or cache. */
+data class TranslationOptions(
+    val provider: TranslationProvider = TranslationProvider.Google,
+    val source: String = "auto",
+    val hasKey: Boolean = false,
+)
 
 data class LyricsTranslationLanguage(
     val code: String,
@@ -151,12 +160,13 @@ sealed interface LyricsTranslationResult {
 
     data class SameLanguage(val language: String) : LyricsTranslationResult
     data object PermissionRequired : LyricsTranslationResult
+    data class ProviderError(val message: String) : LyricsTranslationResult
     data object RateLimited : LyricsTranslationResult
     data object Unavailable : LyricsTranslationResult
 }
 
 /**
- * Translates lyric lines with keyless Google Translate endpoints.
+ * Translates lyric lines with explicit, isolated provider selection.
  *
  * Strategy:
  * - Primary: `translate.googleapis.com/translate_a/single` with private-use markers.
@@ -203,6 +213,7 @@ class LyricsTranslator(
         return true
     }
 
+    private val deepL by lazy { DeepLLyrics(client, now) }
     private val primaryEndpoint = Endpoint()
     private val fallbackEndpoint = Endpoint()
     private val memoryLock = Mutex()
@@ -214,7 +225,11 @@ class LyricsTranslator(
         lines: List<String>,
         targetLanguage: String,
         force: Boolean = false,
+        options: TranslationOptions = TranslationOptions(),
+        deepLKey: String? = null,
     ): LyricsTranslationResult {
+        if (options.source != "auto" && LyricsTranslationLanguages.find(options.source) == null)
+            return LyricsTranslationResult.Unavailable
         val target = targetLanguage.trim()
         if (!validTarget(target) || lines.isEmpty() || lines.size > 1500 ||
             lines.any { it.length > MAX_BATCH_CHARS || '\u0000' in it } ||
@@ -238,7 +253,7 @@ class LyricsTranslator(
             return LyricsTranslationResult.Translated(lines, "", target)
         }
 
-        val key = cacheKey(target, lines)
+        val key = cacheKey(options.provider.name + "/" + options.source + "/" + target, lines)
         if (force) {
             memoryLock.withLock { memory.remove(key) }
         } else {
@@ -262,6 +277,20 @@ class LyricsTranslator(
             }
         }
 
+        if (options.provider == TranslationProvider.DeepL) {
+            val response = withTimeoutOrNull(40_000L) {
+                deepL.translate(slots.map { it.text }, options.source, target, deepLKey)
+            } ?: return LyricsTranslationResult.Unavailable
+            if (response is LyricsTranslationResult.SameLanguage) {
+                store(before, key, CachedLyricsTranslation(sourceLanguage = response.language, targetLanguage = target, sameLanguage = true))
+                return response
+            }
+            if (response !is LyricsTranslationResult.Translated) return response
+            val aligned = lines.toMutableList()
+            slots.forEachIndexed { index, slot -> aligned[slot.lineIndex] = response.lines[index] }
+            store(before, key, CachedLyricsTranslation(sourceLanguage = response.sourceLanguage, targetLanguage = target, lines = aligned))
+            return response.copy(lines = aligned)
+        }
         val nowMs = now()
         if (blocked() || primaryEndpoint.isResting(nowMs) && fallbackEndpoint.isResting(nowMs)) {
             return LyricsTranslationResult.RateLimited
@@ -271,7 +300,7 @@ class LyricsTranslator(
         val complete = withTimeoutOrNull(30_000L) {
             val results = mutableListOf<BatchAnswer>()
             for (group in batches.chunked(MAX_PARALLEL_REQUESTS)) {
-                val answers = group.map { batch -> async { requestBatch(batch, target) } }.awaitAll()
+                val answers = group.map { batch -> async { requestBatch(batch, target, options.source) } }.awaitAll()
                 if (answers.any { it == null }) return@withTimeoutOrNull null
                 results += answers.filterNotNull()
             }
@@ -281,9 +310,12 @@ class LyricsTranslator(
         } else {
             LyricsTranslationResult.Unavailable
         }
-        val source = dominantSource(complete) ?: return LyricsTranslationResult.Unavailable
-
-        if (sameLanguage(source, target)) {
+        val source = options.source.takeUnless { it == "auto" } ?: dominantSource(complete)
+            ?: return LyricsTranslationResult.Unavailable
+        val unchanged = unchangedWeight(slots, complete.flatMap { it.translations })
+        // Mixed-language verses can have a different source than the dominant chorus.
+        if (sameLanguage(source, target) && complete.all { sameLanguage(it.sourceLanguage, target) } &&
+            unchanged == slots.sumOf { it.text.length }) {
             store(
                 before, key,
                 CachedLyricsTranslation(
@@ -310,6 +342,9 @@ class LyricsTranslator(
             }
         }
 
+        if (unchangedWeight(slots, translated) == totalWeight && !sameLanguage(source, target)) {
+            return LyricsTranslationResult.ProviderError("No words changed. Choose the original language or another translator.")
+        }
         val output = lines.toMutableList()
         slots.forEachIndexed { index, slot ->
             val text = translated[index].trim()

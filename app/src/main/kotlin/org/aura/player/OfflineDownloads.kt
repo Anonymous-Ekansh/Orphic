@@ -37,6 +37,7 @@ class OfflineDownloads(
     context: Context,
     baseClient: OkHttpClient,
     private val youtube: YouTubeProvider,
+    private val spotify: SpotifyProvider,
     private val local: LocalAudio,
     private val artworkLoader: ArtworkLoader,
     private val diagnostics: (String) -> Unit = {},
@@ -107,10 +108,10 @@ class OfflineDownloads(
     }
 
     suspend fun download(track: Track): Result<Track> {
-        if (track.availability != Availability.Stream) {
+        if (track.availability != Availability.Stream && track.provider != SpotifyProvider.NAME) {
             return Result.failure(IllegalStateException("Only online streams can be downloaded."))
         }
-        if (!track.canDownloadOffline(youtube)) {
+        if (!track.canDownloadOffline(youtube) && !track.canDownloadOffline(spotify)) {
             return Result.failure(IllegalStateException("Offline download isn’t available for this source."))
         }
         val key = downloadKey(track)
@@ -124,6 +125,12 @@ class OfflineDownloads(
                 val stream = when (track.provider) {
                     YouTubeProvider.NAME -> youtube.resolveStream(track.id, force = false)
                         ?: youtube.resolveStream(track.id, force = true)
+                    SpotifyProvider.NAME -> spotify.resolveStream(track) ?: run {
+                        if (spotify.matchedYouTubeId(track) != null) {
+                            spotify.invalidate(track)
+                            spotify.resolveStream(track)
+                        } else null
+                    }
                     else -> null
                 } ?: error("Couldn’t resolve an audio stream for this track.")
 

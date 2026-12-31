@@ -27,6 +27,9 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import org.aura.core.*
+import coil3.ImageLoader
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.memory.MemoryCache
 
 private enum class Tab(val icon: Glyph, val label: String) {
     Home(Glyph.Home, "Home"),
@@ -55,11 +58,14 @@ internal class Actions(
     val playlistDownloads: Map<String, PlaylistDownloadProgress> = emptyMap(),
     val downloadTrack: (Track) -> Unit = {},
     val downloadPlaylist: (Playlist) -> Unit = {},
+    val downloadCollection: (MusicCollection) -> Unit = {},
+    val cancelPlaylistDownload: (String) -> Unit = {},
     val checkOfflineReadiness: (Playlist) -> Unit = {},
     val removeDownload: (Track) -> Unit = {},
     val clearDownloadError: (String) -> Unit = {},
     val defaultLyricsLanguage: String = "en",
-    val chooseTranslation: (String?) -> Unit = {},
+    val translationOptions: TranslationOptions = TranslationOptions(),
+    val chooseTranslation: (String?, TranslationOptions, String) -> Unit = { _, _, _ -> },
     val showTranslation: (Boolean) -> Unit = {},
     val startSideB: (Track) -> Unit = {},
     val options: (Track, Pair<Playlist, Int>?) -> Unit,
@@ -114,6 +120,7 @@ fun Orphic(
     removeCurve: (String) -> Unit = {},
     importAutoEq: () -> Unit = {},
     openSystemEq: () -> Unit = {},
+    exportPlaylist: (Playlist) -> Unit = {},
     exportBackup: () -> Unit = {},
     importBackup: () -> Unit = {},
     pendingBackupTitle: String? = null,
@@ -161,6 +168,8 @@ fun Orphic(
     isTrackDownloaded: (Track) -> Boolean = { it.isDownloadedLocal() },
     onDownloadTrack: (Track) -> Unit = {},
     onDownloadPlaylist: (Playlist) -> Unit = {},
+    onDownloadCollection: (MusicCollection) -> Unit = {},
+    onCancelPlaylistDownload: (String) -> Unit = {},
     offlineReadiness: OfflineReadinessState = OfflineReadinessState(),
     onCheckOfflineReadiness: (Playlist) -> Unit = {},
     onPlayOfflineAvailable: (Playlist) -> Unit = {},
@@ -204,7 +213,8 @@ fun Orphic(
     lyricsTranslating: Boolean = false,
     onRetryLyricsTranslation: () -> Unit = {},
     defaultLyricsLanguage: String = "en",
-    chooseTranslation: (String?) -> Unit = {},
+    translationOptions: TranslationOptions = TranslationOptions(),
+    chooseTranslation: (String?, TranslationOptions, String) -> Unit = { _, _, _ -> },
     showTranslation: (Boolean) -> Unit = {},
     sideB: SideBState = SideBState(),
     sideBActions: SideBActions = SideBActions(),
@@ -240,7 +250,7 @@ fun Orphic(
     val actions = remember(
         listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics,
         clearLyricsCache, shareText, shareLyricCard, downloadStates, playlistDownloads, onDownloadTrack,
-        onDownloadPlaylist, onRemoveDownload, defaultLyricsLanguage, chooseTranslation, showTranslation,
+        onDownloadPlaylist, onDownloadCollection, onCancelPlaylistDownload, onRemoveDownload, defaultLyricsLanguage, translationOptions, chooseTranslation, showTranslation,
     ) {
         Actions(
             listening, change, engine, sleepTimer, setSleepTimer,
@@ -251,11 +261,16 @@ fun Orphic(
             downloadStates = downloadStates,
             playlistDownloads = playlistDownloads,
             downloadTrack = { track -> pendingDownload = track.title to { onDownloadTrack(track) } },
+            cancelPlaylistDownload = onCancelPlaylistDownload,
+            downloadCollection = { collection ->
+                pendingDownload = collection.title to { onDownloadCollection(collection) }
+            },
             downloadPlaylist = { playlist -> pendingDownload = playlist.name to { onDownloadPlaylist(playlist) } },
             checkOfflineReadiness = onCheckOfflineReadiness,
             removeDownload = onRemoveDownload,
             clearDownloadError = onClearDownloadError,
             defaultLyricsLanguage = defaultLyricsLanguage,
+            translationOptions = translationOptions,
             chooseTranslation = chooseTranslation,
             showTranslation = showTranslation,
             startSideB = sideBActions.onStart,
@@ -316,6 +331,11 @@ fun Orphic(
         LaunchedEffect(visibleTabs) {
             if (tab !in visibleTabs) tab = visibleTabs.first()
         }
+        setSingletonImageLoaderFactory { context ->
+            ImageLoader.Builder(context)
+                .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.12).build() }
+                .build()
+        }
         CompositionLocalProvider(
             LocalActions provides actions,
             LocalBottomPadding provides bottomClearance,
@@ -323,20 +343,6 @@ fun Orphic(
             if (listener == null) {
                 ListenerWelcome(countAvailable, savingListener, listenerError, saveListener)
                 return@CompositionLocalProvider
-            }
-            pendingDownload?.let { (title, save) ->
-                AlertDialog(
-                    onDismissRequest = { pendingDownload = null },
-                    containerColor = p.sheetBg,
-                    title = { Text("Save “$title” offline?", color = p.ink) },
-                    text = { Text("Only save tracks you have permission to download from the provider and rights holder. Streaming access alone doesn’t grant download permission.", color = p.sub) },
-                    confirmButton = {
-                        TextButton(onClick = { pendingDownload = null; save() }) {
-                            Text("I have permission", color = p.limeInk)
-                        }
-                    },
-                    dismissButton = { TextButton(onClick = { pendingDownload = null }) { Text("Cancel", color = p.sub) } },
-                )
             }
             if (pendingBackupTitle != null && pendingBackupSummary != null) {
                 AlertDialog(
@@ -537,6 +543,8 @@ fun Orphic(
                                             Tab.Library -> Library(
                                                 library, state.current, add, more, { settings = true }, { queue = true },
                                                 openImport = { onClearImportError(); showImport = true },
+                                                exportPlaylist = exportPlaylist,
+                                                openStats = { onRefreshStats(); showStats = true },
                                                 onSyncPlaylist = onSyncPlaylist,
                                                 reselect = reselect,
                                             )
@@ -619,6 +627,12 @@ fun Orphic(
                 options?.let {
                     TrackOptions(
                         it, origin, state, forget,
+                        onFindPlayable = { track ->
+                            navigate(Tab.Search)
+                            selectSource("YouTube")
+                            selectFilter(SearchFilter.Songs)
+                            search(track.title + " " + track.artist.name)
+                        },
                         onGoToAlbum = { track ->
                             options = null
                             focus.clearFocus()
@@ -708,6 +722,20 @@ fun Orphic(
                         },
                     )
                 }
+            }
+            pendingDownload?.let { (title, save) ->
+                AlertDialog(
+                    onDismissRequest = { pendingDownload = null },
+                    containerColor = p.sheetBg,
+                    title = { Text("Save “$title” offline?", color = p.ink) },
+                    text = { Text("Only save tracks you have permission to download from the provider and rights holder. Streaming alone doesn’t grant permission. Unavailable tracks are skipped. Browsed albums and playlists also get a library copy when eligible.", color = p.sub) },
+                    confirmButton = {
+                        TextButton(onClick = { pendingDownload = null; save() }) {
+                            Text("I have permission", color = p.limeInk)
+                        }
+                    },
+                    dismissButton = { TextButton(onClick = { pendingDownload = null }) { Text("Cancel", color = p.sub) } },
+                )
             }
         }
     }

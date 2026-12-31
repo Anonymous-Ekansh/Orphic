@@ -696,7 +696,7 @@ class PersonalizationTest {
         val saved = Listening().hideTrack(hidden)
         val snapshot = TasteEngine.snapshot(saved, history, now, 14)
         val related = listOf(seed, skipped, hidden, song("copy", "Nova", "City Lights (Live)"),
-            song("meta", "Nova", provider = "Spotify"))
+            song("meta", "Nova", provider = "Catalogue", availability = Availability.MetadataOnly))
         fun row(state: Listening) = SessionPicks.build(seed, related, listOf(next), state, snapshot, RecommendationTasteState())
         val live = assertNotNull(row(saved))
         assertEquals(listOf(next), live.cards.map { it.track })

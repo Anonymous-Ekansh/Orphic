@@ -696,9 +696,14 @@ private fun SearchStart(
                     listOfNotNull(collection?.subtitle?.takeIf { it.isNotBlank() && it != title },
                         count.takeIf { feed.tracks.isNotEmpty() }).joinToString(" · "),
                     collection?.kind == CollectionKind.Artist)
-                feed.tracks.firstOrNull { it.hasPlaybackSource() }?.let { first ->
-                    Box(Modifier.fillMaxWidth().padding(bottom = 14.dp), contentAlignment = Alignment.Center) {
-                        PlayButton { play(first) }
+                Row(Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    feed.tracks.firstOrNull { it.hasPlaybackSource() }?.let { first -> PlayButton { play(first) } }
+                    if (collection != null && collection.kind != CollectionKind.Artist && feed.tracks.isNotEmpty()) {
+                        when (collection.provider) {
+                            "Device" -> Label("On device", p.sub)
+                            else -> DownloadListTool(collection.title) { a.downloadCollection(collection) }
+                        }
                     }
                 }
             } else if (feed.query.isBlank() && feed.source != "Device") item(key = "browse") {
@@ -837,6 +842,9 @@ private fun SearchStart(
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 14.sp,
                                     )
+                                    DownloadListTool(mix.title) {
+                                        a.downloadPlaylist(Playlist(mix.title, mix.tracks.filterNot(a.saved::isHidden)))
+                                    }
                                     if (mix.subtitle.isNotBlank()) {
                                         Label(mix.subtitle, p.sub.copy(alpha = 0.8f), Modifier.padding(top = 1.dp))
                                     }

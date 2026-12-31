@@ -11,7 +11,7 @@ import java.net.URLEncoder
 
 private const val YTM_ORIGIN = "https://music.youtube.com"
 private const val MAX_PLAYLIST_PAGES = 5
-private const val MAX_TRACK_PAGES = 10
+private const val MAX_TRACK_PAGES = PlaylistImportMerger.MAX_PAGES
 
 /** Pure-JSON parser for authenticated YouTube Music library and playlist browse responses. */
 internal object YouTubeLibraryParser {

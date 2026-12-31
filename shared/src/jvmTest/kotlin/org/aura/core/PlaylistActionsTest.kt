@@ -73,12 +73,12 @@ class PlaylistActionsTest {
         val (queue, start) = assertNotNull(engine.played)
         assertEquals("Road trip", queue.name)
         assertEquals("Drive", queue.description)
-        assertEquals(setOf("yt1", "yt2", "local"), queue.tracks.map { it.id }.toSet())
-        assertEquals(3, queue.tracks.size)
+        assertEquals(setOf("yt1", "spotify", "yt2", "local"), queue.tracks.map { it.id }.toSet())
+        assertEquals(4, queue.tracks.size)
         assertEquals(start, queue.tracks.first())
 
         val empty = RecordingEngine()
-        empty.playShuffled(Playlist("Nothing playable", listOf(stream("spotify", "Spotify"))))
+        empty.playShuffled(Playlist("Nothing playable", listOf(stream("meta", "Catalogue").copy(availability = Availability.MetadataOnly))))
         assertNull(empty.played)
     }
 

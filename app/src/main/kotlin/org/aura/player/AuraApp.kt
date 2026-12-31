@@ -25,9 +25,13 @@ class AuraApp : Application() {
     val libraryRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val pauseHistory = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
     internal val sound by lazy { SoundOutputs(this) }
+    val skipIntros = kotlinx.coroutines.flow.MutableStateFlow(false)
+    lateinit var segments: SponsorBlockClient
+        private set
     val videoActive = kotlinx.coroutines.flow.MutableStateFlow(false)
     val sleepTimer = kotlinx.coroutines.flow.MutableStateFlow(SleepTimer.Off)
     lateinit var youtube: YouTubeProvider
+    lateinit var spotify: SpotifyProvider
     lateinit var streamHttpClient: OkHttpClient
     lateinit var artworkLoader: ArtworkLoader
     @OptIn(UnstableApi::class)
@@ -48,12 +52,13 @@ class AuraApp : Application() {
     }.getOrDefault(0L)
 
     @OptIn(UnstableApi::class)
-    fun clearMediaCache() {
-        synchronized(cacheLock) {
-            val cache = cachedMediaCache
-            if (cache == null) runCatching { cacheDir.resolve("media_cache").deleteRecursively() }
-            else cache.keys.toList().forEach { key -> runCatching { cache.removeResource(key) } }
-        }
+    fun clearMediaCache(): Boolean = synchronized(cacheLock) {
+        val cache = cachedMediaCache
+        if (cache == null) cacheDir.resolve("media_cache").deleteRecursively()
+        else runCatching {
+            cache.keys.toList().forEach(cache::removeResource)
+            cache.keys.isEmpty()
+        }.getOrDefault(false)
     }
     private val logLock = Any()
     private val logRing = ArrayDeque<String>(128)
@@ -98,21 +103,23 @@ class AuraApp : Application() {
         val diagnostics: (String) -> Unit = { message -> recordDiagnostic(message) }
         artworkLoader = ArtworkLoader(app, streamHttpClient, diagnostics)
         val provider = YouTubeProvider(http, System::currentTimeMillis, diagnostics)
-        val spotifyProvider = SpotifyProvider(http, System::currentTimeMillis)
+        val spotifyProvider = SpotifyProvider(http, System::currentTimeMillis, provider)
+        segments = SponsorBlockClient(http)
         youtube = provider
+        spotify = spotifyProvider
         startKoin {
             modules(module {
                 single { AuraDatabase(AndroidSqliteDriver(AuraDatabase.Schema, app, "aura.db")) }
                 single { HistoryStore(get()) }
                 single { LocalAudio(app, get()) }
-                single { OfflineDownloads(app, streamHttpClient, provider, get(), artworkLoader, diagnostics) }
+                single { OfflineDownloads(app, streamHttpClient, provider, spotifyProvider, get(), artworkLoader, diagnostics) }
                 single { http }
                 single { provider }
                 single { spotifyProvider }
                 single { LyricsDiskCache(app.cacheDir.resolve("lyrics_cache.json")) }
                 single { LyricsClient(get(), System::currentTimeMillis, get<LyricsDiskCache>()) }
                 single { LyricsTranslationDiskCache(app.cacheDir.resolve("lyrics_translation_cache.json")) }
-                single { LyricsTranslator(get(), get<LyricsTranslationDiskCache>()) }
+                single { LyricsTranslator(http.config { followRedirects = false }, get<LyricsTranslationDiskCache>()) }
                 single { HomeFeedCache(app.filesDir.resolve("home_cache.json")) }
                 single { RecommendationTasteStore(app.filesDir.resolve("recommendation_state.json")) }
                 single { ForYouCache(app.filesDir.resolve("for_you_cache.json")) }

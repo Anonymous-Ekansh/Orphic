@@ -303,7 +303,8 @@ internal fun ArtistSpotlightRow(tracks: List<Track>, onArtist: (String) -> Unit)
     val p = O
     val artists = remember(tracks) {
         tracks.asSequence()
-            .filter { it.artist.name.isNotBlank() && it.artist.name != "YouTube" && it.artist.name != "Spotify" }
+            .filter { !it.isCompilationSpam() && !it.artwork.isNullOrBlank() &&
+                it.artist.name.isNotBlank() && it.artist.name != "YouTube" && it.artist.name != "Spotify" }
             .map { it.artist.name.substringBefore(",").trim() to it.artwork }
             .filter { it.first.length in 2..28 }
             .distinctBy { it.first.lowercase() }

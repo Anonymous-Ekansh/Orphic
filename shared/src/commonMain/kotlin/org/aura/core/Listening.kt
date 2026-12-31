@@ -132,6 +132,7 @@ data class Listening(
     val bassBoost: Int = 0,
     val mediaCacheEnabled: Boolean = true,
     val cachePermissionConfirmed: Boolean = false,
+    val sponsorBlockEnabled: Boolean = false,
     val autoplayEnabled: Boolean = true,
     val listenBrainzEnabled: Boolean = false,
     val pauseHistory: Boolean = false,

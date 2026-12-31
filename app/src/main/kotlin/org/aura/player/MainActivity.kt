@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
         if (freshLaunch) handleVoiceRequest(intent)
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
+            val playlistExporter = rememberLauncherForActivityResult(CreateDocument("audio/x-mpegurl"), model::finishPlaylistExport)
             val backupExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
                 if (uri != null) model.exportBackup(uri)
             }
@@ -139,6 +140,7 @@ class MainActivity : ComponentActivity() {
             val message by model.message.collectAsStateWithLifecycle()
             val lyrics by model.lyrics.collectAsStateWithLifecycle()
             val lyricsLoading by model.lyricsLoading.collectAsStateWithLifecycle()
+            val translationOptions by model.translationOptions.collectAsStateWithLifecycle()
             val lyricsTranslation by model.lyricsTranslation.collectAsStateWithLifecycle()
             val lyricsTranslating by model.lyricsTranslating.collectAsStateWithLifecycle()
             val related by model.related.collectAsStateWithLifecycle()
@@ -224,6 +226,10 @@ class MainActivity : ComponentActivity() {
                     runCatching { startActivity(intent) }.onFailure {
                         model.message.value = "No system equalizer found on this device."
                     }
+                },
+                exportPlaylist = { playlist ->
+                    model.exportingPlaylist = playlist
+                    playlistExporter.launch(playlist.name.replace('/', '-').take(80) + ".m3u8")
                 },
                 exportBackup = { backupExporter.launch("orphic-backup.json") },
                 importBackup = { backupImporter.launch(arrayOf("application/json", "text/*")) },
@@ -317,6 +323,8 @@ class MainActivity : ComponentActivity() {
                 isTrackDownloaded = model::isTrackDownloaded,
                 onDownloadTrack = model::downloadTrack,
                 onDownloadPlaylist = model::downloadPlaylist,
+                onDownloadCollection = model::downloadCollection,
+                onCancelPlaylistDownload = model::cancelPlaylistDownload,
                 offlineReadiness = offlineReadiness,
                 onCheckOfflineReadiness = model::checkPlaylistOffline,
                 onPlayOfflineAvailable = model::playPlaylistOffline,
@@ -374,6 +382,7 @@ class MainActivity : ComponentActivity() {
                 lyricsTranslating = lyricsTranslating,
                 onRetryLyricsTranslation = model::retryLyricsTranslation,
                 defaultLyricsLanguage = defaultLyricsLanguage,
+                translationOptions = translationOptions,
                 chooseTranslation = model::chooseTranslation,
                 showTranslation = model::showTranslation,
                 sideB = sideB,
@@ -515,10 +524,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun clearMediaCache() {
+        if (PlaybackService.busy()) {
+            message.value = "Pause playback before clearing cached audio."
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            getApplication<AuraApp>().clearMediaCache()
+            val cleared = getApplication<AuraApp>().clearMediaCache()
             refreshCacheSize()
-            message.value = "Cleared cached audio."
+            message.value = if (cleared) "Cleared cached audio." else "Some cached audio is still in use."
         }
     }
 
@@ -618,66 +631,102 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
-    fun downloadPlaylist(playlist: Playlist) {
-        val key = playlist.name
-        if (playlistDownloadJobs[key]?.isActive == true) {
-            message.value = "“${playlist.name}” is already downloading."
+    fun downloadPlaylist(playlist: Playlist) = downloadBatch(playlist.name) { playlist }
+
+    fun downloadCollection(collection: MusicCollection) {
+        val provider = catalogue.providers.firstOrNull { it.name == collection.provider }
+        if (provider == null || Capability.Download !in provider.capabilities) {
+            message.value = "This provider only offers listings or streaming. Downloads aren’t available."
             return
         }
-        if (playlist.tracks.isEmpty()) {
-            message.value = "“${playlist.name}” is empty."
+        downloadBatch(collection.title, saveList = true) {
+            val tracks = PlaylistImportMerger.loadPages(provider, collection)
+            Playlist(collection.title, tracks)
+        }
+    }
+
+    fun cancelPlaylistDownload(name: String) {
+        playlistDownloadJobs[name]?.cancel()
+    }
+
+    // Keep one transfer per playlist and serialize batches so overlapping mixes reuse completed files.
+    private val playlistTransfer = Mutex()
+    private fun downloadBatch(key: String, saveList: Boolean = false, load: suspend () -> Playlist) {
+        if (playlistDownloadJobs.containsKey(key)) {
+            message.value = "A download named “$key” is already in progress."
             return
         }
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            playlistDownloads.update { it + (key to PlaylistDownloadProgress(total = 0)) }
             try {
-                val providers = catalogue.providers.associateBy { it.name }
-                val plan = withContext(Dispatchers.IO) {
-                    val grants = applicationState.contentResolver.persistedUriPermissions
-                        .filter { it.isReadPermission }.mapTo(hashSetOf()) { it.uri.toString() }
-                    playlist.downloadPlan(providers, localAvailable = { track ->
-                        track.provider == local.library.name && (track.id in grants ||
-                            track.isDownloadedLocal() && downloader.isDownloaded(track))
-                    }, isOffline = downloader::isDownloaded)
-                }
-                if (plan.candidates.isEmpty()) {
-                    message.value = when {
-                        plan.unavailable == 0 && plan.alreadyOffline > 0 ->
-                            "All tracks in “${playlist.name}” are already available offline."
-                        plan.unavailable > 0 && plan.alreadyOffline > 0 ->
-                            "Some tracks in “${playlist.name}” are already offline. Downloads aren’t available for the rest."
-                        plan.unavailable > 0 ->
-                            "No eligible downloads in “${playlist.name}”. Check file access and provider availability."
-                        else -> "No tracks in “${playlist.name}” can be downloaded."
+                playlistTransfer.withLock {
+                    val playlist = withContext(Dispatchers.IO) { load() }
+                    if (playlist.tracks.isEmpty()) {
+                        message.value = "No tracks were returned for “$key”."
+                        return@withLock
                     }
-                    return@launch
-                }
-                val total = plan.candidates.size
-                val skipped = plan.alreadyOffline + plan.unavailable
-                playlistDownloads.update { it + (key to PlaylistDownloadProgress(total = total)) }
-                message.value = "Downloading $total track${if (total == 1) "" else "s"} from “${playlist.name}”…"
-                var completed = 0
-                var failed = 0
-                plan.candidates.forEach { track ->
-                    ensureActive()
-                    playlistDownloads.update {
-                        it + (key to PlaylistDownloadProgress(
-                            total = total,
-                            completed = completed,
-                            failed = failed,
-                            currentTitle = track.title,
-                        ))
+                    val providers = catalogue.providers.associateBy { it.name }
+                    val plan = withContext(Dispatchers.IO) {
+                        playlist.downloadPlan(providers, localAvailable = { track ->
+                            ensureActive()
+                            track.provider == local.library.name && local.isReadable(track.id)
+                        }, isOffline = { track ->
+                            ensureActive()
+                            downloader.isDownloaded(track)
+                        })
                     }
-                    if (downloader.download(track).isSuccess) completed++ else failed++
-                }
-                refresh()
-                refreshDownloadsLabel()
-                message.value = buildString {
-                    append("Downloaded $completed of $total track${if (total == 1) "" else "s"} from “${playlist.name}”.")
-                    if (failed > 0) append(" $failed failed.")
-                    if (skipped > 0) append(" $skipped skipped.")
+                    if (saveList && (plan.candidates.isNotEmpty() || plan.alreadyOffline > 0)) {
+                        change { saved ->
+                            if (saved.playlists.any { it.tracks == playlist.tracks }) saved
+                            else saved.saveQueueAsPlaylist(saved.uniquePlaylistName(playlist.name), playlist.tracks)
+                        }
+                    }
+                    if (plan.candidates.isEmpty()) {
+                        message.value = when {
+                            plan.unavailable == 0 && plan.alreadyOffline > 0 ->
+                                "All tracks in “${playlist.name}” are already available offline."
+                            plan.unavailable > 0 && plan.alreadyOffline > 0 ->
+                                "Some tracks in “${playlist.name}” are already offline. Downloads aren’t available for the rest."
+                            plan.unavailable > 0 ->
+                                "No eligible downloads in “${playlist.name}”. Check file access and provider availability."
+                            else -> "No tracks in “${playlist.name}” can be downloaded."
+                        }
+                        return@withLock
+                    }
+                    val total = plan.candidates.size
+                    playlistDownloads.update { it + (key to PlaylistDownloadProgress(total = total)) }
+                    message.value = "Downloading $total track${if (total == 1) "" else "s"} from “${playlist.name}”…"
+                    var completed = 0
+                    var failed = 0
+                    plan.candidates.forEach { track ->
+                        ensureActive()
+                        playlistDownloads.update {
+                            it + (key to PlaylistDownloadProgress(
+                                total = total,
+                                completed = completed,
+                                failed = failed,
+                                currentTitle = track.title,
+                            ))
+                        }
+                        val alreadySaved = withContext(Dispatchers.IO) { downloader.isDownloaded(track) }
+                        if (alreadySaved || downloader.download(track).isSuccess) completed++ else failed++
+                    }
+                    refresh()
+                    refreshDownloadsLabel()
+                    message.value = buildString {
+                        append("Downloaded $completed of $total track${if (total == 1) "" else "s"} from “${playlist.name}”.")
+                        if (failed > 0) append(" $failed failed.")
+                        if (plan.alreadyOffline > 0) append(" " + plan.alreadyOffline + " already offline.")
+                        if (plan.unavailable > 0) append(" " + plan.unavailable + " unavailable.")
+                    }
                 }
             } catch (cancel: CancellationException) {
+                message.value = "Stopped downloading “$key”. Completed tracks are still available."
+                refresh()
+                refreshDownloadsLabel()
                 throw cancel
+            } catch (failure: ProviderFailureException) {
+                message.value = failure.message ?: "Couldn’t load the entire playlist. No files were changed."
             } catch (_: Exception) {
                 message.value = "Couldn’t finish the playlist download. Already saved tracks are still available."
             } finally {
@@ -1296,14 +1345,45 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val translationVisible = MutableStateFlow(false)
     // Consent is local to this installation. A restored language alone never enables uploads.
     private val translationPrefs = app.getSharedPreferences("translation_consent", Context.MODE_PRIVATE)
+    private val translationCipher by inject<KeystoreCipher>()
+    val translationOptions = MutableStateFlow(TranslationOptions(
+        provider = TranslationProvider.entries.firstOrNull { it.name == translationPrefs.getString("provider", null) }
+            ?: TranslationProvider.Google,
+        source = translationPrefs.getString("source", null) ?: "auto",
+        hasKey = translationPrefs.contains("sealedDeepL"),
+    ))
     private val allowedTarget = MutableStateFlow(translationPrefs.getString("language", null))
+
+    private fun deepLKey(): String? = translationPrefs.getString("sealedDeepL", null)?.let { encoded ->
+        runCatching {
+            translationCipher.decrypt(android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)).decodeToString()
+        }.getOrNull()
+    }
 
     fun showTranslation(visible: Boolean) { translationVisible.value = visible }
 
-    fun chooseTranslation(language: String?) {
+    fun chooseTranslation(language: String?, options: TranslationOptions, newKey: String) {
+        allowedTarget.value = null
+        lyricsTranslation.value = null
         change(edit = { it.copy(lyricsTranslationLanguage = language) }, onSaved = {
-            translationPrefs.edit().putString("language", language).apply()
+            val next = if (language == null) TranslationOptions() else options
+            val prefs = translationPrefs.edit().putString("language", language)
+                .putString("provider", next.provider.name).putString("source", next.source)
+            if (next.provider != TranslationProvider.DeepL) prefs.remove("sealedDeepL")
+            else if (newKey.isNotBlank()) {
+                val encrypted = runCatching {
+                    android.util.Base64.encodeToString(translationCipher.encrypt(newKey.trim().encodeToByteArray()), android.util.Base64.NO_WRAP)
+                }.getOrNull()
+                if (encrypted == null) {
+                    message.value = "Couldn’t store the DeepL key securely. Translation paused."
+                    return@change
+                }
+                prefs.putString("sealedDeepL", encrypted)
+            }
+            prefs.apply()
+            translationOptions.value = next.copy(hasKey = translationPrefs.contains("sealedDeepL"))
             allowedTarget.value = language
+            lyricsTranslationAttempt.value++
         })
     }
     val related = MutableStateFlow<List<Track>>(emptyList())
@@ -2970,6 +3050,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
         if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
         if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
+        applicationState.skipIntros.value = updated.sponsorBlockEnabled
         if (updated.skipSilence != previous.skipSilence) engine.setSkipSilence(updated.skipSilence)
         if (updated.loudnessNormalization != previous.loudnessNormalization) {
             engine.setLoudnessNormalization(updated.loudnessNormalization)
@@ -2993,6 +3074,31 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 throw cancel
             } catch (_: Exception) {
                 message.value = "Couldn’t clear all cached lyrics. Please retry."
+            }
+        }
+    }
+
+    var exportingPlaylist: Playlist? = null
+    fun finishPlaylistExport(uri: Uri?) {
+        val playlist = exportingPlaylist
+        exportingPlaylist = null
+        if (uri == null) return
+        if (playlist == null) {
+            message.value = "Select the playlist again to export."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val text = playlist.toM3u()
+                checkNotNull(applicationState.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(text) }
+                message.value = if (text.contains("\n# Unlinked:")) "M3U exported. Private files are listed without paths."
+                    else "M3U playlist exported."
+            } catch (_: java.io.IOException) {
+                message.value = "Couldn’t write the playlist file."
+            } catch (_: SecurityException) {
+                message.value = "No permission to write this file."
+            } catch (_: IllegalStateException) {
+                message.value = "The selected folder is unavailable."
             }
         }
     }
@@ -3046,6 +3152,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (!pendingBackup.compareAndSet(preview, null)) return
         // An imported preference must never enable submissions with this device’s credentials.
         val restored = preview.library.copy(listenBrainzEnabled = expected.listenBrainzEnabled,
+            sponsorBlockEnabled = expected.sponsorBlockEnabled,
             cachePermissionConfirmed = expected.cachePermissionConfirmed)
         change(
             edit = { if (it == expected) restored else throw StaleLibrary() },
@@ -3086,6 +3193,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     listening.value = loaded
                     if (!loaded.pauseHistory) updateSession(loaded.recent.firstOrNull() ?: loaded.favourites.firstOrNull())
                     applicationState.pauseHistory.value = loaded.pauseHistory
+                    applicationState.skipIntros.value = loaded.sponsorBlockEnabled
                     val now = System.currentTimeMillis()
                     runCatching {
                         withContext(Dispatchers.IO) {
@@ -3324,7 +3432,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 continuation = result.continuation
                                 result.tracks
                             }
-                            spotify.name -> emptyList()
                             else -> withContext(Dispatchers.IO) {
                                 val relatedArtist = LocalCooccurrenceGraph
                                     .relatedArtistsForTrack(seed, listening.value, recentEvents, limit = 1)
@@ -3476,6 +3583,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     lyricsTranslating.value = false
                     return@collectLatest
                 }
+                val options = translationOptions.value
                 val lineTexts = currentLyrics.lines.map { it.text }
                 val force = forcedTranslationRetry
                 forcedTranslationRetry = false
@@ -3483,7 +3591,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 lyricsTranslating.value = true
                 try {
                     val result = withContext(Dispatchers.IO) {
-                        lyricsTranslator.translate(lineTexts, language, force = force)
+                        val key = if (options.provider == TranslationProvider.DeepL) deepLKey() else null
+                        lyricsTranslator.translate(lineTexts, language, force = force, options = options, deepLKey = key)
                     }
                     lyricsTranslation.value = result
                 } catch (cancel: CancellationException) {

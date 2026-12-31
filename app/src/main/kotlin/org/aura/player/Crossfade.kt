@@ -98,12 +98,22 @@ internal class Crossfade(
                 from.pauseAtEndOfMediaItems = true
                 from.setAudioAttributes(AudioAttributes.DEFAULT, false)
                 next.setAudioAttributes(AudioAttributes.DEFAULT, true)
-                next.play()
-                if (!next.isPlaying) {
-                    from.setAudioAttributes(AudioAttributes.DEFAULT, true)
-                    from.pauseAtEndOfMediaItems = false
-                    from.addListener(this@Crossfade)
-                    return@launch
+                var accepted = false
+                try {
+                    next.play()
+                    // A real focus handoff may take several frames. Never promote a stale deck.
+                    accepted = withTimeoutOrNull(400L) {
+                        while (!next.isPlaying && next.playerError == null && from.isPlaying && remaining() > 0) delay(16)
+                        next.isPlaying && from.isPlaying && from.nextMediaItemIndex == index &&
+                            from.mediaItemCount == timeline.size && timeline.indices.all { from.getMediaItemAt(it) == timeline[it] }
+                    } == true
+                    if (!accepted) return@launch
+                } finally {
+                    if (!accepted) {
+                        from.setAudioAttributes(AudioAttributes.DEFAULT, true)
+                        from.pauseAtEndOfMediaItems = false
+                        from.addListener(this@Crossfade)
+                    }
                 }
                 outgoing = from
                 factor = 0f

@@ -218,12 +218,17 @@ internal fun ForYouScreen(
 
         items(sections, key = { "fy_${it.id}" }) { section ->
             Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                Box(Modifier.padding(horizontal = Gut)) {
-                    Section(
-                        section.title,
-                        action = if (section.cards.isNotEmpty()) "Play all" else null,
-                        onAction = { section.cards.firstOrNull()?.let { onPlay(section, it.track) } },
-                    )
+                Row(Modifier.padding(horizontal = Gut), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        Section(
+                            section.title,
+                            action = if (section.cards.isNotEmpty()) "Play all" else null,
+                            onAction = { section.cards.firstOrNull()?.let { onPlay(section, it.track) } },
+                        )
+                    }
+                    if (section.cards.isNotEmpty()) DownloadListTool(section.title) {
+                        a.downloadPlaylist(Playlist(section.title, section.cards.map { it.track }))
+                    }
                 }
                 if (section.subtitle.isNotBlank()) {
                     Label(section.subtitle, p.sub, Modifier.padding(horizontal = Gut).padding(bottom = 9.dp))

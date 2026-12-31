@@ -111,9 +111,14 @@ fun Playlist.offlineReadiness(
     tracks.forEachIndexed { index, track ->
         onCheck()
         val (status, detail) = when {
-            track.availability == Availability.MetadataOnly || track.provider == "Spotify" -> {
+            track.availability == Availability.MetadataOnly && track.provider != "Spotify" -> {
                 restricted++
                 OfflineItemStatus.Restricted to "Metadata only — not available offline."
+            }
+            track.availability == Availability.MetadataOnly &&
+                (providers[track.provider]?.let { track.canDownloadOffline(it) } != true) -> {
+                restricted++
+                OfflineItemStatus.Restricted to "Offline download isn’t allowed for this source."
             }
             track.availability == Availability.Local -> {
                 if (localReadable(track)) {

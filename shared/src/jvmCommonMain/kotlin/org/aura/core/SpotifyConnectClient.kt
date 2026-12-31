@@ -240,7 +240,7 @@ internal object SpotifyTrackMetadataParser {
             album = albumName?.let { Album(it, artwork) },
             durationMs = durationMs,
             artwork = artwork,
-            availability = Availability.MetadataOnly,
+            availability = Availability.Stream,
             credit = Credit("https://open.spotify.com/track/$id"),
         )
     }
@@ -570,7 +570,7 @@ class SpotifyConnectClient(
 
         val orderedUris = mutableListOf<String>()
         var offset = 0
-        for (pageIndex in 0 until 6) {
+        for (pageIndex in 0 until PlaylistImportMerger.MAX_PAGES) {
             val url = "${SPCLIENT_BASE}playlist/v2/playlist/$cleanId" +
                 "?decorate=$ROOTLIST_DECORATE&from=$offset&length=$PLAYLIST_PAGE_SIZE"
             val response = try {
@@ -602,7 +602,7 @@ class SpotifyConnectClient(
             if (orderedUris.size > PlaylistImportMerger.MAX_IMPORT_TRACKS) PlaylistImportMerger.incomplete()
             offset += rawCount
             if (offset >= total) break
-            if (rawCount == 0 || pageIndex == 5) PlaylistImportMerger.incomplete()
+            if (rawCount == 0 || pageIndex == PlaylistImportMerger.MAX_PAGES - 1) PlaylistImportMerger.incomplete()
         }
 
         if (orderedUris.isEmpty()) {

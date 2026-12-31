@@ -44,7 +44,14 @@ internal fun StatsSheet(
         )
     }
     var allTime by remember { mutableStateOf(false) }
-    val active = if (allTime) allStats else monthStats
+    val selectedStats = if (allTime) allStats else monthStats
+    val active = remember(selectedStats) {
+        val merged = selectedStats.topTracks.groupBy { it.track.dedupKey() }.values.map { rows ->
+            val best = rows.maxWith(compareBy<RankedTrack> { it.track.hasPlaybackSource() }.thenBy { it.plays })
+            best.copy(plays = rows.sumOf { it.plays }, totalMs = rows.sumOf { it.totalMs })
+        }.sortedWith(compareByDescending<RankedTrack> { it.plays }.thenByDescending { it.totalMs })
+        selectedStats.copy(topTracks = merged)
+    }
     val windowLabel = if (allTime) "All time" else "Last 30 days"
     val maxHeight = (LocalWindowInfo.current.containerSize.height / LocalDensity.current.density * 0.84f).dp
 
