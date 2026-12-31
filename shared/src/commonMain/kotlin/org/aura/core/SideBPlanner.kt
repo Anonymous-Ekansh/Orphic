@@ -33,9 +33,14 @@ data class SideBPlan(
     val hasUnknownDuration: Boolean,
     val pausedHistory: Boolean,
     val usedOnlineEnrichment: Boolean = false,
+    val reasons: Map<String, String> = emptyMap(),
 ) {
     val intermediates: List<Track>
         get() = if (tracks.size > 2) tracks.subList(1, tracks.lastIndex) else emptyList()
+
+    fun reasonFor(track: Track): String =
+        reasons[DiscoveryRotation.recording(track)]
+            ?: "Chosen to fit between the surrounding tracks."
 
     fun withIntermediates(next: List<Track>): SideBPlan {
         val combined = listOf(opener) + next + listOf(closer)
@@ -70,18 +75,39 @@ sealed interface SideBOutcome {
     data class Rejected(val reason: String) : SideBOutcome
 }
 
+sealed interface SideBSwapResult {
+    data class Replaced(val plan: SideBPlan, val previous: Track, val replacement: Track) : SideBSwapResult
+    data class Unavailable(val message: String) : SideBSwapResult
+}
+
+/** Single-step session-local undo snapshot for Side B swaps and refreshes. */
+data class SideBUndo(
+    val plan: SideBPlan,
+    val keptKeys: Set<String>,
+    val manualKeys: Set<String>,
+    val excludedRecordings: Set<String>,
+)
+
 data class SideBState(
     val open: Boolean = false,
     val opener: Track? = null,
     val closer: Track? = null,
     val plan: SideBPlan? = null,
     val error: String? = null,
+    val notice: String? = null,
     val planning: Boolean = false,
     val enriching: Boolean = false,
+    val refreshing: Boolean = false,
     val sourceTab: SideBSourceTab = SideBSourceTab.Library,
     val searchQuery: String = "",
     val searchResults: List<Track> = emptyList(),
     val searching: Boolean = false,
+    val keptKeys: Set<String> = emptySet(),
+    val manualKeys: Set<String> = emptySet(),
+    val excludedRecordings: Set<String> = emptySet(),
+    val undo: SideBUndo? = null,
+    val expandedWhyKey: String? = null,
+    val revision: Long = 0L,
 )
 
 /**
@@ -265,6 +291,150 @@ object SideBPlanner {
         return SideBOutcome.Ready(context.finish(chosen.map { context.pool[it] }, total, usedOnlineEnrichment = false))
     }
 
+    /**
+     * Replaces exactly one intermediate track at [intermediateIndex] with the best valid candidate
+     * that fits both neighbours. Never modifies global preferences or dislikes.
+     */
+    fun swapOne(
+        plan: SideBPlan,
+        intermediateIndex: Int,
+        candidates: List<Track>,
+        listening: Listening,
+        snapshot: TasteSnapshot? = null,
+        nowMs: Long = snapshot?.nowMs ?: 0L,
+        artistGenres: Map<String, Set<String>> = emptyMap(),
+        graphEdges: Map<String, Set<String>> = emptyMap(),
+        similarArtistEdges: Map<String, Set<String>> = emptyMap(),
+        excludedRecordings: Set<String> = emptySet(),
+    ): SideBSwapResult {
+        val mids = plan.intermediates
+        if (intermediateIndex !in mids.indices) {
+            return SideBSwapResult.Unavailable("That slot cannot be swapped.")
+        }
+        val context = prepare(
+            plan.opener, plan.closer, candidates, listening, snapshot, nowMs,
+            artistGenres, graphEdges, similarArtistEdges, plan.targetSize,
+        ) ?: return SideBSwapResult.Unavailable("No eligible replacement is available right now.")
+
+        val previous = mids[intermediateIndex]
+        val left = plan.tracks[intermediateIndex]
+        val right = plan.tracks[intermediateIndex + 2]
+        val occupied = plan.tracks.mapTo(HashSet(), DiscoveryRotation::recording)
+        val blocked = occupied + excludedRecordings + DiscoveryRotation.recording(previous)
+        val otherArtists = HashMap<String, Int>()
+        plan.tracks.forEachIndexed { idx, track ->
+            if (idx == intermediateIndex + 1) return@forEachIndexed
+            val a = context.artistOf(track)
+            if (a.isNotEmpty()) otherArtists[a] = (otherArtists[a] ?: 0) + 1
+        }
+        val progress = (intermediateIndex + 1.0) / (mids.size + 1.0)
+        var best: Track? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (cand in context.pool) {
+            if (DiscoveryRotation.recording(cand) in blocked) continue
+            val candArtist = context.artistOf(cand)
+            val adjLeft = context.pairEdge(left, cand)
+            val adjRight = context.pairEdge(cand, right)
+            val blend = (1.0 - progress) * context.pairEdge(plan.opener, cand) +
+                progress * context.pairEdge(cand, plan.closer)
+            val personal = context.personalBonus(cand) - context.exposurePenalty(cand)
+            val prevArtist = context.artistOf(left)
+            val nextArtist = context.artistOf(right)
+            val priorCount = if (candArtist.isEmpty()) 0 else otherArtists[candArtist] ?: 0
+            val runPenalty = when {
+                candArtist.isNotEmpty() && (candArtist == prevArtist || candArtist == nextArtist) -> 2.4
+                priorCount > 0 -> priorCount * 0.85
+                else -> 0.0
+            }
+            val score = (adjLeft + adjRight) * 1.15 + blend * 0.5 + personal - runPenalty
+            if (score > bestScore) {
+                bestScore = score
+                best = cand
+            }
+        }
+        val replacement = best
+            ?: return SideBSwapResult.Unavailable("No other matching song is available for this slot right now.")
+        val nextMids = mids.toMutableList().apply { set(intermediateIndex, replacement) }
+        val updated = context.finish(nextMids, plan.pathScore, plan.usedOnlineEnrichment, listening)
+        return SideBSwapResult.Replaced(updated, previous, replacement)
+    }
+
+    /**
+     * Re-plans only unlocked intermediate positions, preserving exact endpoints and every
+     * intermediate index in [lockedIntermediateIndices] (kept, manually edited, or already played/playing).
+     */
+    fun refreshRemaining(
+        plan: SideBPlan,
+        lockedIntermediateIndices: Set<Int>,
+        candidates: List<Track>,
+        listening: Listening,
+        snapshot: TasteSnapshot? = null,
+        nowMs: Long = snapshot?.nowMs ?: 0L,
+        artistGenres: Map<String, Set<String>> = emptyMap(),
+        graphEdges: Map<String, Set<String>> = emptyMap(),
+        similarArtistEdges: Map<String, Set<String>> = emptyMap(),
+        excludedRecordings: Set<String> = emptySet(),
+    ): SideBPlan {
+        val mids = plan.intermediates
+        if (mids.isEmpty()) return plan
+        val context = prepare(
+            plan.opener, plan.closer, candidates, listening, snapshot, nowMs,
+            artistGenres, graphEdges, similarArtistEdges, plan.targetSize,
+        ) ?: return plan
+
+        val result = mids.toMutableList()
+        val lockedRecs = HashSet<String>()
+        lockedRecs += DiscoveryRotation.recording(plan.opener)
+        lockedRecs += DiscoveryRotation.recording(plan.closer)
+        val usedArtists = HashMap<String, Int>()
+        fun bump(track: Track) {
+            val a = context.artistOf(track)
+            if (a.isNotEmpty()) usedArtists[a] = (usedArtists[a] ?: 0) + 1
+        }
+        bump(plan.opener)
+        bump(plan.closer)
+        for (idx in mids.indices) {
+            if (idx in lockedIntermediateIndices) {
+                lockedRecs += DiscoveryRotation.recording(mids[idx])
+                bump(mids[idx])
+            }
+        }
+        val usedRecs = HashSet(lockedRecs)
+        val previousUnlocked = mids.indices.filter { it !in lockedIntermediateIndices }
+            .mapTo(HashSet()) { DiscoveryRotation.recording(mids[it]) }
+
+        // Track previous candidate choices as a soft penalty so Refresh actually refreshes when alternatives exist.
+        var replacedAny = false
+        for (idx in mids.indices) {
+            if (idx in lockedIntermediateIndices) continue
+            val left = if (idx == 0) plan.opener else result[idx - 1]
+            val nextLockedIdx = ((idx + 1) until mids.size).firstOrNull { it in lockedIntermediateIndices }
+            val rightAnchor = if (nextLockedIdx != null) mids[nextLockedIdx] else plan.closer
+            val progress = (idx + 1.0) / (mids.size + 1.0)
+            var best: Track? = null
+            var bestScore = Double.NEGATIVE_INFINITY
+            for (cand in context.pool) {
+                val rec = DiscoveryRotation.recording(cand)
+                if (rec in usedRecs || rec in excludedRecordings) continue
+                val candArtist = context.artistOf(cand)
+                val gain = context.stepScore(left, cand, progress, usedArtists, candArtist) +
+                    context.pairEdge(cand, rightAnchor) * 0.55 -
+                    if (rec in previousUnlocked) 1.25 else 0.0
+                if (gain > bestScore) {
+                    bestScore = gain
+                    best = cand
+                }
+            }
+            val pick = best ?: result[idx]
+            val pickRec = DiscoveryRotation.recording(pick)
+            if (pickRec != DiscoveryRotation.recording(result[idx])) replacedAny = true
+            result[idx] = pick
+            usedRecs += pickRec
+            bump(pick)
+        }
+        return if (!replacedAny) plan else context.finish(result, plan.pathScore, plan.usedOnlineEnrichment, listening)
+    }
+
     private fun rejectReason(opener: Track, closer: Track): SideBOutcome.Rejected = when {
         !opener.hasPlaybackSource() -> SideBOutcome.Rejected("The opening track cannot be played directly.")
         !closer.hasPlaybackSource() -> SideBOutcome.Rejected("The closing track cannot be played directly.")
@@ -279,6 +449,8 @@ object SideBPlanner {
         val pausedHistory: Boolean,
         val snapshot: TasteSnapshot?,
         val nowMs: Long,
+        val adventure: AdventureLevel,
+        val playlistArtistKeys: Set<String>,
         val artistGenres: Map<String, Set<String>>,
         val graphEdges: Map<String, Set<String>>,
         val similarArtistEdges: Map<String, Set<String>>,
@@ -368,6 +540,26 @@ object SideBPlanner {
             return score
         }
 
+        fun personalBonus(next: Track): Double {
+            if (pausedHistory || snapshot == null) return 0.0
+            var personal = 0.0
+            val rawAff = snapshot.artistAffinity(next.artist.name)
+            if (rawAff > 0.0) {
+                personal += (0.35 + adventure.familiarityBias * 0.35) * (1.0 - exp(-rawAff / 3.0))
+            }
+            personal += snapshot.genreMatch(next, tagsOf(next)) * 0.25
+            personal += snapshot.languageMatch(next, tagsOf(next)) * 0.15
+            if (snapshot.signal(next) == null && !snapshot.isKnownArtist(next)) {
+                personal += 0.1 + adventure.discoveryShare * 0.45
+            }
+            return personal
+        }
+
+        fun exposurePenalty(next: Track): Double {
+            if (pausedHistory || snapshot == null) return 0.0
+            return snapshot.rotation.penalty(next, nowMs) * 0.25
+        }
+
         fun stepScore(
             prev: Track,
             next: Track,
@@ -381,17 +573,8 @@ object SideBPlanner {
             val blend = (1.0 - progress) * toOpener + progress * toCloser
             val bridge = if (toOpener > 0.0 && toCloser > 0.0) 0.6 else 0.0
 
-            // Personal relevance, novelty and exposure apply only when history is active.
-            var personal = 0.0
-            var exposure = 0.0
-            if (!pausedHistory && snapshot != null) {
-                val rawAff = snapshot.artistAffinity(next.artist.name)
-                if (rawAff > 0.0) personal += 0.45 * (1.0 - exp(-rawAff / 3.0))
-                personal += snapshot.genreMatch(next, tagsOf(next)) * 0.25
-                personal += snapshot.languageMatch(next, tagsOf(next)) * 0.15
-                if (snapshot.signal(next) == null && !snapshot.isKnownArtist(next)) personal += 0.2
-                exposure = snapshot.rotation.penalty(next, nowMs) * 0.25
-            }
+            val personal = personalBonus(next)
+            val exposure = exposurePenalty(next)
 
             val prevArtist = artistOf(prev)
             val priorCount = if (nextArtist.isEmpty()) 0 else usedArtists[nextArtist] ?: 0
@@ -404,12 +587,83 @@ object SideBPlanner {
             return adj * 1.15 + blend * 0.85 + bridge + personal - exposure - runPenalty
         }
 
-        fun finish(intermediates: List<Track>, pathScore: Double, usedOnlineEnrichment: Boolean): SideBPlan {
+        private fun explain(prev: Track, track: Track, next: Track): String {
+            val parts = ArrayList<String>(2)
+            val trackArtist = artistOf(track)
+            val trackTokens = tokensOf(track)
+            val prevArtist = artistOf(prev)
+            val nextArtist = artistOf(next)
+            val closerGenres = tagsOf(closer).genres - MusicGenre.World
+            val openerGenres = tagsOf(opener).genres - MusicGenre.World
+            val trackGenres = tagsOf(track).genres - MusicGenre.World
+            val trackWiki = artistGenres[trackArtist].orEmpty()
+            val prevWiki = artistGenres[prevArtist].orEmpty()
+            val nextWiki = artistGenres[nextArtist].orEmpty()
+            val key = keyOf(track)
+
+            when {
+                trackArtist.isNotEmpty() && trackArtist == prevArtist ->
+                    parts += "Same artist as ${prev.title}"
+                trackTokens.any { it in tokensOf(prev) } ->
+                    parts += "Shares a credited artist with ${prev.title}"
+                key in graphEdges[keyOf(prev)].orEmpty() || keyOf(prev) in graphEdges[key].orEmpty() ->
+                    parts += "Linked directly to ${prev.title}"
+                trackArtist in similarArtistEdges[prevArtist].orEmpty() || prevArtist in similarArtistEdges[trackArtist].orEmpty() ->
+                    parts += "Similar artist link from ${prev.artist.name}"
+                !pausedHistory && snapshot != null && snapshot.transitionBetween(prev, track) > 0.0 ->
+                    parts += "Follows ${prev.artist.name} in your local listening"
+                else -> {
+                    val sharedPrev = trackGenres.intersect(tagsOf(prev).genres - MusicGenre.World).firstOrNull()
+                    val sharedPrevWiki = trackWiki.intersect(prevWiki).firstOrNull()
+                    when {
+                        sharedPrev != null -> parts += "Shares ${sharedPrev.label.lowercase()} with ${prev.title}"
+                        sharedPrevWiki != null -> parts += "Shares ${sharedPrevWiki.lowercase()} with ${prev.artist.name}"
+                    }
+                }
+            }
+
+            if (parts.size < 2) {
+                val sharedCloser = trackGenres.intersect(closerGenres).firstOrNull()
+                val sharedCloserWiki = trackWiki.intersect(artistGenres[closerArtist].orEmpty()).firstOrNull()
+                val sharedNextWiki = trackWiki.intersect(nextWiki).firstOrNull()
+                when {
+                    key in graphEdges[keyOf(closer)].orEmpty() || keyOf(closer) in graphEdges[key].orEmpty() ->
+                        parts += "Linked directly to ${closer.title}"
+                    sharedCloser != null ->
+                        parts += "Shares ${sharedCloser.label.lowercase()} with the destination"
+                    sharedCloserWiki != null ->
+                        parts += "Shares ${sharedCloserWiki.lowercase()} with ${closer.artist.name}"
+                    sharedNextWiki != null ->
+                        parts += "Bridges toward ${next.artist.name}"
+                    trackArtist in playlistArtistKeys ->
+                        parts += "Artist appears in your saved playlists"
+                    trackGenres.intersect(openerGenres).firstOrNull() != null ->
+                        parts += "Shares ${trackGenres.intersect(openerGenres).first().label.lowercase()} with the opener"
+                    !pausedHistory && snapshot != null && snapshot.signal(track) == null && !snapshot.isKnownArtist(track) ->
+                        parts += "Unfamiliar artist matching your ${adventure.label.lowercase()} setting"
+                }
+            }
+
+            return if (parts.isEmpty()) "Selected to fill the gap with minimal artist repetition."
+            else parts.joinToString(" · ")
+        }
+
+        fun finish(
+            intermediates: List<Track>,
+            pathScore: Double,
+            usedOnlineEnrichment: Boolean,
+            listening: Listening? = null,
+        ): SideBPlan {
             val tracks = listOf(opener) + intermediates + listOf(closer)
             val (durationMs, unknownDuration) = SideBPlan.computeDuration(tracks)
             var sharedEdges = 0
             for (i in 0 until tracks.lastIndex) {
                 if (meaningfulEdge(tracks[i], tracks[i + 1]) > 0.0) sharedEdges++
+            }
+            val reasons = LinkedHashMap<String, String>(intermediates.size)
+            for (i in intermediates.indices) {
+                val track = intermediates[i]
+                reasons[DiscoveryRotation.recording(track)] = explain(tracks[i], track, tracks[i + 2])
             }
             val totalEdges = (tracks.size - 1).coerceAtLeast(1)
             val ratio = sharedEdges.toDouble() / totalEdges
@@ -446,6 +700,7 @@ object SideBPlanner {
                 hasUnknownDuration = unknownDuration,
                 pausedHistory = pausedHistory,
                 usedOnlineEnrichment = usedOnlineEnrichment,
+                reasons = reasons,
             )
         }
     }
@@ -482,6 +737,11 @@ object SideBPlanner {
             if (!seenIds.add(idKey) || !seen.add(recKey)) continue
             pool += track
         }
+        val playlistArtistKeys = listening.playlists.asSequence()
+            .flatMap { it.tracks.asSequence() }
+            .map { RecommendationEngine.primaryArtistKey(it.artist.name) }
+            .filter { it.isNotEmpty() }
+            .toSet()
         return Context(
             opener = opener,
             closer = closer,
@@ -490,6 +750,8 @@ object SideBPlanner {
             pausedHistory = paused,
             snapshot = if (paused) null else snapshot,
             nowMs = nowMs,
+            adventure = listening.adventure,
+            playlistArtistKeys = playlistArtistKeys,
             artistGenres = artistGenres,
             graphEdges = graphEdges,
             similarArtistEdges = similarArtistEdges,

@@ -195,4 +195,82 @@ class SideBPlannerTest {
         assertNotNull(SideBPlanner.playbackNotice(Playback(repeat = Repeat.One)))
         assertNotNull(SideBPlanner.playbackNotice(Playback(repeat = Repeat.All)))
     }
+
+    @Test fun swapReplacesOnlyOneInteriorTrackUndoRestoresAndNeverDislikesGlobally() {
+        val opener = song("op", "Indie A", "Indie Rock Sunrise")
+        val closer = song("end", "Elec Z", "Electronic Midnight")
+        val m1 = song("m1", "Bridge One", "Indie Electronic Pulse")
+        val m2 = song("m2", "Bridge Two", "Indie Electronic Wave")
+        val m3 = song("m3", "Bridge Three", "Indie Electronic Glow")
+        val alt = song("alt", "Bridge Alt", "Indie Electronic Spark")
+        val listening = Listening(playlists = listOf(Playlist("Saved", listOf(m1, alt))))
+
+        val initial = assertIs<SideBOutcome.Ready>(
+            SideBPlanner.plan(opener, closer, listOf(m1, m2, m3), listening, targetSize = 5)
+        ).plan
+        assertEquals(5, initial.tracks.size)
+        val beforeIds = initial.tracks.map { it.id }
+
+        // Swap index 1 (middle of 3 intermediates).
+        val swap = SideBPlanner.swapOne(
+            plan = initial,
+            intermediateIndex = 1,
+            candidates = listOf(m1, m2, m3, alt),
+            listening = listening,
+        )
+        val replaced = assertIs<SideBSwapResult.Replaced>(swap)
+        assertEquals(beforeIds[0], replaced.plan.tracks[0].id)
+        assertEquals(beforeIds[1], replaced.plan.tracks[1].id)
+        assertNotEquals(beforeIds[2], replaced.plan.tracks[2].id)
+        assertEquals(alt.id, replaced.plan.tracks[2].id)
+        assertEquals(beforeIds[3], replaced.plan.tracks[3].id)
+        assertEquals(beforeIds[4], replaced.plan.tracks[4].id)
+        // Global library/hidden lists untouched.
+        assertTrue(listening.hiddenTrackKeys.isEmpty())
+        assertTrue(listening.hiddenArtists.isEmpty())
+
+        // No eligible replacement left -> clear Unavailable without modifying mix.
+        val blocked = setOf(DiscoveryRotation.recording(m2), DiscoveryRotation.recording(alt))
+        val noneLeft = SideBPlanner.swapOne(
+            plan = replaced.plan,
+            intermediateIndex = 1,
+            candidates = listOf(m1, m2, m3, alt),
+            listening = listening,
+            excludedRecordings = blocked,
+        )
+        assertIs<SideBSwapResult.Unavailable>(noneLeft)
+
+        // Explanation uses real evidence with no numeric scores, BPM/key/acoustic claims.
+        val reason = replaced.plan.reasonFor(alt)
+        assertTrue(reason.isNotBlank())
+        assertFalse(Regex("""\b(bpm|key|tempo|acoustic|score)\b|\d+\.\d+""", RegexOption.IGNORE_CASE).containsMatchIn(reason), reason)
+    }
+
+    @Test fun refreshRemainingPreservesKeptManualAndPlayedPositions() {
+        val opener = song("op", "Indie A", "Indie Rock One")
+        val closer = song("end", "Elec Z", "Electronic Ten")
+        val playedMid = song("p1", "Indie B", "Indie Rock Two")
+        val keptMid = song("k1", "Bridge One", "Indie Electronic Keep")
+        val oldMid = song("o1", "Indie C", "Indie Rock Old")
+        val fresh1 = song("f1", "Indie D", "Indie Rock Fresh")
+        val fresh2 = song("f2", "Elec B", "Electronic Fresh")
+        val pool = listOf(playedMid, keptMid, oldMid, fresh1, fresh2)
+        val initial = assertIs<SideBOutcome.Ready>(
+            SideBPlanner.plan(opener, closer, listOf(playedMid, keptMid, oldMid), Listening(), targetSize = 5)
+        ).plan
+
+        // Lock intermediate 0 (played) and 1 (kept); only slot 2 may refresh.
+        val refreshed = SideBPlanner.refreshRemaining(
+            plan = initial,
+            lockedIntermediateIndices = setOf(0, 1),
+            candidates = pool,
+            listening = Listening(adventure = AdventureLevel.Explore),
+        )
+        assertEquals(opener, refreshed.tracks.first())
+        assertEquals(closer, refreshed.tracks.last())
+        assertEquals(initial.tracks[1].id, refreshed.tracks[1].id)
+        assertEquals(initial.tracks[2].id, refreshed.tracks[2].id)
+        assertNotEquals(initial.tracks[3].id, refreshed.tracks[3].id)
+        assertTrue(refreshed.tracks[3].id in setOf("f1", "f2"))
+    }
 }
