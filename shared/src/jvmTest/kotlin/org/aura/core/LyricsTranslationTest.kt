@@ -257,12 +257,16 @@ class LyricsTranslationTest {
         }
 
         val calls = AtomicInteger()
+        val fallbackStarted = CompletableDeferred<Unit>()
         val partial = HttpClient(MockEngine { request ->
-            calls.incrementAndGet()
+            val call = calls.incrementAndGet()
             val q = formField(formBody(request), "q").orEmpty()
-            if (calls.get() == 1) {
+            if (call == 1) {
+                // Force a late success after a parallel request has put the primary on cooldown.
+                kotlinx.coroutines.withTimeout(5_000) { fallbackStarted.await() }
                 respond(googleResponse(translatedPayload(q), "en"), HttpStatusCode.OK, jsonHeaders())
             } else {
+                if (request.url.host == "clients5.google.com") fallbackStarted.complete(Unit)
                 respond("", HttpStatusCode.ServiceUnavailable)
             }
         }) { install(HttpTimeout) }
@@ -380,7 +384,25 @@ class LyricsTranslationTest {
         } finally { client.close() }
     }
 
-    @Test fun failsOverToMultiQEndpointOnRateLimitAndBacksOffUntilRetry() = runBlocking<Unit> {
+    @Test fun providerRefusalsBlockAlternateRoutesAndRespectRetryAfter() = runBlocking<Unit> {
+        for (status in listOf(HttpStatusCode.Forbidden, HttpStatusCode.TooManyRequests)) {
+            var nowMs = 0L
+            val hosts = mutableListOf<String>()
+            val client = HttpClient(MockEngine { request ->
+                hosts += request.url.host
+                respond("", status, headersOf(HttpHeaders.RetryAfter, "120"))
+            }) { install(HttpTimeout) }
+            try {
+                val translator = LyricsTranslator(client, now = { nowMs })
+                assertEquals(LyricsTranslationResult.RateLimited, translator.translate(listOf("A", "B"), "es"))
+                nowMs += 90_000L
+                assertEquals(LyricsTranslationResult.RateLimited, translator.translate(listOf("A", "B"), "es", force = true))
+                assertEquals(listOf("translate.googleapis.com"), hosts)
+            } finally { client.close() }
+        }
+    }
+
+    @Test fun failsOverToMultiQEndpointOnServerFailureAndBacksOffUntilRetry() = runBlocking<Unit> {
         var nowMs = 10_000L
         val primaryCalls = AtomicInteger()
         val fallbackCalls = AtomicInteger()
@@ -389,7 +411,7 @@ class LyricsTranslationTest {
             when {
                 request.url.host == "clients5.google.com" -> {
                     fallbackCalls.incrementAndGet()
-                    if (failFallback) respond("", HttpStatusCode.TooManyRequests)
+                    if (failFallback) respond("", HttpStatusCode.ServiceUnavailable)
                     else {
                         val qs = formBody(request).split('&')
                             .filter { it.startsWith("q=") }
@@ -407,7 +429,7 @@ class LyricsTranslationTest {
                 }
                 else -> {
                     primaryCalls.incrementAndGet()
-                    respond("", HttpStatusCode.TooManyRequests)
+                    respond("", HttpStatusCode.ServiceUnavailable)
                 }
             }
         }) { install(HttpTimeout) }

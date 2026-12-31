@@ -8,6 +8,8 @@ import io.ktor.http.*
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
@@ -160,7 +162,7 @@ sealed interface LyricsTranslationResult {
  * - Primary: `translate.googleapis.com/translate_a/single` with private-use markers.
  * - Failover (no markers, immune to delimiter loss): `clients5.google.com/translate_a/t`
  *   with repeated `q=` form parameters returning `[translation, detectedLang]` pairs.
- * - Per-endpoint exponential backoff (60s -> 30m) on HTTP 403/429/5xx, waking on explicit retry.
+ * - Per-endpoint exponential backoff on server failures. Access and rate limits pause all routes.
  * - Romanized/Hinglish retry via `inputtools.google.com/request` when a predominantly Latin-script
  *   non-English song comes back mostly unchanged, kept only if strictly more text translates.
  * - Bounded memory + disk cache; `clearCache()` invalidates in-flight writes.
@@ -175,14 +177,30 @@ class LyricsTranslator(
     private data class BatchAnswer(val translations: List<String>, val sourceLanguage: String, val weight: Int)
     private data class RawAnswer(val text: String, val sourceLanguage: String)
 
-    private class Endpoint(var restingUntil: Long = 0L, var restMs: Long = FIRST_REST_MS) {
-        fun isResting(nowMs: Long): Boolean = nowMs < restingUntil
-        fun wake() { restingUntil = 0L }
-        fun answered() { restMs = FIRST_REST_MS; restingUntil = 0L }
-        fun refused(nowMs: Long) {
-            restingUntil = nowMs + restMs
-            restMs = (restMs * 2L).coerceAtMost(MAX_REST_MS)
+    private class Endpoint {
+        private data class Rest(val until: Long = 0L, val delay: Long = FIRST_REST_MS)
+        private val rest = MutableStateFlow(Rest())
+
+        fun isResting(nowMs: Long): Boolean = nowMs < rest.value.until
+        fun wake() = rest.update { it.copy(until = 0L) }
+        // A slower, successful parallel batch must never cancel a newer refusal.
+        fun answered(nowMs: Long) = rest.update { if (nowMs < it.until) it else Rest() }
+        fun refused(nowMs: Long) = rest.update {
+            if (nowMs < it.until) it else Rest(nowMs + it.delay, (it.delay * 2L).coerceAtMost(MAX_REST_MS))
         }
+    }
+
+    // Explicit provider refusals apply across translation routes, including manual retries.
+    private val blockedUntil = MutableStateFlow(0L)
+    private fun blocked() = now() < blockedUntil.value
+
+    private fun refused(response: HttpResponse): Boolean {
+        val code = response.status.value
+        if (code != 401 && code != 403 && code != 429) return false
+        val seconds = response.headers[HttpHeaders.RetryAfter]?.toLongOrNull()?.coerceIn(0L, 86_400L)
+        val until = now() + maxOf(FIRST_REST_MS, (seconds ?: 0L) * 1000L)
+        blockedUntil.update { maxOf(it, until) }
+        return true
     }
 
     private val primaryEndpoint = Endpoint()
@@ -245,7 +263,7 @@ class LyricsTranslator(
         }
 
         val nowMs = now()
-        if (primaryEndpoint.isResting(nowMs) && fallbackEndpoint.isResting(nowMs)) {
+        if (blocked() || primaryEndpoint.isResting(nowMs) && fallbackEndpoint.isResting(nowMs)) {
             return LyricsTranslationResult.RateLimited
         }
 
@@ -258,7 +276,7 @@ class LyricsTranslator(
                 results += answers.filterNotNull()
             }
             results
-        } ?: return if (primaryEndpoint.isResting(now()) && fallbackEndpoint.isResting(now())) {
+        } ?: return if (blocked() || primaryEndpoint.isResting(now()) && fallbackEndpoint.isResting(now())) {
             LyricsTranslationResult.RateLimited
         } else {
             LyricsTranslationResult.Unavailable
@@ -286,7 +304,7 @@ class LyricsTranslator(
         val totalWeight = slots.sumOf { it.text.length }
         val baseUnchanged = unchangedWeight(slots, translated)
         if (source != "en" && predominantlyLatin(slots) && baseUnchanged * 3 >= totalWeight) {
-            val retried = retryRomanized(batches, source, target)
+            val retried = withTimeoutOrNull(10_000L) { retryRomanized(batches, source, target) }
             if (retried != null && retried.size == slots.size && unchangedWeight(slots, retried) < baseUnchanged) {
                 translated = retried
             }
@@ -377,7 +395,8 @@ class LyricsTranslator(
             primaryRefused = true
         }
 
-        // Fail over to multi-q endpoint (no delimiter markers) when primary is rate-limited
+        if (blocked()) return null
+        // Fail over to multi-q only when the primary service is unavailable
         // or when a large batch loses markers, keeping requests bounded to one round trip.
         if ((primaryRefused || batch.slots.size > 8) && !fallbackEndpoint.isResting(now())) {
             requestEach(batch.slots.map { it.text }, target, sourceLanguage)?.let { return it }
@@ -404,7 +423,7 @@ class LyricsTranslator(
     }
 
     private suspend fun requestText(text: String, target: String, sourceLanguage: String = "auto"): RawAnswer? =
-        requests.withPermit { sendRequest(text, target, sourceLanguage) }
+        requests.withPermit { if (blocked() || primaryEndpoint.isResting(now())) null else sendRequest(text, target, sourceLanguage) }
 
     private suspend fun sendRequest(text: String, target: String, sourceLanguage: String = "auto"): RawAnswer? {
         val form = Parameters.build {
@@ -430,12 +449,12 @@ class LyricsTranslator(
             return null
         }
         val code = response.status.value
-        if (code == 403 || code == 429 || code in 500..599) {
+        if (refused(response) || code in 500..599) {
             primaryEndpoint.refused(now())
             return null
         }
         if (code != 200) return null
-        primaryEndpoint.answered()
+        primaryEndpoint.answered(now())
         val body = try {
             response.bodyAsText()
         } catch (cancel: CancellationException) {
@@ -453,6 +472,7 @@ class LyricsTranslator(
         target: String,
         sourceLanguage: String = "auto",
     ): BatchAnswer? = requests.withPermit {
+        if (blocked() || fallbackEndpoint.isResting(now())) return@withPermit null
         val form = Parameters.build {
             append("client", "dict-chrome-ex")
             append("sl", sourceLanguage)
@@ -475,12 +495,12 @@ class LyricsTranslator(
             return@withPermit null
         }
         val code = response.status.value
-        if (code == 403 || code == 429 || code in 500..599) {
+        if (refused(response) || code in 500..599) {
             fallbackEndpoint.refused(now())
             return@withPermit null
         }
         if (code != 200) return@withPermit null
-        fallbackEndpoint.answered()
+        fallbackEndpoint.answered(now())
         val body = try {
             response.bodyAsText()
         } catch (cancel: CancellationException) {
@@ -528,7 +548,11 @@ class LyricsTranslator(
                     async {
                         val nativePayload = requestNativeScript(batch.payload, lang) ?: return@async null
                         val parts = nativePayload.split(MARKER_REGEX).map(String::trim)
-                        if (parts.size != batch.slots.size) return@async null
+                        val order = MARKER_REGEX.findAll(nativePayload).map {
+                            it.value.drop(1).dropLast(1).trim().toIntOrNull()
+                        }.toList()
+                        if (parts.size != batch.slots.size || parts.any { it.isBlank() } ||
+                            order != (1 until batch.slots.size).toList()) return@async null
                         val rebuiltSlots = batch.slots.mapIndexed { idx, slot -> slot.copy(text = parts[idx]) }
                         requestBatch(Batch(rebuiltSlots, nativePayload), target, lang)
                     }
@@ -538,6 +562,7 @@ class LyricsTranslator(
         }
 
     private suspend fun requestNativeScript(text: String, sourceLang: String): String? = requests.withPermit {
+        if (blocked()) return@withPermit null
         val form = Parameters.build {
             append("text", text)
             append("itc", "$sourceLang-t-i0-und")
@@ -562,7 +587,7 @@ class LyricsTranslator(
         } catch (_: Exception) {
             return@withPermit null
         }
-        if (response.status.value != 200) return@withPermit null
+        if (refused(response) || response.status.value != 200) return@withPermit null
         val body = try {
             response.bodyAsText()
         } catch (cancel: CancellationException) {

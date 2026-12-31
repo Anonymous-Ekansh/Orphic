@@ -134,7 +134,7 @@ internal fun LyricsLanguageSheet(
         AlertDialog(
             onDismissRequest = { pending = null },
             title = { Heading("Translate into " + LyricsTranslationLanguages.label(code) + "?", 21) },
-            text = { Text("When you view lyrics, including inline lyrics, Orphic sends the words and target language to Google Translate. Translations are cached on this device. Choose Original only to stop.") },
+            text = { Text("When you view lyrics, including inline lyrics, Orphic sends the words and target language to Google Translate. For romanized lyrics, Google Input Tools may also receive the text and language. Translations are cached on this device. Choose Original only to stop.") },
             containerColor = p.sheetBg,
             dismissButton = { TextButton({ pending = null }) { Text("Cancel") } },
             confirmButton = { TextButton({ pending = null; onSelect(code); onDismiss() }) { Text("Allow translation") } },

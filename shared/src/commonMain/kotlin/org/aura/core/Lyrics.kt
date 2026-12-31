@@ -87,7 +87,8 @@ object LrcParser {
         var prevEnd = 0
         for (word in words) {
             if (word.timeMs < 0L || word.timeMs < prevTime) return emptyList()
-            if (word.endMs != null && word.endMs < word.timeMs) return emptyList()
+            if (word.endMs != null && (word.endMs < word.timeMs ||
+                    (durationMs > 0L && word.endMs > durationMs + 5_000L))) return emptyList()
             if (word.start < 0 || word.end <= word.start || word.end > textLength) return emptyList()
             if (word.start < prevEnd) return emptyList()
             prevTime = word.timeMs
@@ -125,6 +126,7 @@ object LrcParser {
                 val wStart = startIdx + trimLead
                 val wEnd = startIdx + trimTrail + 1
                 val nextMs = matches.getOrNull(i + 1)?.let(::toMs)
+                if (nextMs != null && nextMs < startMs) invalid = true
                 if (wEnd > wStart) {
                     words += LyricWord(
                         timeMs = startMs,
