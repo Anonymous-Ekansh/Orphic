@@ -20,7 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
-internal const val LYRICS_TRANSLATION_CACHE_VERSION = 1
+internal const val LYRICS_TRANSLATION_CACHE_VERSION = 2
 
 data class LyricsTranslationLanguage(
     val code: String,
@@ -149,38 +149,65 @@ sealed interface LyricsTranslationResult {
 
     data class SameLanguage(val language: String) : LyricsTranslationResult
     data object PermissionRequired : LyricsTranslationResult
+    data object RateLimited : LyricsTranslationResult
     data object Unavailable : LyricsTranslationResult
 }
 
 /**
- * Translates lyric lines with Google's keyless web endpoint.
+ * Translates lyric lines with keyless Google Translate endpoints.
  *
- * Lines are batched with private-use delimiters so each answer maps back to the
- * exact source line. A malformed answer is rejected (or retried line by line)
- * instead of showing translated text against the wrong timestamp. Results are
- * kept in a small memory cache plus a bounded disk cache so repeat listens work
- * offline.
+ * Strategy:
+ * - Primary: `translate.googleapis.com/translate_a/single` with private-use markers.
+ * - Failover (no markers, immune to delimiter loss): `clients5.google.com/translate_a/t`
+ *   with repeated `q=` form parameters returning `[translation, detectedLang]` pairs.
+ * - Per-endpoint exponential backoff (60s -> 30m) on HTTP 403/429/5xx, waking on explicit retry.
+ * - Romanized/Hinglish retry via `inputtools.google.com/request` when a predominantly Latin-script
+ *   non-English song comes back mostly unchanged, kept only if strictly more text translates.
+ * - Bounded memory + disk cache; `clearCache()` invalidates in-flight writes.
  */
 class LyricsTranslator(
     private val client: HttpClient,
     private val diskCache: LyricsTranslationCache? = null,
+    private val now: () -> Long = { System.currentTimeMillis() },
 ) {
     private data class Slot(val lineIndex: Int, val text: String)
     private data class Batch(val slots: List<Slot>, val payload: String)
     private data class BatchAnswer(val translations: List<String>, val sourceLanguage: String, val weight: Int)
     private data class RawAnswer(val text: String, val sourceLanguage: String)
 
+    private class Endpoint(var restingUntil: Long = 0L, var restMs: Long = FIRST_REST_MS) {
+        fun isResting(nowMs: Long): Boolean = nowMs < restingUntil
+        fun wake() { restingUntil = 0L }
+        fun answered() { restMs = FIRST_REST_MS; restingUntil = 0L }
+        fun refused(nowMs: Long) {
+            restingUntil = nowMs + restMs
+            restMs = (restMs * 2L).coerceAtMost(MAX_REST_MS)
+        }
+    }
+
+    private val primaryEndpoint = Endpoint()
+    private val fallbackEndpoint = Endpoint()
     private val memoryLock = Mutex()
     private val requests = Semaphore(MAX_PARALLEL_REQUESTS)
     private var generation = 0L
     private val memory = linkedMapOf<String, CachedLyricsTranslation>()
 
-    suspend fun translate(lines: List<String>, targetLanguage: String): LyricsTranslationResult {
+    suspend fun translate(
+        lines: List<String>,
+        targetLanguage: String,
+        force: Boolean = false,
+    ): LyricsTranslationResult {
         val target = targetLanguage.trim()
         if (!validTarget(target) || lines.isEmpty() || lines.size > 1500 ||
             lines.any { it.length > MAX_BATCH_CHARS || '\u0000' in it } ||
             lines.sumOf { it.length } > 64_000) return LyricsTranslationResult.Unavailable
-        val before = memoryLock.withLock { generation }
+        val before = memoryLock.withLock {
+            if (force) {
+                primaryEndpoint.wake()
+                fallbackEndpoint.wake()
+            }
+            generation
+        }
         val slots = buildList {
             lines.forEachIndexed { index, text ->
                 if (text.isNotBlank() && text.any { it.isLetterOrDigit() }) {
@@ -194,23 +221,32 @@ class LyricsTranslator(
         }
 
         val key = cacheKey(target, lines)
-        val cached = memoryLock.withLock {
-            val hit = memory.remove(key) ?: diskGet(key)
-            hit?.also { remember(key, it) }
-        }
-        if (cached != null &&
-            cached.version == LYRICS_TRANSLATION_CACHE_VERSION &&
-            cached.targetLanguage.equals(target, ignoreCase = true)
-        ) {
-            if (cached.sameLanguage) return LyricsTranslationResult.SameLanguage(cached.sourceLanguage)
-            if (cached.lines.size == lines.size) {
-                return LyricsTranslationResult.Translated(
-                    lines = cached.lines,
-                    sourceLanguage = cached.sourceLanguage,
-                    targetLanguage = cached.targetLanguage,
-                    fromCache = true,
-                )
+        if (force) {
+            memoryLock.withLock { memory.remove(key) }
+        } else {
+            val cached = memoryLock.withLock {
+                val hit = memory.remove(key) ?: diskGet(key)
+                hit?.also { remember(key, it) }
             }
+            if (cached != null &&
+                cached.version == LYRICS_TRANSLATION_CACHE_VERSION &&
+                cached.targetLanguage.equals(target, ignoreCase = true)
+            ) {
+                if (cached.sameLanguage) return LyricsTranslationResult.SameLanguage(cached.sourceLanguage)
+                if (cached.lines.size == lines.size) {
+                    return LyricsTranslationResult.Translated(
+                        lines = cached.lines,
+                        sourceLanguage = cached.sourceLanguage,
+                        targetLanguage = cached.targetLanguage,
+                        fromCache = true,
+                    )
+                }
+            }
+        }
+
+        val nowMs = now()
+        if (primaryEndpoint.isResting(nowMs) && fallbackEndpoint.isResting(nowMs)) {
+            return LyricsTranslationResult.RateLimited
         }
 
         val batches = batches(slots)
@@ -222,7 +258,11 @@ class LyricsTranslator(
                 results += answers.filterNotNull()
             }
             results
-        } ?: return LyricsTranslationResult.Unavailable
+        } ?: return if (primaryEndpoint.isResting(now()) && fallbackEndpoint.isResting(now())) {
+            LyricsTranslationResult.RateLimited
+        } else {
+            LyricsTranslationResult.Unavailable
+        }
         val source = dominantSource(complete) ?: return LyricsTranslationResult.Unavailable
 
         if (sameLanguage(source, target)) {
@@ -237,8 +277,21 @@ class LyricsTranslator(
             return LyricsTranslationResult.SameLanguage(source)
         }
 
-        val translated = complete.flatMap { it.translations }
+        var translated = complete.flatMap { it.translations }
         if (translated.size != slots.size) return LyricsTranslationResult.Unavailable
+
+        // Romanized/Hinglish retry: restore native script via Input Tools only when a
+        // predominantly Latin non-English song survived mostly unchanged, and keep it
+        // only if strictly fewer characters remain unchanged.
+        val totalWeight = slots.sumOf { it.text.length }
+        val baseUnchanged = unchangedWeight(slots, translated)
+        if (source != "en" && predominantlyLatin(slots) && baseUnchanged * 3 >= totalWeight) {
+            val retried = retryRomanized(batches, source, target)
+            if (retried != null && retried.size == slots.size && unchangedWeight(slots, retried) < baseUnchanged) {
+                translated = retried
+            }
+        }
+
         val output = lines.toMutableList()
         slots.forEachIndexed { index, slot ->
             val text = translated[index].trim()
@@ -303,26 +356,40 @@ class LyricsTranslator(
 
     private fun marker(index: Int): String = "\uE000${index.toString().padStart(4, '0')}\uE001"
 
-    private suspend fun requestBatch(batch: Batch, target: String): BatchAnswer? {
-        val answer = requestText(batch.payload, target) ?: return null
-        val parts = splitTranslatedMarkers(answer.text)
-        val ordered = MARKER_REGEX.findAll(answer.text).map {
-            it.value.drop(1).dropLast(1).trim().toIntOrNull()
-        }.toList()
-        if (parts.size == batch.slots.size && parts.none { it.isBlank() } &&
-            ordered == (1 until batch.slots.size).toList()) {
-            return BatchAnswer(parts, answer.sourceLanguage, batch.payload.length)
+    private suspend fun requestBatch(batch: Batch, target: String, sourceLanguage: String = "auto"): BatchAnswer? {
+        val nowMs = now()
+        var primaryRefused = false
+        if (!primaryEndpoint.isResting(nowMs)) {
+            val answer = requestText(batch.payload, target, sourceLanguage)
+            if (answer != null) {
+                val parts = splitTranslatedMarkers(answer.text)
+                val ordered = MARKER_REGEX.findAll(answer.text).map {
+                    it.value.drop(1).dropLast(1).trim().toIntOrNull()
+                }.toList()
+                if (parts.size == batch.slots.size && parts.none { it.isBlank() } &&
+                    ordered == (1 until batch.slots.size).toList()) {
+                    return BatchAnswer(parts, answer.sourceLanguage, batch.payload.length)
+                }
+            } else {
+                primaryRefused = primaryEndpoint.isResting(now())
+            }
+        } else {
+            primaryRefused = true
         }
 
-        // The delimiters were lost or changed. Translate each line separately
-        // instead of guessing how the returned text maps to timestamps.
-        // Never fan a malformed long response out into dozens of individual uploads.
-        if (batch.slots.size !in 2..8) return null
+        // Fail over to multi-q endpoint (no delimiter markers) when primary is rate-limited
+        // or when a large batch loses markers, keeping requests bounded to one round trip.
+        if ((primaryRefused || batch.slots.size > 8) && !fallbackEndpoint.isResting(now())) {
+            requestEach(batch.slots.map { it.text }, target, sourceLanguage)?.let { return it }
+        }
+
+        // Small batches still fall back to line-by-line instead of dropping the song.
+        if (batch.slots.size !in 2..8 || primaryEndpoint.isResting(now())) return null
         val single = coroutineScope {
             batch.slots.chunked(MAX_PARALLEL_REQUESTS).flatMap { group ->
                 group.map { slot ->
                     async {
-                        val line = requestText(slot.text, target) ?: return@async null
+                        val line = requestText(slot.text, target, sourceLanguage) ?: return@async null
                         val text = line.text.trim()
                         if (text.isBlank()) null
                         else BatchAnswer(listOf(text), line.sourceLanguage, slot.text.length)
@@ -336,13 +403,13 @@ class LyricsTranslator(
         return BatchAnswer(complete.flatMap { it.translations }, source, batch.payload.length)
     }
 
-    private suspend fun requestText(text: String, target: String): RawAnswer? =
-        requests.withPermit { sendRequest(text, target) }
+    private suspend fun requestText(text: String, target: String, sourceLanguage: String = "auto"): RawAnswer? =
+        requests.withPermit { sendRequest(text, target, sourceLanguage) }
 
-    private suspend fun sendRequest(text: String, target: String): RawAnswer? {
+    private suspend fun sendRequest(text: String, target: String, sourceLanguage: String = "auto"): RawAnswer? {
         val form = Parameters.build {
             append("client", "dict-chrome-ex")
-            append("sl", "auto")
+            append("sl", sourceLanguage)
             append("tl", target)
             append("dt", "t")
             append("q", text)
@@ -362,7 +429,13 @@ class LyricsTranslator(
         } catch (_: Exception) {
             return null
         }
-        if (response.status.value != 200) return null
+        val code = response.status.value
+        if (code == 403 || code == 429 || code in 500..599) {
+            primaryEndpoint.refused(now())
+            return null
+        }
+        if (code != 200) return null
+        primaryEndpoint.answered()
         val body = try {
             response.bodyAsText()
         } catch (cancel: CancellationException) {
@@ -373,6 +446,157 @@ class LyricsTranslator(
         if (body.length > 256_000) return null
         return parseResponse(body)
     }
+
+    /** Multi-q fallback endpoint: each line is its own form parameter, eliminating marker loss. */
+    private suspend fun requestEach(
+        texts: List<String>,
+        target: String,
+        sourceLanguage: String = "auto",
+    ): BatchAnswer? = requests.withPermit {
+        val form = Parameters.build {
+            append("client", "dict-chrome-ex")
+            append("sl", sourceLanguage)
+            append("tl", target)
+            texts.forEach { append("q", it) }
+        }.formUrlEncode()
+        val response = try {
+            client.post(FALLBACK_ENDPOINT) {
+                header(HttpHeaders.UserAgent, "Orphic/0.7 (personal Android music player)")
+                header(HttpHeaders.Accept, ContentType.Application.Json.toString())
+                setBody(TextContent(form, ContentType.Application.FormUrlEncoded))
+                timeout {
+                    connectTimeoutMillis = 5_000
+                    requestTimeoutMillis = 12_000
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return@withPermit null
+        }
+        val code = response.status.value
+        if (code == 403 || code == 429 || code in 500..599) {
+            fallbackEndpoint.refused(now())
+            return@withPermit null
+        }
+        if (code != 200) return@withPermit null
+        fallbackEndpoint.answered()
+        val body = try {
+            response.bodyAsText()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return@withPermit null
+        }
+        if (body.length > 256_000) return@withPermit null
+        parseMultiResponse(body, texts, sourceLanguage)
+    }
+
+    private fun parseMultiResponse(body: String, inputs: List<String>, fallbackSource: String): BatchAnswer? = runCatching {
+        val root = Json.parseToJsonElement(body) as? JsonArray ?: return@runCatching null
+        if (root.size != inputs.size) return@runCatching null
+        val out = ArrayList<String>(inputs.size)
+        var detected: String? = null
+        for (item in root) {
+            when (item) {
+                is JsonArray -> {
+                    val text = (item.getOrNull(0) as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                    if (text.isBlank()) return@runCatching null
+                    out += text
+                    if (detected == null) {
+                        detected = (item.getOrNull(1) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(::validTarget)
+                    }
+                }
+                is JsonPrimitive -> {
+                    val text = item.contentOrNull?.trim().orEmpty()
+                    if (text.isBlank()) return@runCatching null
+                    out += text
+                }
+                else -> return@runCatching null
+            }
+        }
+        val source = detected ?: fallbackSource.takeIf { it != "auto" && validTarget(it) } ?: return@runCatching null
+        BatchAnswer(out, source, inputs.sumOf { it.length })
+    }.getOrNull()
+
+    private suspend fun retryRomanized(batches: List<Batch>, source: String, target: String): List<String>? =
+        coroutineScope {
+            val lang = normalizeTag(source)
+            if (lang.isBlank() || lang == "en" || lang !in TRANSLITERABLE_LANGS) return@coroutineScope null
+            val answers = batches.chunked(MAX_PARALLEL_REQUESTS).flatMap { group ->
+                group.map { batch ->
+                    async {
+                        val nativePayload = requestNativeScript(batch.payload, lang) ?: return@async null
+                        val parts = nativePayload.split(MARKER_REGEX).map(String::trim)
+                        if (parts.size != batch.slots.size) return@async null
+                        val rebuiltSlots = batch.slots.mapIndexed { idx, slot -> slot.copy(text = parts[idx]) }
+                        requestBatch(Batch(rebuiltSlots, nativePayload), target, lang)
+                    }
+                }.awaitAll()
+            }
+            if (answers.any { it == null }) null else answers.filterNotNull().flatMap { it.translations }
+        }
+
+    private suspend fun requestNativeScript(text: String, sourceLang: String): String? = requests.withPermit {
+        val form = Parameters.build {
+            append("text", text)
+            append("itc", "$sourceLang-t-i0-und")
+            append("num", "1")
+            append("cp", "0")
+            append("cs", "1")
+            append("ie", "utf-8")
+            append("oe", "utf-8")
+        }.formUrlEncode()
+        val response = try {
+            client.post(INPUT_TOOLS_ENDPOINT) {
+                header(HttpHeaders.UserAgent, "Orphic/0.7 (personal Android music player)")
+                header(HttpHeaders.Accept, ContentType.Application.Json.toString())
+                setBody(TextContent(form, ContentType.Application.FormUrlEncoded))
+                timeout {
+                    connectTimeoutMillis = 5_000
+                    requestTimeoutMillis = 8_000
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return@withPermit null
+        }
+        if (response.status.value != 200) return@withPermit null
+        val body = try {
+            response.bodyAsText()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return@withPermit null
+        }
+        runCatching {
+            val root = Json.parseToJsonElement(body) as? JsonArray ?: return@runCatching null
+            if ((root.getOrNull(0) as? JsonPrimitive)?.contentOrNull != "SUCCESS") return@runCatching null
+            val first = (root.getOrNull(1) as? JsonArray)?.getOrNull(0) as? JsonArray ?: return@runCatching null
+            val choices = first.getOrNull(1) as? JsonArray ?: return@runCatching null
+            (choices.getOrNull(0) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    private fun predominantlyLatin(slots: List<Slot>): Boolean {
+        var latin = 0
+        var other = 0
+        for (slot in slots) {
+            for (ch in slot.text) {
+                if (!ch.isLetter()) continue
+                if (ch in 'A'..'Z' || ch in 'a'..'z' || ch in '\u00C0'..'\u024F') latin++ else other++
+            }
+        }
+        return latin > 0 && latin >= other * 4
+    }
+
+    private fun unchangedWeight(slots: List<Slot>, translated: List<String>): Int =
+        slots.zip(translated).sumOf { (slot, out) ->
+            val a = slot.text.lowercase().filter { it.isLetterOrDigit() }
+            val b = out.lowercase().filter { it.isLetterOrDigit() }
+            if (a.isNotEmpty() && a == b) slot.text.length else 0
+        }
 
     private fun parseResponse(body: String): RawAnswer? = runCatching {
         val root = Json.parseToJsonElement(body) as? JsonArray ?: return@runCatching null
@@ -447,10 +671,15 @@ class LyricsTranslator(
 
     companion object {
         private const val ENDPOINT = "https://translate.googleapis.com/translate_a/single"
+        private const val FALLBACK_ENDPOINT = "https://clients5.google.com/translate_a/t"
+        private const val INPUT_TOOLS_ENDPOINT = "https://inputtools.google.com/request"
+        private const val FIRST_REST_MS = 60_000L
+        private const val MAX_REST_MS = 30L * 60_000L
         private const val MAX_BATCH_CHARS = 3_500
         private const val MAX_BATCH_LINES = 50
         private const val MAX_PARALLEL_REQUESTS = 2
         private const val MEMORY_ENTRIES = 12
+        private val TRANSLITERABLE_LANGS = setOf("hi", "ur", "pa", "bn", "mr", "gu", "ta", "te", "kn", "ml", "ne", "sa", "ar", "fa")
         private val TARGET_PATTERN = Regex("[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?")
         // Either private-use character can close a marker: some destinations
         // (notably Chinese) replace U+E001 with a second U+E000.
