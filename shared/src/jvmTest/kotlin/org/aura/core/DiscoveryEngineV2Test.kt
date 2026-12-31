@@ -126,15 +126,15 @@ class DiscoveryEngineV2Test {
     @Test fun historyImportersParseAllFourFormatsRejectJunkAndDeduplicate() {
         val spotify = """[
             {"ts":"2026-01-02T10:15:30Z","ms_played":180000,"master_metadata_track_name":"One","master_metadata_album_artist_name":"Nova","master_metadata_album_album_name":"LP","spotify_track_uri":"spotify:track:sp1"},
-            {"ts":"2026-01-02T10:20:00Z","ms_played":15000,"master_metadata_track_name":"Skip Me","master_metadata_album_artist_name":"Nova","skipped":true}
+            {"ts":"2026-01-02T10:20:00Z","ms_played":4000,"master_metadata_track_name":"Skip Me","master_metadata_album_artist_name":"Nova","skipped":true}
         ]"""
         val spRes = HistoryImport.parse(spotify, "Streaming_History_Audio.json").getOrThrow()
         assertEquals(HistoryImportFormat.SpotifyExtended, spRes.format)
         assertEquals(2, spRes.records.size)
-        assertEquals(ListenOutcome.EarlySkip, spRes.records[1].outcome)
+        assertEquals(ListenOutcome.InstantSkip, spRes.records[1].outcome)
 
         val yt = """[
-            {"header":"YouTube Music","title":"Watched Daylight","titleUrl":"https://music.youtube.com/watch?v=abcdefghijk","subtitles":[{"name":"Aura - Topic"}],"time":"2026-01-03T12:00:00Z"},
+            {"header":"YouTube","title":"Watched Daylight","titleUrl":"https://music.youtube.com/watch?v=abcdefghijk","subtitles":[{"name":"Aura"}],"time":"2026-01-03T12:00:00Z"},
             {"header":"YouTube","title":"Watched Cooking Video","subtitles":[{"name":"Chef"}],"time":"2026-01-03T12:05:00Z"}
         ]"""
         val ytRes = HistoryImport.parse(yt, "watch-history.json").getOrThrow()
@@ -142,25 +142,40 @@ class DiscoveryEngineV2Test {
         assertEquals(1, ytRes.records.size)
         assertEquals("Aura", ytRes.records.single().track.artist.name)
 
-        val lastFmCsv = """artist,album,track,uts
+        val lastFmCsv = "\uFEFF" + """artist,album,track,uts
 Nova,LP,"Two, Please",1700000000
 """
         val lfRes = HistoryImport.parse(lastFmCsv, "recenttracks.csv").getOrThrow()
         assertEquals(HistoryImportFormat.LastFm, lfRes.format)
         assertEquals("Two, Please", lfRes.records.single().track.title)
 
-        val lb = """{"listened_at":1700000100,"track_metadata":{"artist_name":"Echo","track_name":"Three","release_name":"EP"}}"""
+        val lb = """{"listened_at":1700000100,"track_metadata":{"artist_name":"Echo","track_name":"Three","release_name":"EP"}}
+not-json-line"""
         val lbRes = HistoryImport.parse(lb, "listens.jsonl").getOrThrow()
         assertEquals(HistoryImportFormat.ListenBrainz, lbRes.format)
         assertEquals("Three", lbRes.records.single().track.title)
+        assertEquals(1, lbRes.skippedRows)
 
         assertTrue(HistoryImport.parse("""{"unrelated":true}""").isFailure)
         assertTrue(HistoryImport.parse("").isFailure)
 
         val db = freshDb()
         val store = HistoryStore(db)
-        assertEquals(2, store.importRecords(spRes.records))
-        assertEquals(0, store.importRecords(spRes.records)) // idempotent re-import
+        val inserted = store.importRecords(spRes.records)
+        assertEquals(2, inserted.size)
+        assertTrue(store.importRecords(spRes.records).isEmpty()) // idempotent re-import
+
+        val memory = DiscoveryMemoryStore(db)
+        memory.recordPlays(inserted)
+        assertEquals(2, memory.familiarRecordingKeys().size)
+        assertEquals(1L, memory.entry(spRes.records[1].track)?.skips)
+
+        val upgradeDb = freshDb()
+        val upgradeHistory = HistoryStore(upgradeDb)
+        upgradeHistory.importRecords(listOf(spRes.records.first()))
+        val upgradeMemory = DiscoveryMemoryStore(upgradeDb)
+        upgradeMemory.backfillIfEmpty(upgradeHistory, Listening(favourites = listOf(song("fav1", "Echo", "Saved Song"))), 99_000L)
+        assertEquals(2, upgradeMemory.familiarRecordingKeys().size)
     }
 
     @Test fun sessionMoodShiftAndInternalDiscoveryMetricsRespectPauseHistory() {
@@ -186,10 +201,11 @@ Nova,LP,"Two, Please",1700000000
         assertEquals(setOf("ambient"), session.temporaryMoodTags)
 
         val quality = RecommendationQuality(overall = QualityCounters(impressions = 20, saves = 4))
-        val metrics = DiscoveryMetrics.compute(events, emptyList(), quality, nowMs = now, paused = false)
+        val metrics = DiscoveryMetrics.compute(events, emptyList(), quality, nowMs = now, paused = false, truncated = true)
         assertEquals(1.0, metrics.firstSessionAcceptanceRate)
         assertEquals(20.0, metrics.savesPer100Recommendations)
         assertEquals(1.0, metrics.longTermArtistDiversity)
+        assertTrue(metrics.truncated)
         assertTrue(metrics.exportJson().contains("savesPer100Recommendations"))
 
         val pausedMetrics = DiscoveryMetrics.compute(events, emptyList(), quality, nowMs = now, paused = true)

@@ -16,3 +16,4 @@ CREATE TABLE IF NOT EXISTS discovery_memory (
 );
 
 CREATE INDEX IF NOT EXISTS idx_discovery_memory_base ON discovery_memory(base_key);
+CREATE INDEX IF NOT EXISTS idx_play_event_dedup ON play_event(provider, track_id, played_at_ms);

@@ -1815,7 +1815,19 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             notice = notice,
         )
         if (request.localOnly) {
-            return result(SmartSectionPlanner.rankLocal(request, snapshot, listeningNow, now, hour, ranker, limit = 12, quality = quality))
+            val base = SmartSectionPlanner.rankLocal(request, snapshot, listeningNow, now, hour, ranker, limit = 12, quality = quality)
+            if (request.kind == SmartSection.HiddenGems && base.size < 12 && !listeningNow.pauseHistory) {
+                val loved = (listeningNow.favourites.map { it.artist.name } + snapshot.topArtists).toSet()
+                val topKeys = allStats.value.topTracks.mapTo(HashSet()) { RecommendationEngine.trackKey(it.track) }
+                val memMap = withContext(Dispatchers.IO) { runCatching { discoveryMemory.all().associateBy { it.recordingKey } }.getOrDefault(emptyMap()) }
+                val localPool = listeningNow.playlists.flatMap { it.tracks } + listeningNow.recent
+                val used = base.mapTo(HashSet()) { DiscoveryVariant.recordingKey(it.track) }
+                val deep = DeepCuts.pick(loved, topKeys, localPool, memMap, listeningNow, limit = 12 - base.size)
+                    .filter { DiscoveryVariant.recordingKey(it) !in used }
+                    .map { RecommendationCard(it, request.key, request.title, "Deep cut from ${it.artist.name}", 0.5) }
+                return result(base + deep)
+            }
+            return result(base)
         }
         val candidates = LinkedHashMap<String, Track>()
         var notice: String? = null
@@ -2812,12 +2824,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     listening = currentListening,
                     recentEvents = recentEvents,
                 )
+                val longTermGenres = TasteProfileV3.targetGenreDistribution(tasteProfile, artistGenres)
                 val session = TasteProfileV3.buildSessionContext(
                     recentEvents = recentEvents,
                     artistGenres = artistGenres,
                     listening = currentListening,
                     nowMs = nowMs,
                     currentHour = currentHour,
+                    longTermGenres = longTermGenres,
                 )
                 val qSkipRate = recommendationQuality.value.overall.let { if (it.plays >= 6) it.skipRate else 0.0 }
                 val ranked = CalibratedReranker.rank(
@@ -3063,8 +3077,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         ) {
             if (forYouSections.value.isNotEmpty() || updated.pauseHistory) refreshForYou()
         }
-        if (!updated.pauseHistory && updated.favourites != previous.favourites) {
-            val added = updated.favourites.filter { f -> previous.favourites.none { it.sameAs(f) } }
+        if (!updated.pauseHistory && (updated.favourites != previous.favourites || updated.playlists != previous.playlists)) {
+            val prevFav = previous.favourites.mapTo(HashSet(), ::recTrackKey)
+            val prevPl = previous.playlists.flatMapTo(HashSet()) { pl -> pl.tracks.map(::recTrackKey) }
+            val added = updated.favourites.filter { recTrackKey(it) !in prevFav } +
+                updated.playlists.flatMap { it.tracks }.filter { recTrackKey(it) !in prevPl }
             if (added.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 viewModelScope.launch(Dispatchers.IO) { runCatching { discoveryMemory.recordSaved(added, now) } }
@@ -3223,10 +3240,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     }
                     out.toByteArray()
                 } ?: error("Unable to open history file.")
-                val parsed = HistoryImport.parse(bytes.toString(Charsets.UTF_8), uri.lastPathSegment.orEmpty()).getOrThrow()
+                val parsed = HistoryImport.parse(String(bytes, Charsets.UTF_8), uri.lastPathSegment.orEmpty()).getOrThrow()
                 val inserted = historyStore.importRecords(parsed.records)
-                for (rec in parsed.records) discoveryMemory.recordPlay(rec.track, rec.playedAtMs, rec.outcome)
-                parsed.format.label to inserted
+                discoveryMemory.recordPlays(inserted)
+                parsed.format.label to inserted.size
             }
             result.onSuccess { (label, inserted) ->
                 invalidateTaste()
@@ -3248,10 +3265,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             val result = runCatching {
                 val app = getApplication<AuraApp>()
                 val now = System.currentTimeMillis()
-                val events = historyStore.recentEvents(2_000L)
+                val events = historyStore.recentEvents(5_000L)
                 val memory = discoveryMemory.all()
                 val quality = recommendationStore.load().quality
-                val report = DiscoveryMetrics.compute(events, memory, quality, now, paused = false)
+                val report = DiscoveryMetrics.compute(events, memory, quality, now, paused = false, truncated = events.size >= 5_000)
                 app.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(report.exportJson().toByteArray(Charsets.UTF_8))
                 } ?: error("Unable to open metrics destination")
@@ -3278,6 +3295,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     val now = System.currentTimeMillis()
                     runCatching {
                         withContext(Dispatchers.IO) {
+                            runCatching { discoveryMemory.backfillIfEmpty(historyStore, loaded, now) }
                             banditState = banditStore.load()
                             monthStats.value = historyStore.stats(now - HistoryStore.THIRTY_DAYS_MS, now)
                             allStats.value = historyStore.stats(0L, now)

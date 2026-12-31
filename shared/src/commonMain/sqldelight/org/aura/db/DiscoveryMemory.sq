@@ -26,6 +26,13 @@ SELECT * FROM discovery_memory WHERE base_key = ?;
 allEntries:
 SELECT * FROM discovery_memory ORDER BY last_seen_ms DESC;
 
+familiarKeys:
+SELECT recording_key FROM discovery_memory
+WHERE plays > 0 OR skips > 0 OR saved != 0;
+
+entryCount:
+SELECT COUNT(1) FROM discovery_memory;
+
 upsert:
 INSERT OR REPLACE INTO discovery_memory(
     recording_key, base_key, variant_kind, last_title, last_artist,

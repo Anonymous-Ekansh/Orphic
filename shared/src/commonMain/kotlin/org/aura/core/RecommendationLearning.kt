@@ -414,6 +414,7 @@ data class DiscoveryMetricsReport(
     val longTermArtistDiversity: Double = 0.0,
     val evaluatedPlays: Int = 0,
     val evaluatedImpressions: Int = 0,
+    val truncated: Boolean = false,
 ) {
     fun exportJson(): String = kotlinx.serialization.json.Json.encodeToString(serializer(), this)
 }
@@ -421,6 +422,7 @@ data class DiscoveryMetricsReport(
 object DiscoveryMetrics {
     private const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
     private const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
+    private fun round4(v: Double): Double = if (!v.isFinite()) 0.0 else kotlin.math.round(v * 10_000.0) / 10_000.0
 
     fun compute(
         events: List<PlayRecord>,
@@ -428,6 +430,7 @@ object DiscoveryMetrics {
         quality: RecommendationQuality,
         nowMs: Long,
         paused: Boolean = false,
+        truncated: Boolean = false,
     ): DiscoveryMetricsReport {
         if (paused) return DiscoveryMetricsReport()
         val ordered = events.sortedBy { it.playedAtMs }
@@ -484,14 +487,15 @@ object DiscoveryMetrics {
         val diversity = if (positives.isEmpty()) 0.0 else uniqueArtists.toDouble() / positives.size.toDouble()
 
         return DiscoveryMetricsReport(
-            firstSessionAcceptanceRate = firstAccept,
-            shortSkipRate30s = shortSkips,
-            savesPer100Recommendations = savesPer100,
-            newArtistReplay7dRate = newArtistReplay7d,
-            repetition30dRate = repetition30,
-            longTermArtistDiversity = diversity,
+            firstSessionAcceptanceRate = round4(firstAccept),
+            shortSkipRate30s = round4(shortSkips),
+            savesPer100Recommendations = round4(savesPer100),
+            newArtistReplay7dRate = round4(newArtistReplay7d),
+            repetition30dRate = round4(repetition30),
+            longTermArtistDiversity = round4(diversity),
             evaluatedPlays = totalPlays,
             evaluatedImpressions = impressions,
+            truncated = truncated,
         )
     }
 }

@@ -76,6 +76,31 @@ class DiscoveryMemoryStore(private val db: AuraDatabase) {
     private val q get() = db.discoveryMemoryQueries
 
     fun recordPlay(track: Track, nowMs: Long, outcome: ListenOutcome) {
+        upsertPlay(track, nowMs, outcome)
+    }
+
+    /** Writes a batch of plays inside a single SQLite transaction. */
+    fun recordPlays(records: List<PlayRecord>) {
+        if (records.isEmpty()) return
+        db.transaction {
+            for (record in records) upsertPlay(record.track, record.playedAtMs, record.outcome)
+        }
+    }
+
+    /** One-time idempotent backfill for users upgrading with existing history/library. */
+    fun backfillIfEmpty(history: HistoryStore, listening: Listening, nowMs: Long) {
+        if (listening.pauseHistory || q.entryCount().executeAsOne() > 0L) return
+        val existingEvents = history.recentEvents(5_000L)
+        val savedTracks = listening.favourites + listening.playlists.flatMap { it.tracks }
+        if (existingEvents.isEmpty() && savedTracks.isEmpty()) return
+        db.transaction {
+            if (q.entryCount().executeAsOne() > 0L) return@transaction
+            for (record in existingEvents) upsertPlay(record.track, record.playedAtMs, record.outcome)
+            for (track in savedTracks) upsertSaved(track, nowMs)
+        }
+    }
+
+    private fun upsertPlay(track: Track, nowMs: Long, outcome: ListenOutcome) {
         val key = DiscoveryVariant.recordingKey(track)
         val prev = q.findByKey(key).executeAsOneOrNull()
         val ids = mergeIds(prev?.provider_ids, track)
@@ -91,10 +116,10 @@ class DiscoveryMemoryStore(private val db: AuraDatabase) {
             skips = (prev?.skips ?: 0L) + if (skipped && !samePlay) 1L else 0L,
             impressions = prev?.impressions ?: 0L,
             saved = prev?.saved ?: 0L,
-            first_seen_ms = prev?.first_seen_ms ?: nowMs,
+            first_seen_ms = minOf(prev?.first_seen_ms ?: nowMs, nowMs),
             last_seen_ms = maxOf(prev?.last_seen_ms ?: nowMs, nowMs),
-            last_played_ms = if (skipped) (prev?.last_played_ms ?: 0L) else nowMs,
-            last_skipped_ms = if (skipped) nowMs else (prev?.last_skipped_ms ?: 0L),
+            last_played_ms = if (skipped) (prev?.last_played_ms ?: 0L) else maxOf(prev?.last_played_ms ?: 0L, nowMs),
+            last_skipped_ms = if (skipped) maxOf(prev?.last_skipped_ms ?: 0L, nowMs) else (prev?.last_skipped_ms ?: 0L),
             provider_ids = ids,
         )
     }
@@ -115,8 +140,8 @@ class DiscoveryMemoryStore(private val db: AuraDatabase) {
                     skips = prev?.skips ?: 0L,
                     impressions = (prev?.impressions ?: 0L) + 1L,
                     saved = prev?.saved ?: 0L,
-                    first_seen_ms = prev?.first_seen_ms ?: nowMs,
-                    last_seen_ms = nowMs,
+                    first_seen_ms = minOf(prev?.first_seen_ms ?: nowMs, nowMs),
+                    last_seen_ms = maxOf(prev?.last_seen_ms ?: nowMs, nowMs),
                     last_played_ms = prev?.last_played_ms ?: 0L,
                     last_skipped_ms = prev?.last_skipped_ms ?: 0L,
                     provider_ids = mergeIds(prev?.provider_ids, track),
@@ -128,27 +153,29 @@ class DiscoveryMemoryStore(private val db: AuraDatabase) {
     fun recordSaved(tracks: List<Track>, nowMs: Long) {
         if (tracks.isEmpty()) return
         db.transaction {
-            for (track in tracks) {
-                val key = DiscoveryVariant.recordingKey(track)
-                val prev = q.findByKey(key).executeAsOneOrNull()
-                q.upsert(
-                    recording_key = key,
-                    base_key = DiscoveryVariant.baseKey(track),
-                    variant_kind = DiscoveryVariant.classify(track.title),
-                    last_title = track.title,
-                    last_artist = track.artist.name,
-                    plays = prev?.plays ?: 0L,
-                    skips = prev?.skips ?: 0L,
-                    impressions = prev?.impressions ?: 0L,
-                    saved = 1L,
-                    first_seen_ms = prev?.first_seen_ms ?: nowMs,
-                    last_seen_ms = nowMs,
-                    last_played_ms = prev?.last_played_ms ?: 0L,
-                    last_skipped_ms = prev?.last_skipped_ms ?: 0L,
-                    provider_ids = mergeIds(prev?.provider_ids, track),
-                )
-            }
+            for (track in tracks) upsertSaved(track, nowMs)
         }
+    }
+
+    private fun upsertSaved(track: Track, nowMs: Long) {
+        val key = DiscoveryVariant.recordingKey(track)
+        val prev = q.findByKey(key).executeAsOneOrNull()
+        q.upsert(
+            recording_key = key,
+            base_key = DiscoveryVariant.baseKey(track),
+            variant_kind = DiscoveryVariant.classify(track.title),
+            last_title = track.title,
+            last_artist = track.artist.name,
+            plays = prev?.plays ?: 0L,
+            skips = prev?.skips ?: 0L,
+            impressions = prev?.impressions ?: 0L,
+            saved = 1L,
+            first_seen_ms = minOf(prev?.first_seen_ms ?: nowMs, nowMs),
+            last_seen_ms = maxOf(prev?.last_seen_ms ?: nowMs, nowMs),
+            last_played_ms = prev?.last_played_ms ?: 0L,
+            last_skipped_ms = prev?.last_skipped_ms ?: 0L,
+            provider_ids = mergeIds(prev?.provider_ids, track),
+        )
     }
 
     fun entry(track: Track): DiscoveryMemoryEntry? =
@@ -157,9 +184,7 @@ class DiscoveryMemoryStore(private val db: AuraDatabase) {
     fun all(): List<DiscoveryMemoryEntry> = q.allEntries().executeAsList().map { it.toEntry() }
 
     /** Recording keys that are already played, skipped or saved (for Strict Discovery Mode). */
-    fun familiarRecordingKeys(): Set<String> = q.allEntries().executeAsList()
-        .filter { it.plays > 0L || it.skips > 0L || it.saved != 0L }
-        .mapTo(HashSet()) { it.recording_key }
+    fun familiarRecordingKeys(): Set<String> = q.familiarKeys().executeAsList().toHashSet()
 
     fun isFamiliar(track: Track, includeAlternateVersions: Boolean = false): Boolean {
         val exact = q.findByKey(DiscoveryVariant.recordingKey(track)).executeAsOneOrNull()

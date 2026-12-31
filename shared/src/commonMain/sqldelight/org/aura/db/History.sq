@@ -19,6 +19,7 @@ CREATE TABLE play_event (
 CREATE INDEX idx_play_event_time ON play_event(played_at_ms);
 CREATE INDEX idx_play_event_track ON play_event(provider, track_id);
 CREATE INDEX idx_play_event_outcome_time ON play_event(outcome, played_at_ms);
+CREATE INDEX idx_play_event_dedup ON play_event(provider, track_id, played_at_ms);
 
 recordPlay:
 INSERT INTO play_event(
@@ -115,6 +116,10 @@ hasEventAt:
 SELECT 1 FROM play_event
 WHERE provider = :provider AND track_id = :trackId AND played_at_ms = :playedAtMs
 LIMIT 1;
+
+eventKeysInRange:
+SELECT provider, track_id, played_at_ms FROM play_event
+WHERE played_at_ms BETWEEN :minTs AND :maxTs;
 
 clearPlayEvents:
 DELETE FROM play_event;

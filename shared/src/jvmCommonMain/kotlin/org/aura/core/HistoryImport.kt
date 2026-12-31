@@ -43,10 +43,10 @@ object HistoryImport {
     private val lastFmDate = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm", java.util.Locale.ENGLISH)
 
     fun parse(rawText: String, filename: String = ""): Result<HistoryImportResult> {
-        if (rawText.encodeToByteArray().size > MAX_IMPORT_BYTES) {
+        if (rawText.length > MAX_IMPORT_BYTES) {
             return Result.failure(IllegalArgumentException("File exceeds 20 MB import limit."))
         }
-        val trimmed = rawText.trim()
+        val trimmed = rawText.removePrefix("\uFEFF").trim()
         if (trimmed.isEmpty()) {
             return Result.failure(IllegalArgumentException("File is empty."))
         }
@@ -79,16 +79,20 @@ object HistoryImport {
     }
 
     private fun parseJsonLines(text: String): HistoryImportResult {
-        val objects = text.lineSequence()
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .take(MAX_IMPORT_RECORDS + 1000)
-            .mapNotNull { line -> runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull() }
-            .toList()
+        val objects = ArrayList<JsonObject>()
+        var malformed = 0
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (objects.size >= MAX_IMPORT_RECORDS + 1000) break
+            val parsed = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull()
+            if (parsed == null) malformed++ else objects += parsed
+        }
         if (objects.isEmpty()) throw IllegalArgumentException("No valid JSONL entries found.")
         val first = objects.first()
         return if ("track_metadata" in first && "listened_at" in first) {
-            parseListenBrainz(JsonArray(objects))
+            val result = parseListenBrainz(JsonArray(objects))
+            result.copy(skippedRows = result.skippedRows + malformed)
         } else {
             throw IllegalArgumentException("Unrecognized JSONL listening history format.")
         }
@@ -105,16 +109,20 @@ object HistoryImport {
             val artist = obj["master_metadata_album_artist_name"]?.jsonPrimitive?.contentOrNull?.trim()
             val ms = obj["ms_played"]?.jsonPrimitive?.longOrNull ?: 0L
             val ts = parseIsoMs(obj["ts"]?.jsonPrimitive?.contentOrNull)
-            if (title.isNullOrBlank() || artist.isNullOrBlank() || ts == null || ms < 10_000L) {
+            val skipFlag = obj["skipped"]?.jsonPrimitive?.booleanOrNull == true
+            if (title.isNullOrBlank() || artist.isNullOrBlank() || ts == null || (!skipFlag && ms < 10_000L)) {
                 skipped++
                 continue
             }
             val album = obj["master_metadata_album_album_name"]?.jsonPrimitive?.contentOrNull?.trim()
             val uriId = obj["spotify_track_uri"]?.jsonPrimitive?.contentOrNull?.substringAfterLast(':').orEmpty()
                 .ifBlank { syntheticId("sp", artist, title) }
-            val skipFlag = obj["skipped"]?.jsonPrimitive?.booleanOrNull == true
-            val outcome = if (skipFlag && ms < 30_000L) ListenOutcome.EarlySkip
-            else if (ms >= 90_000L) ListenOutcome.Substantial else ListenOutcome.Partial
+            val outcome = when {
+                skipFlag && ms < 10_000L -> ListenOutcome.InstantSkip
+                skipFlag && ms < 30_000L -> ListenOutcome.EarlySkip
+                ms >= 90_000L -> ListenOutcome.Substantial
+                else -> ListenOutcome.Partial
+            }
             out += toRecord("Spotify", uriId, title, artist, album, ms, ts, outcome)
         }
         return HistoryImportResult(HistoryImportFormat.SpotifyExtended, out, skipped)
@@ -129,20 +137,20 @@ object HistoryImport {
             if (obj == null) { skipped++; continue }
             val header = obj["header"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val rawTitle = obj["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            val artist = obj["subtitles"]?.jsonArray?.firstOrNull()?.jsonObject
-                ?.get("name")?.jsonPrimitive?.contentOrNull?.let { ytTopicSuffix.replace(it.trim(), "") }
-                .orEmpty()
+            val titleUrl = obj["titleUrl"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val artistRaw = obj["subtitles"]?.jsonArray?.firstOrNull()?.jsonObject
+                ?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val artist = ytTopicSuffix.replace(artistRaw.trim(), "")
             val ts = parseIsoMs(obj["time"]?.jsonPrimitive?.contentOrNull)
             val title = ytWatchedPrefix.replace(rawTitle, "").trim()
             val isMusic = header.contains("music", ignoreCase = true) ||
-                obj["subtitles"]?.jsonArray?.firstOrNull()?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
-                    ?.contains("- Topic", ignoreCase = true) == true
+                titleUrl.contains("music.youtube.com", ignoreCase = true) ||
+                artistRaw.contains("- Topic", ignoreCase = true)
             if (!isMusic || title.isBlank() || artist.isBlank() || ts == null) {
                 skipped++
                 continue
             }
-            val videoId = obj["titleUrl"]?.jsonPrimitive?.contentOrNull
-                ?.substringAfter("v=", "")?.substringBefore('&')?.takeIf { it.length == 11 }
+            val videoId = titleUrl.substringAfter("v=", "").substringBefore('&').takeIf { it.length == 11 }
                 ?: syntheticId("yt", artist, title)
             out += toRecord("YouTube", videoId, title, artist, null, 60_000L, ts, ListenOutcome.Legacy)
         }

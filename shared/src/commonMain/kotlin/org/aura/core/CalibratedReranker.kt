@@ -153,7 +153,8 @@ object CalibratedReranker {
             val sessionScore = if (session.hasMomentum) {
                 val gMom = genres.sumOf { session.recentGenres[it] ?: 0.0 }.coerceIn(0.0, 1.0) * 1.15
                 val aMom = if (primary in session.recentArtists) 0.35 else 0.0
-                gMom + aMom
+                val shiftBonus = if (session.isTemporaryMoodShift && genres.any { it in session.temporaryMoodTags }) 0.65 else 0.0
+                gMom + aMom + shiftBonus
             } else 0.0
 
             val isDiscovery = rawAff <= 0.0
