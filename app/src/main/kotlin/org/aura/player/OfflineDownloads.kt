@@ -54,9 +54,34 @@ class OfflineDownloads(
     fun isDownloaded(track: Track): Boolean {
         if (track.isDownloadedLocal()) return runCatching {
             val file = File(Uri.parse(track.id).path.orEmpty())
-            isOwnedFile(dir, file) && file.isFile && file.length() > 0
+            isOwnedFile(dir, file) && file.isFile && file.canRead() && file.length() > 0L
         }.getOrDefault(false)
         return existingAudio(dir, downloadKey(track)) != null
+    }
+
+    fun isIncomplete(track: Track): Boolean {
+        val key = downloadKey(track)
+        val state = _states.value[key]
+        if (state is DownloadState.Downloading || state is DownloadState.Failed) return true
+        val stem = fileStem(key)
+        return AUDIO_EXTENSIONS.any { ext ->
+            val tmp = File(dir, "$stem.$ext.tmp")
+            isOwnedFile(dir, tmp) && tmp.isFile
+        }
+    }
+
+    fun existingArtworkUri(track: Track): String? {
+        val stem = if (track.isDownloadedLocal()) {
+            val file = runCatching { File(Uri.parse(track.id).path.orEmpty()) }.getOrNull() ?: return null
+            if (!isOwnedFile(dir, file)) return null
+            file.nameWithoutExtension
+        } else {
+            fileStem(downloadKey(track))
+        }
+        val art = File(dir, "$stem.art")
+        return if (isOwnedFile(dir, art) && art.isFile && art.canRead() && art.length() > 0L) {
+            Uri.fromFile(art).toString()
+        } else null
     }
 
     fun count(): Int = dir.listFiles()
@@ -343,7 +368,7 @@ class OfflineDownloads(
         fun existingAudio(root: File, key: String): File? {
             val stem = fileStem(key)
             return AUDIO_EXTENSIONS.asSequence().map { File(root, "$stem.$it") }
-                .firstOrNull { it.isFile && it.length() > 0 && isOwnedFile(root, it) }
+                .firstOrNull { it.isFile && it.canRead() && it.length() > 0 && isOwnedFile(root, it) }
         }
 
         private fun fileStem(key: String): String {

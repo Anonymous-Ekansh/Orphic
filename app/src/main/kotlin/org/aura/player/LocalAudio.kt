@@ -16,15 +16,23 @@ import java.util.UUID
 
 class LocalAudio(private val context: Context, db: AuraDatabase) {
     private val resolver = context.contentResolver
-    val library = DeviceLibrary(db) { uri ->
-        try {
-            val parsed = Uri.parse(uri)
-            if (parsed.scheme == "file") parsed.path?.let { File(it).isFile } == true
-            else resolver.openAssetFileDescriptor(parsed, "r")?.use { true } ?: false
-        } catch (_: Exception) {
-            false
+    private val downloadsDir = File(context.filesDir, "downloads")
+
+    fun isReadable(uri: String): Boolean = try {
+        val parsed = Uri.parse(uri)
+        when (parsed.scheme) {
+            "file" -> parsed.path?.let { path ->
+                val file = File(path)
+                isOwnedFile(downloadsDir, file) && file.isFile && file.canRead() && file.length() > 0L
+            } == true
+            "content" -> resolver.openAssetFileDescriptor(parsed, "r")?.use { true } ?: false
+            else -> false
         }
+    } catch (_: Exception) {
+        false
     }
+
+    val library = DeviceLibrary(db, ::isReadable)
 
     fun add(uri: Uri): Boolean {
         if (uri.scheme != "content") return false

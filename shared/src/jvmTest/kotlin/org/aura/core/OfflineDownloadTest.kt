@@ -65,4 +65,69 @@ class OfflineDownloadTest {
             assertFalse(local.canDownloadOffline(provider))
         }
     }
+
+    @Test fun offlineReadinessPreservesDuplicatesSeparatesTransfersAndRejectsPartialOrMeta() {
+        val localValid = Track("content://media/valid", "Device", "Local OK", Artist("A"), durationMs = 180_000L, availability = Availability.Local)
+        val localDeleted = Track("content://media/gone", "Device", "Deleted", Artist("B"), durationMs = 120_000L, availability = Availability.Local)
+        val ytDone = Track("yt-done", "YouTube", "Downloaded", Artist("C"), durationMs = 200_000L, availability = Availability.Stream)
+        val ytIncomplete = Track("yt-tmp", "YouTube", "Partial", Artist("D"), durationMs = 150_000L, availability = Availability.Stream)
+        val ytMissing = Track("yt-miss", "YouTube", "Not Saved", Artist("E"), durationMs = 0L, availability = Availability.Stream)
+        val metaOnly = Track("sp-1", "Spotify", "Meta Only", Artist("F"), durationMs = 210_000L, availability = Availability.MetadataOnly)
+
+        val playlist = Playlist(
+            "Flight Mix",
+            listOf(localValid, ytDone, localValid, localDeleted, ytIncomplete, ytMissing, ytMissing, metaOnly),
+        )
+        io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { error("No network allowed") }).use { http ->
+            val providers = mapOf(
+                "YouTube" to YouTubeProvider(http, { 0 }),
+                "Spotify" to SpotifyProvider(http) { 0 },
+            )
+            val report = playlist.offlineReadiness(
+                providers = providers,
+                localReadable = { it.id == "content://media/valid" },
+                isCompletedDownload = { it.id == "yt-done" },
+                isIncompleteDownload = { it.id == "yt-tmp" },
+            )
+            // Ordered occurrences: localValid (x2) + ytDone = 3 ready out of 8 total.
+            assertEquals(8, report.totalCount)
+            assertEquals(3, report.readyCount)
+            assertEquals(listOf(localValid, ytDone, localValid), report.readyTracks)
+            assertEquals(560_000L, report.readyDurationMs)
+            assertFalse(report.hasUnknownReadyDuration)
+            // Unique eligible transfers: ytIncomplete + ytMissing (deduped) = 2.
+            assertEquals(listOf("yt-tmp", "yt-miss"), report.downloadableUnique.map { it.id })
+            assertEquals(1, report.incompleteCount)
+            assertEquals(1, report.missingCount)
+            assertEquals(1, report.restrictedCount)
+            // Source playlist is unchanged.
+            assertEquals(8, playlist.tracks.size)
+        }
+    }
+
+    @Test fun offlineReadinessSupportsLargePlaylistCancellationAndUnknownDuration() {
+        val tracks = List(1_000) { i ->
+            Track("content://media/$i", "Device", "Track $i", Artist("Local"), durationMs = if (i == 0) 0L else 1000L, availability = Availability.Local)
+        }
+        val playlist = Playlist("Large", tracks)
+        val report = playlist.offlineReadiness(
+            providers = emptyMap(),
+            localReadable = { true },
+            isCompletedDownload = { false },
+        )
+        assertEquals(1_000, report.readyCount)
+        assertEquals(999_000L, report.readyDurationMs)
+        assertTrue(report.hasUnknownReadyDuration)
+
+        var checks = 0
+        assertFailsWith<IllegalStateException> {
+            playlist.offlineReadiness(
+                providers = emptyMap(),
+                localReadable = { true },
+                isCompletedDownload = { false },
+                onCheck = { if (++checks == 5) error("Cancelled") },
+            )
+        }
+        assertEquals(5, checks)
+    }
 }
