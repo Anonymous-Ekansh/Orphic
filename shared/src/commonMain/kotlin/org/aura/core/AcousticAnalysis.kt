@@ -26,6 +26,7 @@ data class AcousticProfile(
     val vocalBalance: Double = 0.5, // 0 = mostly instrumental/low-mid, 1 = mid-heavy vocal proxy
     val introMs: Long = 0L,
     val outroMs: Long = 0L,
+    val outroMeasured: Boolean = false,
     val durationMs: Long = 0L,
     val analyzedAtMs: Long = 0L,
 ) {
@@ -163,6 +164,9 @@ object AcousticAnalyzer {
         }
         val (camelot, major, keyConf) = estimateKey(chroma)
 
+        val analyzedDurationMs = samples.size * 1000L / sampleRateHz
+        val outroMeasured = fullDurationMs <= 0L || analyzedDurationMs >= fullDurationMs - 2_000L
+
         return AcousticProfile(
             bpm = bpm,
             beatConfidence = beatConfidence,
@@ -173,8 +177,9 @@ object AcousticAnalyzer {
             energy = energy,
             vocalBalance = vocalBalance,
             introMs = introMs,
-            outroMs = outroMs,
-            durationMs = if (fullDurationMs > 0L) fullDurationMs else (samples.size * 1000L / sampleRateHz),
+            outroMs = if (outroMeasured) outroMs else 0L,
+            outroMeasured = outroMeasured,
+            durationMs = if (fullDurationMs > 0L) fullDurationMs else analyzedDurationMs,
             analyzedAtMs = analyzedAtMs,
         )
     }
@@ -215,7 +220,8 @@ object AcousticAnalyzer {
 
         val normalized = if (weight > 0.0) (score / weight).coerceIn(0.0, 1.0) else 0.0
         val vocalPenalty = if (a.vocalBalance > 0.65 && b.vocalBalance > 0.65) 1_500L else 0L
-        val naturalWindow = min(a.outroMs.coerceAtLeast(2_000L), b.introMs.coerceAtLeast(2_000L))
+        val safeOutro = if (a.outroMeasured) a.outroMs.coerceAtLeast(2_000L) else 3_500L
+        val naturalWindow = min(safeOutro, b.introMs.coerceAtLeast(2_000L))
         val overlap = (naturalWindow - vocalPenalty).coerceIn(1_500L, 8_000L)
         return AcousticTransition(normalized, bpmOk, keyOk, loudDelta, overlap)
     }

@@ -60,6 +60,10 @@ data class SoundProfile(
     val effectiveTransitionMode: TransitionMode
         get() = if (transitionMode == TransitionMode.Gapless && fadeSeconds > 0) TransitionMode.Crossfade else transitionMode
 
+    val isGaplessActive: Boolean
+        get() = effectiveTransitionMode == TransitionMode.Gapless ||
+            (effectiveTransitionMode == TransitionMode.Crossfade && fadeSeconds == 0)
+
     init {
         require(bands.size == 10 && bass in 0..1000 && preamp in -30f..6f)
         require(balance in -100..100 && fadeSeconds in 0..12)

@@ -11,7 +11,7 @@ Only exact provider IDs can use completed downloads. Provider playback and disk 
 
 Live video metadata checks use a duration-compatible official recording. A separate regression rejects an unlinked 18-second edit even with identical title and artist.
 
-- **Everyday Polish & Ecosystem (Phase 6):** Added stereo mid/side `Karaoke vocal reduction` (`SoundProfile.vocalReduction` + `SoundProcessor`), `LibrarySort.Album`, `LastFmClient` scrobbling (user-supplied credentials only, zero bundled secrets), and `lockScreenLyrics`/`animatedArtwork` settings. Casting SDK, music recognition API keys, full localization, and shared-listening backend remain out of scope without external keys/services.
+- **Everyday Polish & Ecosystem (Phase 6):** Added stereo mid/side `Karaoke vocal reduction` (`SoundProfile.vocalReduction` + `SoundProcessor`), `LibrarySort.Album`, and zero-secret `LastFmClient` scrobbling core. Unwired toggles for predictive background mixes, lock-screen lyrics, and animated artwork are intentionally omitted from Settings until connected. Casting SDK, music recognition API keys, full localization, and shared-listening backend remain out of scope without external keys/services.
 
 - **Advanced Audio Transitions (Phase 5):** Added `TransitionMode` (`Gapless`, `Crossfade`, `Smart Mix`) in `SoundProfile` and `AudioTools.kt`, plus `TransitionPlanner` enforcing gapless playback on same-album sequences, live recordings, and Power Saver mode. `Smart Mix` uses verified `AcousticAnalyzer` overlap windows only when both tracks have cached acoustic profiles.
 

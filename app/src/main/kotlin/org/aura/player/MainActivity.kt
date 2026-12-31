@@ -897,6 +897,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun checkUpdates(automatic: Boolean = false) {
+        if (automatic && listening.value.offlineMode) return
         if (!automatic) manualCheck = true
         if (checking) return
         checking = true
@@ -1726,6 +1727,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun refreshForYou() {
         val now = System.currentTimeMillis()
         val listeningNow = listening.value
+        if (listeningNow.offlineMode) {
+            forYouJob?.cancel()
+            forYouNotice.value = "Offline mode is on. Turn it off to load new recommendations."
+            forYouLoading.value = false
+            return
+        }
         if (listeningNow.pauseHistory) {
             forYouJob?.cancel()
             forYouSections.value = emptyList()
@@ -1863,7 +1870,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             val base = SmartSectionPlanner.rankLocal(request, snapshot, listeningNow, now, hour, ranker, limit = 12, quality = quality)
             if (request.kind == SmartSection.HiddenGems && base.size < 12 && !listeningNow.pauseHistory) {
                 val loved = (listeningNow.favourites.map { it.artist.name } + snapshot.topArtists).toSet()
-                val topKeys = allStats.value.topTracks.mapTo(HashSet()) { RecommendationEngine.trackKey(it.track) }
+                val topKeys = allStats.value.topTracks.mapTo(HashSet()) { RecommendationEngine.trackKey(it.track) } +
+                    snapshot.trackSignals.values.filter { it.plays >= 2 }.mapTo(HashSet()) { RecommendationEngine.trackKey(it.track) }
                 val memMap = withContext(Dispatchers.IO) { runCatching { discoveryMemory.all().associateBy { it.recordingKey } }.getOrDefault(emptyMap()) }
                 val localPool = listeningNow.playlists.flatMap { it.tracks } + listeningNow.recent
                 val used = base.mapTo(HashSet()) { DiscoveryVariant.recordingKey(it.track) }
@@ -2240,6 +2248,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val similar = sideBSimilarEdges
         sideB.value = current.copy(refreshing = true, enriching = false)
         sideBRefreshJob = viewModelScope.launch {
+            val acousticMap = withContext(Dispatchers.IO) { applicationState.acoustics.cachedMap() }
+            val offlineCheck: (Track) -> Boolean = { track ->
+                track.availability == Availability.Local || downloader.isDownloaded(track)
+            }
             val result = withContext(Dispatchers.Default) {
                 SideBPlanner.swapOne(
                     plan = plan,
@@ -2252,6 +2264,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     graphEdges = graph,
                     similarArtistEdges = similar,
                     excludedRecordings = current.excludedRecordings,
+                    acoustic = acousticMap,
+                    isOfflineAvailable = offlineCheck,
                 )
             }
             sideB.update { latest ->
@@ -2369,6 +2383,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     graphEdges = graphSnapshot,
                     similarArtistEdges = similarSnapshot,
                     excludedRecordings = excludedSnapshot,
+                    acoustic = applicationState.acoustics.cachedMap(),
+                    isOfflineAvailable = { track ->
+                        track.availability == Availability.Local || downloader.isDownloaded(track)
+                    },
                 )
             }
             ensureActive()
@@ -2672,6 +2690,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val nowMs = System.currentTimeMillis()
         val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val snapshotListening = listening.value
+        if (snapshotListening.offlineMode) {
+            picks.value = Feed("", loading = false)
+            pickReasons.value = emptyList()
+            dailyMixes.value = emptyList()
+            homeArms = emptyMap()
+            return
+        }
         if (snapshotListening.pauseHistory) {
             picks.value = Feed("", loading = false)
             pickReasons.value = emptyList()

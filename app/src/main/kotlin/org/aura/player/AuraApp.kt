@@ -114,7 +114,7 @@ class AuraApp : Application() {
                 single { HistoryStore(get()) }
                 single { DiscoveryMemoryStore(get()) }
                 single { LocalAudio(app, get()) }
-                single { OfflineDownloads(app, streamHttpClient, provider, spotifyProvider, get(), artworkLoader, diagnostics) }
+                single { OfflineDownloads(app, streamHttpClient, provider, spotifyProvider, get(), artworkLoader, diagnostics) { track, file -> acoustics.analyzeFile(track, file) } }
                 single { http }
                 single { provider }
                 single { spotifyProvider }
