@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
             val downloadsLabel by model.downloadsLabel.collectAsStateWithLifecycle()
             val downloadStates by model.downloadStates.collectAsStateWithLifecycle()
             val playlistDownloads by model.playlistDownloads.collectAsStateWithLifecycle()
+            val offlineReadiness by model.offlineReadiness.collectAsStateWithLifecycle()
             val lbUser by model.listenBrainzUser.collectAsStateWithLifecycle()
             val lbBusy by model.listenBrainzBusy.collectAsStateWithLifecycle()
             val lbError by model.listenBrainzError.collectAsStateWithLifecycle()
@@ -316,6 +317,10 @@ class MainActivity : ComponentActivity() {
                 isTrackDownloaded = model::isTrackDownloaded,
                 onDownloadTrack = model::downloadTrack,
                 onDownloadPlaylist = model::downloadPlaylist,
+                offlineReadiness = offlineReadiness,
+                onCheckOfflineReadiness = model::checkPlaylistOffline,
+                onPlayOfflineAvailable = model::playPlaylistOffline,
+                onDismissOfflineReadiness = model::closeOfflineReadiness,
                 onRemoveDownload = model::removeDownload,
                 onClearDownloadError = model::clearDownloadError,
                 listenBrainzUser = lbUser,
@@ -488,6 +493,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val downloadStates get() = downloader.states
     val playlistDownloads = MutableStateFlow<Map<String, PlaylistDownloadProgress>>(emptyMap())
     private val playlistDownloadJobs = mutableMapOf<String, Job>()
+    val offlineReadiness = MutableStateFlow(OfflineReadinessState())
+    private var offlineScanJob: Job? = null
+    @Volatile private var offlineQueueKeys: List<String>? = null
     val listenBrainzUser = MutableStateFlow<String?>(null)
     val listenBrainzBusy = MutableStateFlow(false)
     val listenBrainzError = MutableStateFlow<String?>(null)
@@ -536,6 +544,89 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }.onFailure { err ->
                 message.value = err.message ?: "Couldn’t download “${track.title}”."
             }
+        }
+    }
+
+    fun checkPlaylistOffline(playlist: Playlist) {
+        offlineScanJob?.cancel()
+        offlineReadiness.value = OfflineReadinessState(open = true, playlist = playlist, scanning = true)
+        offlineScanJob = viewModelScope.launch {
+            val providers = catalogue.providers.associateBy { it.name }
+            val report = withContext(Dispatchers.IO) {
+                playlist.offlineReadiness(
+                    providers = providers,
+                    localReadable = { track -> track.provider == local.library.name && local.isReadable(track.id) },
+                    isCompletedDownload = downloader::isDownloaded,
+                    isIncompleteDownload = downloader::isIncomplete,
+                    onCheck = { coroutineContext.ensureActive() },
+                )
+            }
+            ensureActive()
+            offlineReadiness.update { current ->
+                if (!current.open || current.playlist?.name != playlist.name) current
+                else current.copy(scanning = false, revalidating = false, report = report)
+            }
+        }
+    }
+
+    fun closeOfflineReadiness() {
+        offlineScanJob?.cancel()
+        offlineReadiness.value = OfflineReadinessState()
+    }
+
+    /** Revalidates offline files off the UI thread and plays only verified ready occurrences. */
+    fun playPlaylistOffline(playlist: Playlist) {
+        offlineScanJob?.cancel()
+        offlineReadiness.update { it.copy(revalidating = true) }
+        offlineScanJob = viewModelScope.launch {
+            val providers = catalogue.providers.associateBy { it.name }
+            val report = withContext(Dispatchers.IO) {
+                playlist.offlineReadiness(
+                    providers = providers,
+                    localReadable = { track -> track.provider == local.library.name && local.isReadable(track.id) },
+                    isCompletedDownload = downloader::isDownloaded,
+                    isIncompleteDownload = downloader::isIncomplete,
+                    onCheck = { coroutineContext.ensureActive() },
+                )
+            }
+            ensureActive()
+            if (report.readyTracks.isEmpty()) {
+                offlineReadiness.update {
+                    it.copy(scanning = false, revalidating = false, report = report)
+                }
+                message.value = "No tracks in “${playlist.name}” are available offline right now."
+                return@launch
+            }
+            val offlineQueue = withContext(Dispatchers.IO) {
+                report.readyTracks.map { track ->
+                    val localArt = track.artwork?.takeIf {
+                        it.startsWith("file://") || it.startsWith("content://")
+                    } ?: downloader.existingArtworkUri(track)
+                    track.copy(artwork = localArt)
+                }
+            }
+            ensureActive()
+            autoplayJob?.cancel()
+            lyricJob?.cancel()
+            relatedJob?.cancel()
+            lyrics.value = null
+            lyricsTranslation.value = null
+            lyricsLoading.value = false
+            related.value = emptyList()
+            offlineQueueKeys = offlineQueue.map(::recTrackKey)
+            closeOfflineReadiness()
+            engine.play(Playlist("${playlist.name} (Offline)", offlineQueue), offlineQueue.first(), 0)
+        }
+    }
+
+    private fun isActiveOfflineQueue(state: Playback): Boolean {
+        val pinned = offlineQueueKeys ?: return false
+        if (state.queue.isEmpty()) return false
+        return if (state.queue.map(::recTrackKey) == pinned) {
+            true
+        } else {
+            offlineQueueKeys = null
+            false
         }
     }
 
@@ -3160,6 +3251,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch {
             engine.state.collect { state ->
                 if (!profileReady.value || !state.playing || state.buffering || state.error != null) return@collect
+                if (isActiveOfflineQueue(state)) return@collect
                 if (listening.value.pauseHistory && state.current?.provider != youtube.name) return@collect
                 val req = autoplay.maybeRequest(state, listening.value) ?: return@collect
                 autoplayJob?.cancel()
@@ -3304,6 +3396,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     related.value = emptyList()
                     lyricsLoading.value = false
                     val track = engine.state.value.current ?: return@collect
+                    if (isActiveOfflineQueue(engine.state.value)) return@collect
                     val target = if (track.durationMs > 0) track else {
                         track.copy(durationMs = engine.state.value.duration)
                     }

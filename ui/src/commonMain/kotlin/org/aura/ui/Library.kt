@@ -849,6 +849,10 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                                     },
                                     onClick = { a.downloadPlaylist(playlist) },
                                 )
+                                Spacer(Modifier.width(8.dp))
+                                TextButton(onClick = { a.checkOfflineReadiness(playlist) }) {
+                                    Text("Available offline", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                             Spacer(Modifier.weight(1f))
                             TextButton({ sorting = true }) { Text("Sort by · " + a.saved.librarySort.label, color = p.sub) }

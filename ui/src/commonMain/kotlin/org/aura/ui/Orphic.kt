@@ -55,6 +55,7 @@ internal class Actions(
     val playlistDownloads: Map<String, PlaylistDownloadProgress> = emptyMap(),
     val downloadTrack: (Track) -> Unit = {},
     val downloadPlaylist: (Playlist) -> Unit = {},
+    val checkOfflineReadiness: (Playlist) -> Unit = {},
     val removeDownload: (Track) -> Unit = {},
     val clearDownloadError: (String) -> Unit = {},
     val defaultLyricsLanguage: String = "en",
@@ -160,6 +161,10 @@ fun Orphic(
     isTrackDownloaded: (Track) -> Boolean = { it.isDownloadedLocal() },
     onDownloadTrack: (Track) -> Unit = {},
     onDownloadPlaylist: (Playlist) -> Unit = {},
+    offlineReadiness: OfflineReadinessState = OfflineReadinessState(),
+    onCheckOfflineReadiness: (Playlist) -> Unit = {},
+    onPlayOfflineAvailable: (Playlist) -> Unit = {},
+    onDismissOfflineReadiness: () -> Unit = {},
     onRemoveDownload: (Track) -> Unit = {},
     onClearDownloadError: (String) -> Unit = {},
     listenBrainzUser: String? = null,
@@ -247,6 +252,7 @@ fun Orphic(
             playlistDownloads = playlistDownloads,
             downloadTrack = { track -> pendingDownload = track.title to { onDownloadTrack(track) } },
             downloadPlaylist = { playlist -> pendingDownload = playlist.name to { onDownloadPlaylist(playlist) } },
+            checkOfflineReadiness = onCheckOfflineReadiness,
             removeDownload = onRemoveDownload,
             clearDownloadError = onClearDownloadError,
             defaultLyricsLanguage = defaultLyricsLanguage,
@@ -628,6 +634,15 @@ fun Orphic(
                         listening = listening,
                         libraryTracks = library.tracks,
                         actions = sideBActions,
+                    )
+                }
+                if (offlineReadiness.open) {
+                    OfflineReadinessSheet(
+                        state = offlineReadiness,
+                        onPlayAvailable = onPlayOfflineAvailable,
+                        onDownloadMissing = { pl -> pendingDownload = pl.name to { onDownloadPlaylist(pl) } },
+                        onRecheck = onCheckOfflineReadiness,
+                        onDismiss = onDismissOfflineReadiness,
                     )
                 }
                 if (showEq) {
