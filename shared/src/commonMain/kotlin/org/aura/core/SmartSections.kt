@@ -665,7 +665,7 @@ object SmartSectionPlanner {
         return SectionRequest(
             kind = SmartSection.BecauseYouPlayed,
             key = SmartSection.BecauseYouPlayed.id,
-            title = "Because you played ${seed.title}",
+            title = "Because you played ${shelfDisplayTitle(seed.title)}",
             subtitle = "Songs that share its sound and mood",
             queries = queries.distinct().take(3),
             seeds = listOf(seed),
@@ -794,7 +794,7 @@ object SmartSectionPlanner {
                 val seed = request.seeds.firstOrNull()
                 if (seed != null) "Continues ${seed.artist.name}" else "Continues the vibe"
             }
-            SmartSection.BecauseYouPlayed -> "Because you played ${request.seeds.firstOrNull()?.title ?: artist}"
+            SmartSection.BecauseYouPlayed -> "Because you played ${request.seeds.firstOrNull()?.title?.let(::shelfDisplayTitle) ?: artist}"
             SmartSection.FreshReleases -> "New from $artist"
             SmartSection.YourDailyMix -> "${request.tag ?: "Daily"} pick for you"
             SmartSection.DiscoverWeekly -> if (signal == null && !snapshot.isKnownArtist(track)) "New for you this week" else "Worth another listen"

@@ -293,3 +293,90 @@ object AcousticAnalyzer {
         return if (den <= 1e-12) 0.0 else num / den
     }
 }
+
+/**
+ * Reorders upcoming queue tracks greedily by verified Camelot key and BPM proximity.
+ * Leaves already-played tracks, the current track, and unmeasured tracks untouched in order.
+ */
+object HarmonicQueue {
+    private fun measuredProfile(track: Track, acoustic: Map<String, AcousticProfile>): AcousticProfile? =
+        acoustic[downloadKey(track)]?.takeIf { it.hasVerifiedBpm || it.hasVerifiedKey }
+
+    fun countMeasuredUpcoming(
+        tracks: List<Track>,
+        acoustic: Map<String, AcousticProfile>,
+        startIndex: Int,
+    ): Int {
+        if (startIndex < -1 || startIndex >= tracks.lastIndex) return 0
+        var count = 0
+        for (i in (startIndex + 1) until tracks.size) {
+            if (measuredProfile(tracks[i], acoustic) != null) count++
+        }
+        return count
+    }
+
+    fun order(
+        tracks: List<Track>,
+        acoustic: Map<String, AcousticProfile>,
+        startIndex: Int,
+    ): List<Track> {
+        val anchorIdx = startIndex.coerceIn(-1, tracks.lastIndex)
+        if (anchorIdx >= tracks.lastIndex - 1) return tracks
+        val head = if (anchorIdx >= 0) tracks.subList(0, anchorIdx + 1) else emptyList()
+        val tail = tracks.subList(anchorIdx + 1, tracks.size)
+
+        val measured = mutableListOf<Pair<Track, AcousticProfile>>()
+        val unmeasured = mutableListOf<Track>()
+        for (t in tail) {
+            val p = measuredProfile(t, acoustic)
+            if (p != null) measured += t to p else unmeasured += t
+        }
+        if (measured.size < 2) return tracks
+
+        val remaining = measured.toMutableList()
+        val ordered = mutableListOf<Track>()
+        var currentProfile = if (anchorIdx >= 0) measuredProfile(tracks[anchorIdx], acoustic) else null
+
+        if (currentProfile == null) {
+            val first = remaining.removeAt(0)
+            ordered += first.first
+            currentProfile = first.second
+        }
+
+        while (remaining.isNotEmpty()) {
+            val prev = currentProfile!!
+            var bestIdx = 0
+            var bestDist = Double.MAX_VALUE
+            for (i in remaining.indices) {
+                val dist = distance(prev, remaining[i].second)
+                if (dist < bestDist) {
+                    bestDist = dist
+                    bestIdx = i
+                }
+            }
+            val next = remaining.removeAt(bestIdx)
+            ordered += next.first
+            currentProfile = next.second
+        }
+        return head + ordered + unmeasured
+    }
+
+    private fun distance(a: AcousticProfile, b: AcousticProfile): Double {
+        var total = 0.0
+        var weight = 0.0
+        if (a.hasVerifiedKey && b.hasVerifiedKey) {
+            val keyDist = AcousticAnalyzer.camelotDistance(a.camelotNumber, a.camelotMajor, b.camelotNumber, b.camelotMajor) / 6.0
+            total += keyDist * 0.65
+            weight += 0.65
+        }
+        if (a.hasVerifiedBpm && b.hasVerifiedBpm) {
+            val diff = min(
+                abs(a.bpm - b.bpm),
+                min(abs(a.bpm * 2.0 - b.bpm), abs(a.bpm - b.bpm * 2.0)),
+            )
+            total += (diff / 40.0).coerceIn(0.0, 1.0) * 0.35
+            weight += 0.35
+        }
+        return if (weight > 0.0) total / weight else 1.0
+    }
+}

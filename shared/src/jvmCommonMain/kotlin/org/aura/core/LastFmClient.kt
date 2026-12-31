@@ -4,15 +4,49 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.forms.submitForm
 import io.ktor.http.Parameters
 import io.ktor.http.isSuccess
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
 import java.security.MessageDigest
 
 /** User-provided Last.fm API credentials (never bundled or hardcoded in Orphic). */
+@Serializable
 data class LastFmCredentials(
     val apiKey: String,
     val apiSecret: String,
     val sessionKey: String,
 ) {
     val isValid: Boolean get() = apiKey.isNotBlank() && apiSecret.isNotBlank() && sessionKey.isNotBlank()
+}
+
+/** Stores optional user-supplied Last.fm credentials separately from backups via Keystore encryption. */
+class LastFmAuthStore(
+    private val file: File,
+    private val cipher: SecretCipher,
+) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    fun load(): LastFmCredentials? {
+        if (!file.exists()) return null
+        return try {
+            val plain = cipher.decrypt(file.readBytes())
+            json.decodeFromString(LastFmCredentials.serializer(), plain.decodeToString())
+                .takeIf(LastFmCredentials::isValid)
+        } catch (_: Exception) {
+            clear()
+            null
+        }
+    }
+
+    fun save(creds: LastFmCredentials) {
+        val encoded = json.encodeToString(LastFmCredentials.serializer(), creds).encodeToByteArray()
+        writeAtomic(file, cipher.encrypt(encoded))
+    }
+
+    fun clear() {
+        runCatching { file.delete() }
+        runCatching { File(file.parentFile, "${file.name}.tmp").delete() }
+    }
 }
 
 /** Minimal Last.fm scrobbling client following the official MD5 `api_sig` spec. */

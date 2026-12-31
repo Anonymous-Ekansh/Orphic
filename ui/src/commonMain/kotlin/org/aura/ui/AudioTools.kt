@@ -319,3 +319,132 @@ private fun Float.db() = "${(this * 10).roundToInt() / 10f} dB"
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable internal fun LastFmSheet(
+    connected: Boolean,
+    enabled: Boolean,
+    error: String?,
+    onConnect: (apiKey: String, apiSecret: String, sessionKey: String) -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onDisconnect: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = O
+    var apiKey by remember { mutableStateOf("") }
+    var apiSecret by remember { mutableStateOf("") }
+    var sessionKey by remember { mutableStateOf("") }
+    val ready = apiKey.isNotBlank() && apiSecret.isNotBlank() && sessionKey.isNotBlank()
+    ModalBottomSheet(
+        onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = p.sheetBg,
+        contentColor = p.ink,
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(38.dp, 4.dp).background(p.sub.copy(alpha = 0.34f), EdgePill))
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = Gut, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Heading("Last.fm", 24)
+            Text(
+                "Opt-in scrobbling using your own Last.fm API credentials. Keys are encrypted in Android Keystore and excluded from backups and logs.",
+                color = p.sub,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+            )
+            error?.let {
+                Box(Modifier.fillMaxWidth().background(p.lime.copy(alpha = 0.12f), Edge).padding(12.dp)) {
+                    Text(it, color = p.limeInk, fontSize = 13.sp)
+                }
+            }
+            if (!connected) {
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = p.limeInk,
+                    unfocusedBorderColor = p.hairlineStrong,
+                    focusedTextColor = p.ink,
+                    unfocusedTextColor = p.ink,
+                    cursorColor = p.limeInk,
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it.trim() },
+                    singleLine = true,
+                    placeholder = { Text("Last.fm API key", color = p.sub) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors,
+                )
+                OutlinedTextField(
+                    value = apiSecret,
+                    onValueChange = { apiSecret = it.trim() },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    placeholder = { Text("Last.fm API secret", color = p.sub) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors,
+                )
+                OutlinedTextField(
+                    value = sessionKey,
+                    onValueChange = { sessionKey = it.trim() },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    placeholder = { Text("Last.fm session key", color = p.sub) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors,
+                )
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(EdgePill)
+                        .background(if (ready) p.lime else p.panelFill)
+                        .clickable(enabled = ready) { onConnect(apiKey, apiSecret, sessionKey) }
+                        .padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Save & enable",
+                        color = if (ready) p.onLime else p.sub,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().surfacePanel(SegmentPos.Single).padding(horizontal = 14.dp, vertical = 12.dp),
+                    Arrangement.SpaceBetween,
+                    Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Last.fm connected", color = p.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Label(if (enabled) "Scrobbling active" else "Scrobbling paused", p.sub)
+                    }
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = onToggleEnabled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = p.onLime,
+                            checkedTrackColor = p.lime,
+                        ),
+                    )
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(EdgePill)
+                        .background(p.panelFill)
+                        .clickable(onClick = onDisconnect)
+                        .padding(vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Disconnect Last.fm", color = p.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}

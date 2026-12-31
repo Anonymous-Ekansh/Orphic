@@ -11,6 +11,8 @@ Only exact provider IDs can use completed downloads. Provider playback and disk 
 
 Live video metadata checks use a duration-compatible official recording. A separate regression rejects an unlinked 18-second edit even with identical title and artist.
 
+- **Best Practices Pass (Phase 7):** Added offline `LyricRomanizer` (Devanagari, Gurmukhi, Hangul, Hiragana/Katakana) with a `Romanize` toggle inside `LyricsPanel`, improved `ArtworkLoader.trimLetterbox` for square-padded and slightly noisy dark bars, `HarmonicQueue` Camelot/BPM upcoming-queue sorting via `engine.move`, encrypted opt-in `LastFmAuthStore` + Settings dialog wired alongside ListenBrainz (respecting `Pause history` and `Offline mode`, zero hardcoded secrets), and `shelfDisplayTitle` to keep Home/For You shelf headings concise without mutating track metadata.
+
 - **Everyday Polish & Ecosystem (Phase 6):** Added stereo mid/side `Karaoke vocal reduction` (`SoundProfile.vocalReduction` + `SoundProcessor`), `LibrarySort.Album`, and zero-secret `LastFmClient` scrobbling core. Unwired toggles for predictive background mixes, lock-screen lyrics, and animated artwork are intentionally omitted from Settings until connected. Casting SDK, music recognition API keys, full localization, and shared-listening backend remain out of scope without external keys/services.
 
 - **Advanced Audio Transitions (Phase 5):** Added `TransitionMode` (`Gapless`, `Crossfade`, `Smart Mix`) in `SoundProfile` and `AudioTools.kt`, plus `TransitionPlanner` enforcing gapless playback on same-album sequences, live recordings, and Power Saver mode. `Smart Mix` uses verified `AcousticAnalyzer` overlap windows only when both tracks have cached acoustic profiles.
