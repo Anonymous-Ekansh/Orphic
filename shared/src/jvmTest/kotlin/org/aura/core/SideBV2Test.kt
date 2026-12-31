@@ -74,5 +74,33 @@ class SideBV2Test {
         assertTrue(rising.reasons.values.any { it.contains("measured") })
         assertEquals(4, SideBOptions(duration = SideBDuration.M15).targetTrackCount(10))
         assertEquals(25, SideBOptions(duration = SideBDuration.M90).targetTrackCount(10))
+
+        // swapOne and refreshRemaining must preserve plan.options (OfflineOnly) instead of falling back to Online.
+        val onlineExtra = song("onl", "Mid D", "Online Only")
+        val swapped = SideBPlanner.swapOne(
+            plan = metadataOnly,
+            intermediateIndex = 0,
+            candidates = listOf(low, high, offlineTrack, onlineExtra),
+            listening = Listening(),
+            isOfflineAvailable = { it.id == "off" },
+        )
+        assertIs<SideBSwapResult.Unavailable>(swapped)
+        val refreshed = SideBPlanner.refreshRemaining(
+            plan = metadataOnly,
+            lockedIntermediateIndices = emptySet(),
+            candidates = listOf(low, high, offlineTrack, onlineExtra),
+            listening = Listening(),
+            isOfflineAvailable = { it.id == "off" },
+        )
+        assertEquals(listOf("op", "off", "cl"), refreshed.tracks.map { it.id })
+
+        // Truncated 8s decode of a 240s track must NOT claim outroMeasured.
+        val sr = 11_025
+        val samples = FloatArray(sr * 8) { i -> (sin(2.0 * PI * 440.0 * i / sr) * 0.4).toFloat() }
+        val trunc = assertNotNull(AcousticAnalyzer.analyzePcm(samples, sr, fullDurationMs = 240_000L, analyzedAtMs = 2L))
+        assertFalse(trunc.outroMeasured)
+        assertEquals(0L, trunc.outroMs)
+        val full = assertNotNull(AcousticAnalyzer.analyzePcm(samples, sr, fullDurationMs = 8_000L, analyzedAtMs = 2L))
+        assertTrue(full.outroMeasured)
     }
 }
