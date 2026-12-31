@@ -33,6 +33,26 @@ class AuraApp : Application() {
     val sleepTimer = kotlinx.coroutines.flow.MutableStateFlow(SleepTimer.Off)
     lateinit var youtube: YouTubeProvider
     lateinit var spotify: SpotifyProvider
+    @Volatile private var wifiAudioQuality: AudioQuality = AudioQuality.High
+    @Volatile private var mobileAudioQuality: AudioQuality? = null
+    @Volatile private var activeMetered: Boolean = false
+
+    fun setAudioQuality(wifi: AudioQuality, mobile: AudioQuality?) {
+        wifiAudioQuality = wifi
+        mobileAudioQuality = mobile
+        applyNetworkQuality()
+    }
+
+    fun onNetworkMetered(metered: Boolean) {
+        if (activeMetered == metered) return
+        activeMetered = metered
+        applyNetworkQuality()
+    }
+
+    private fun applyNetworkQuality() {
+        if (!::youtube.isInitialized) return
+        youtube.audioQuality = if (activeMetered) (mobileAudioQuality ?: wifiAudioQuality) else wifiAudioQuality
+    }
     lateinit var streamHttpClient: OkHttpClient
     lateinit var artworkLoader: ArtworkLoader
     @OptIn(UnstableApi::class)

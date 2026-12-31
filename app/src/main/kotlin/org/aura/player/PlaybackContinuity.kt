@@ -24,7 +24,7 @@ internal class MusicBuffer(private val localCopies: Set<String>, private val dat
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE), 12_000, 45_000, 450, 2500,
     C.LENGTH_UNSET, true, 5_000, false,
 ) {
-    @Volatile var constrained = true
+    @Volatile var tier: NetworkTier = NetworkTier.Constrained
     @Volatile var preload = false
     @Volatile private var recoveringUntil = 0L
     private fun unstable() = SystemClock.elapsedRealtime() < recoveringUntil
@@ -35,10 +35,10 @@ internal class MusicBuffer(private val localCopies: Set<String>, private val dat
         if (!local && p.rebuffering) recoveringUntil = SystemClock.elapsedRealtime() + 60_000L
         val targetMs = when {
             local -> 80
-            p.rebuffering && constrained -> 4000
+            p.rebuffering && tier in setOf(NetworkTier.Offline, NetworkTier.Constrained) -> 4000
             p.rebuffering -> 2500
-            constrained || unstable() -> 1000
-            else -> 400
+            unstable() -> 1000
+            else -> tier.startBufferMs
         }
         return p.bufferedDurationUs >= targetMs * 1000L * p.playbackSpeed
     }
@@ -56,8 +56,8 @@ internal class MusicBuffer(private val localCopies: Set<String>, private val dat
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
         val target = when {
             parameters.timeline.local(parameters.mediaPeriodId.periodUid) -> 12_000_000L
-            constrained || parameters.rebuffering || unstable() -> 42_000_000L
-            else -> 25_000_000L
+            parameters.rebuffering || unstable() -> 42_000_000L
+            else -> tier.aheadBufferUs
         }
         // Keep Media3's internal loading state up to date even at our own limit.
         return super.shouldContinueLoading(parameters) &&
@@ -67,7 +67,7 @@ internal class MusicBuffer(private val localCopies: Set<String>, private val dat
     override fun shouldContinuePreloading(timeline: Timeline, mediaPeriodId: MediaSource.MediaPeriodId,
                                          bufferedDurationUs: Long): Boolean =
         preload && (timeline.local(mediaPeriodId.periodUid) ||
-            (!constrained && !dataSaver() && !unstable())) &&
+            (tier.preloadMs > 0L && !dataSaver() && !unstable())) &&
             super.shouldContinuePreloading(timeline, mediaPeriodId, bufferedDurationUs)
 
     private val localSchemes = setOf("file", "content")
@@ -130,14 +130,17 @@ internal class PlaybackContinuity(
         override fun onLost(lost: Network) {
             if (lost != network) return
             online = false
-            buffer.constrained = true
+            buffer.tier = NetworkTier.Offline
+            applyPreloadConfig()
         }
         override fun onCapabilitiesChanged(current: Network, capabilities: NetworkCapabilities) {
             if (current != network) return
             val previouslyOnline = online
             online = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            buffer.constrained = !online || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
-                capabilities.linkDownstreamBandwidthKbps in 1..1024
+            val metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            app.onNetworkMetered(metered)
+            buffer.tier = NetworkTier.from(online, metered, capabilities.linkDownstreamBandwidthKbps)
+            applyPreloadConfig()
             if (online && !previouslyOnline && waiting != null) {
                 handler.removeCallbacks(retry)
                 handler.postDelayed(retry, 250L)
@@ -145,12 +148,23 @@ internal class PlaybackContinuity(
         }
     }
 
+    private fun applyPreloadConfig() {
+        val targetUs = buffer.tier.preloadMs * 1_000L
+        if (player.preloadConfiguration.targetPreloadDurationUs != targetUs) {
+            player.preloadConfiguration = ExoPlayer.PreloadConfiguration(targetUs)
+        }
+    }
+
     init {
         player.addListener(this)
-        player.preloadConfiguration = ExoPlayer.PreloadConfiguration(4_000_000L)
+        applyPreloadConfig()
         updatePreloading()
         runCatching { connectivity.registerDefaultNetworkCallback(callback, handler) }
-            .onFailure { online = true }
+            .onFailure {
+                online = true
+                buffer.tier = NetworkTier.Standard
+                applyPreloadConfig()
+            }
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -161,9 +175,16 @@ internal class PlaybackContinuity(
         if (attempts >= 2) return
         val http = error.failedHttpInfo(System.currentTimeMillis())
         val expired = http?.urlExpired == true && http.status in listOf(403, 410)
-        val connectionError = http == null && (error.providerFailure()?.retryOnce == true ||
+        val transientHttp = http != null && !expired && httpFailure(http.status).retryOnce
+        val transientIo = error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED &&
+            generateSequence<Throwable>(error) { it.cause }.any {
+                it is java.net.SocketTimeoutException || it is java.net.UnknownHostException ||
+                    it is java.io.EOFException || it is java.io.InterruptedIOException
+            }
+        val connectionError = transientHttp || (http == null && (error.providerFailure()?.retryOnce == true ||
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+            transientIo))
         val renew = expired || error.changedRendition()
         if (!connectionError && (!renew || attempts != 0)) return
         val window = currentWindow() ?: return

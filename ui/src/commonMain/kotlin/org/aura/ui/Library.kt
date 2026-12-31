@@ -1417,6 +1417,7 @@ private class QueuePreview(tracks: List<Track>) {
     var pickSpeed by remember { mutableStateOf(false) }
     var pickPitch by remember { mutableStateOf(false) }
     var pickQuality by remember { mutableStateOf(false) }
+    var pickMobileQuality by remember { mutableStateOf(false) }
     var pickLyricsSize by remember { mutableStateOf(false) }
     var pickLyricsTranslation by remember { mutableStateOf(false) }
     var pickSleep by remember { mutableStateOf(false) }
@@ -1496,11 +1497,20 @@ private class QueuePreview(tracks: List<Track>) {
     }
     if (pickQuality) {
         OptionSheet(
-            title = "Streaming quality",
+            title = "Wi-Fi streaming quality",
             items = AudioQuality.entries.map { it to it.label },
             selected = s.audioQuality,
             onSelect = { q -> a.change { it.copy(audioQuality = q) } },
             onDismiss = { pickQuality = false },
+        )
+    }
+    if (pickMobileQuality) {
+        OptionSheet(
+            title = "Mobile data quality",
+            items = listOf(null to "Same as Wi-Fi") + AudioQuality.entries.map { it to it.label },
+            selected = s.mobileAudioQuality,
+            onSelect = { q -> a.change { it.copy(mobileAudioQuality = q) } },
+            onDismiss = { pickMobileQuality = false },
         )
     }
     if (showSignal) {
@@ -1687,15 +1697,23 @@ private class QueuePreview(tracks: List<Track>) {
             "Playback & audio" -> Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
                     SettingsValueRow(
                         icon = Glyph.Bars,
-                        title = "Streaming quality",
+                        title = "Wi-Fi streaming quality",
                         subtitle = when (s.audioQuality) {
                             AudioQuality.PreferLossless -> "Prefer FLAC when offered. Otherwise use high quality."
                             AudioQuality.PreferAac -> "Prefer AAC when offered. Otherwise use high quality."
-                            else -> "Applies to online streams. Local files use their original format."
+                            else -> "Applies on unmetered networks. Local files use their original format."
                         },
                         value = s.audioQuality.label,
                         pos = SegmentPos.First,
                         onClick = { pickQuality = true },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Bars,
+                        title = "Mobile data quality",
+                        subtitle = "Overrides quality on metered connections.",
+                        value = s.mobileAudioQuality?.label ?: "Same as Wi-Fi",
+                        pos = SegmentPos.Middle,
+                        onClick = { pickMobileQuality = true },
                     )
                     SettingsValueRow(
                         icon = Glyph.Speed,

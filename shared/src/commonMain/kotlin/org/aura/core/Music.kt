@@ -127,7 +127,18 @@ data class AudioSignal(
     val bitDepth: Int? = null,
     val floatPcm: Boolean = false,
     val eqActive: Boolean = false,
+    val outputSampleRateHz: Int? = null,
+    val outputBitDepth: Int? = null,
+    val outputFloatPcm: Boolean = false,
+    val outputChannels: Int? = null,
+    val outputMixerVerified: Boolean = false,
 ) {
+    fun outputFormatLabel(): String? {
+        val rate = outputSampleRateHz?.takeIf { it > 0 }?.let { "$it Hz" }
+        val depth = outputBitDepth?.let { if (outputFloatPcm) "$it-bit float" else "$it-bit" }
+        val ch = outputChannels?.let { if (it == 2) "Stereo" else if (it == 1) "Mono" else "${it}ch" }
+        return listOfNotNull(depth, rate, ch).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
     private val mime get() = mimeType?.substringBefore(';')?.lowercase()
     val isLossless get() = mime in setOf("audio/flac", "audio/x-flac", "audio/alac", "audio/raw")
     val isHiRes get() = isLossless && (bitDepth ?: 0) >= 24 && (sampleRateHz ?: 0) > 48_000
@@ -158,6 +169,24 @@ data class AudioSignal(
         if (isLossless) return listOfNotNull(if (isHiRes) "HI-RES $label" else label,
             bitDepth?.let { "$it-bit" }, khz ?: kbps).joinToString(" · ")
         return listOfNotNull(label, kbps ?: khz).joinToString(" · ")
+    }
+}
+
+/** Adaptive preload and startup buffer tier derived from validated network capabilities. */
+enum class NetworkTier(val preloadMs: Long, val startBufferMs: Long, val aheadBufferUs: Long) {
+    Offline(0L, 1_000L, 42_000_000L),
+    Constrained(0L, 1_000L, 42_000_000L),
+    Standard(4_000L, 600L, 32_000_000L),
+    Fast(6_000L, 400L, 25_000_000L);
+
+    companion object {
+        fun from(online: Boolean, metered: Boolean, bandwidthKbps: Int): NetworkTier = when {
+            !online -> Offline
+            bandwidthKbps in 1..1_024 -> Constrained
+            metered && bandwidthKbps in 1..4_999 -> Constrained
+            !metered && (bandwidthKbps <= 0 || bandwidthKbps >= 5_000) -> Fast
+            else -> Standard
+        }
     }
 }
 

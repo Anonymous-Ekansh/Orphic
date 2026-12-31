@@ -3240,7 +3240,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
         if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
-        if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
+        if (updated.audioQuality != previous.audioQuality || updated.mobileAudioQuality != previous.mobileAudioQuality) {
+            applicationState.setAudioQuality(updated.audioQuality, updated.mobileAudioQuality)
+        }
         applicationState.skipIntros.value = updated.sponsorBlockEnabled
         if (updated.skipSilence != previous.skipSilence) engine.setSkipSilence(updated.skipSilence)
         if (updated.loudnessNormalization != previous.loudnessNormalization) {
@@ -3457,7 +3459,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     refreshMixes()
                     engine.setSpeed(loaded.playbackSpeed)
                     engine.setPitch(loaded.playbackPitch)
-                    youtube.audioQuality = loaded.audioQuality
+                    applicationState.setAudioQuality(loaded.audioQuality, loaded.mobileAudioQuality)
                     engine.setSkipSilence(loaded.skipSilence)
                     engine.setLoudnessNormalization(loaded.loudnessNormalization)
                     applicationState.sound.legacy(loaded)
