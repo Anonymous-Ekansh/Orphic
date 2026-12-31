@@ -227,6 +227,11 @@ class LyricsClient(
     private val lock = Mutex()
     private val cache = linkedMapOf<String, Cached>()
 
+    suspend fun cachedFor(track: Track): Lyrics? {
+        val key = downloadKey(track)
+        return lock.withLock { cache[key]?.lyrics } ?: diskCache?.get(key)
+    }
+
     suspend fun forTrack(track: Track): Lyrics? {
         val key = track.provider + ":" + track.id
         lock.withLock {

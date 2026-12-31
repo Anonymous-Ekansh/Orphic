@@ -17,6 +17,16 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
 class LyricsTranslationTest {
+    @Test fun offlineMissDoesNotSendTextToAnyProvider() = runBlocking<Unit> {
+        val calls = AtomicInteger()
+        val client = HttpClient(MockEngine { calls.incrementAndGet(); error("unexpected request") })
+        try {
+            val result = LyricsTranslator(client).translate(listOf("Fixture text"), "de", cacheOnly = true)
+            assertIs<LyricsTranslationResult.ProviderError>(result)
+            assertEquals(0, calls.get())
+        } finally { client.close() }
+    }
+
     @Test fun independentProviderKeepsRepeatedAndBlankLinesAndScopesItsCache() = runBlocking<Unit> {
         val calls = AtomicInteger()
         val client = HttpClient(MockEngine { req ->

@@ -3967,7 +3967,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private fun observeNowPlaying() {
         viewModelScope.launch {
             engine.state
-                .map { it.current?.let { track -> recTrackKey(track) to it.queueMode } }
+                .combine(listening) { state, prefs ->
+                    state.current?.let { track -> Triple(recTrackKey(track), state.queueMode, prefs.offlineMode) }
+                }
                 .distinctUntilChanged()
                 .collect {
                     lyricJob?.cancel()
@@ -3977,14 +3979,16 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     related.value = emptyList()
                     lyricsLoading.value = false
                     val track = engine.state.value.current ?: return@collect
-                    if (listening.value.offlineMode || engine.state.value.queueMode == QueueMode.Offline) return@collect
+                    val offline = listening.value.offlineMode || engine.state.value.queueMode == QueueMode.Offline
                     val target = if (track.durationMs > 0) track else {
                         track.copy(durationMs = engine.state.value.duration)
                     }
                     lyricsLoading.value = true
                     lyricJob = launch {
                         try {
-                            val result = withContext(Dispatchers.IO) { lyricsClient.forTrack(target) }
+                            val result = withContext(Dispatchers.IO) {
+                                if (offline) lyricsClient.cachedFor(target) else lyricsClient.forTrack(target)
+                            }
                             lyrics.value = result
                         } catch (cancel: CancellationException) {
                             throw cancel
@@ -3993,7 +3997,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                             if (isActive) lyricsLoading.value = false
                         }
                     }
-                    if (track.provider == youtube.name) {
+                    if (!offline && track.provider == youtube.name) {
                         relatedJob = launch {
                             val result = try {
                                 withContext(Dispatchers.IO) { youtube.related(track) }
@@ -4047,7 +4051,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 try {
                     val result = withContext(Dispatchers.IO) {
                         val key = if (options.provider == TranslationProvider.DeepL) deepLKey() else null
-                        lyricsTranslator.translate(lineTexts, language, force = force, options = options, deepLKey = key)
+                        lyricsTranslator.translate(lineTexts, language, force = force, options = options, deepLKey = key,
+                            cacheOnly = listening.value.offlineMode || engine.state.value.queueMode == QueueMode.Offline)
                     }
                     lyricsTranslation.value = result
                 } catch (cancel: CancellationException) {

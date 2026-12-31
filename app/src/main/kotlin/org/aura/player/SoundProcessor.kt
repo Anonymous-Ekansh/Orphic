@@ -129,10 +129,10 @@ internal class SoundProcessor(private val level: TrackLevel = TrackLevel(), priv
             while (input.hasRemaining()) {
                 var l = readSample(input, encoding)
                 var r = if (stereo) readSample(input, encoding) else l
-                if (stereo && profile.vocalReduction) {
-                    val (vl, vr) = SoundProfile.reduceVocals(l, r)
-                    l = vl
-                    r = vr
+                if (stereo && profile.vocalReduction && !profile.mono) {
+                    val center = (l + r) * 0.5 * profile.vocalReductionPercent.coerceIn(0, 100) / 100.0
+                    l -= center
+                    r -= center
                 }
                 active.process(l, r)
                 var left = active.left

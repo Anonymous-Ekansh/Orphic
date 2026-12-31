@@ -189,7 +189,7 @@ internal fun OfflineReadinessSheet(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                "Download missing",
+                                if (report.incompleteCount > 0) "Repair downloads" else "Download missing",
                                 color = if (canDownload) p.ink else p.sub.copy(alpha = 0.45f),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
