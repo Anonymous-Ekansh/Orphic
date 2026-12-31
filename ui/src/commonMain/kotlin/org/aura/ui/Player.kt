@@ -778,9 +778,9 @@ private fun TwinHarmonicBar(
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 592.dp && maxWidth > maxHeight
                 val smallTransport = maxWidth < 330.dp || wide
-                val extra = (if (s.inlineLyrics) 22 else 0) +
+                val extra = (if (s.inlineLyrics) 28 else 0) +
                     (if (track.album != null) 18 else 0)
-                val reserve = (384 + extra + (fontScale - 1f).coerceAtLeast(0f) * 105).dp
+                val reserve = (424 + extra + (fontScale - 1f).coerceAtLeast(0f) * 105).dp
                 val side = if (wide) minOf(maxHeight - 88.dp, maxWidth * .43f).coerceAtLeast(100.dp)
                     else minOf(maxWidth - 56.dp, 444.dp, (maxHeight - reserve).coerceAtLeast(160.dp))
                 val canPlayVideo = state.queueMode != QueueMode.Offline && track.provider != "Device" && track.availability == Availability.Stream
@@ -934,24 +934,28 @@ private fun TwinHarmonicBar(
                                 Box(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
                                     contentAlignment = Alignment.Center) { cover() }
                             }
-                            if (s.inlineLyrics && activeLyricLine != null) {
-                                Crossfade(activeLyricLine, animationSpec = tween(if (motion) 180 else 0), label = "inlineLine") { line ->
-                                    Text(
-                                        line,
-                                        color = p.limeInk,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .padding(top = 12.dp)
-                                            .clip(EdgeSmall)
-                                            .clickable { showLyrics = true }
-                                            .padding(vertical = 2.dp),
-                                    )
+                            if (s.inlineLyrics) {
+                                Box(Modifier.fillMaxWidth().height(28.dp).padding(top = 6.dp), contentAlignment = Alignment.CenterStart) {
+                                    activeLyricLine?.let { lyric ->
+                                        Crossfade(lyric, animationSpec = tween(if (motion) 180 else 0), label = "inlineLine") { line ->
+                                            Text(
+                                                line,
+                                                color = p.limeInk,
+                                                fontSize = 13.sp,
+                                                lineHeight = 18.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .clip(EdgeSmall)
+                                                    .clickable { showLyrics = true }
+                                                    .padding(vertical = 2.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            Row(Modifier.padding(top = if (s.inlineLyrics && activeLyricLine != null) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.padding(top = if (s.inlineLyrics) 4.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TrackChange(track, state.index, Modifier.weight(1f).padding(end = 6.dp)) { item ->
                                     Column(Modifier.fillMaxWidth()) {
                                         Text(
