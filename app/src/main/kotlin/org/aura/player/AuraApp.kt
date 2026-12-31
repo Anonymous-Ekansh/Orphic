@@ -133,6 +133,8 @@ class AuraApp : Application() {
                 single { AuthStore(app.filesDir.resolve("auth_session.bin"), get<KeystoreCipher>()) }
                 single { ScrobbleAuthStore(app.filesDir.resolve("scrobble_session.bin"), get<KeystoreCipher>()) }
                 single { ListenBrainzClient(get()) }
+                single { LastFmAuthStore(app.noBackupFilesDir.resolve("lastfm_session.bin"), get<KeystoreCipher>()) }
+                single { LastFmClient(get()) }
                 single { UpdateChecker(get()) }
                 single { FirebaseListeners(app) }
                 single { ListenerProfileStore(app.noBackupFilesDir.resolve("listener.bin"), get<KeystoreCipher>()) }

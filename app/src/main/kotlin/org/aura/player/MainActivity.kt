@@ -138,6 +138,11 @@ class MainActivity : ComponentActivity() {
             val lbUser by model.listenBrainzUser.collectAsStateWithLifecycle()
             val lbBusy by model.listenBrainzBusy.collectAsStateWithLifecycle()
             val lbError by model.listenBrainzError.collectAsStateWithLifecycle()
+            val lastFmConnected by model.lastFmConnected.collectAsStateWithLifecycle()
+            val lastFmError by model.lastFmError.collectAsStateWithLifecycle()
+            val canHarmonicSort = remember(playback.queue, playback.index) {
+                model.canHarmonicSortQueue(playback)
+            }
             val update by model.update.collectAsStateWithLifecycle()
             val updateLabel by model.updateLabel.collectAsStateWithLifecycle()
             val home by model.discovery.feed.collectAsStateWithLifecycle()
@@ -345,6 +350,12 @@ class MainActivity : ComponentActivity() {
                 listenBrainzError = lbError,
                 onConnectListenBrainz = model::connectListenBrainz,
                 onDisconnectListenBrainz = model::disconnectListenBrainz,
+                lastFmConnected = lastFmConnected,
+                lastFmError = lastFmError,
+                onConnectLastFm = model::connectLastFm,
+                onDisconnectLastFm = model::disconnectLastFm,
+                canHarmonicSort = canHarmonicSort,
+                onHarmonicSortQueue = { model.harmonicSortQueue(playback) },
                 updateLabel = updateLabel,
                 installedVersion = model.version,
                 onCheckUpdates = { model.checkUpdates() },
@@ -475,6 +486,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val spotifyConnect by inject<SpotifyConnectClient>()
     private val scrobbleAuthStore by inject<ScrobbleAuthStore>()
     private val listenBrainz by inject<ListenBrainzClient>()
+    private val lastFmAuthStore by inject<LastFmAuthStore>()
+    private val lastFm by inject<LastFmClient>()
     private val graphCache by inject<GraphCache>()
     private val banditStore by inject<BanditStore>()
     private val wikidataClient by inject<WikidataMbidClient>()
@@ -517,6 +530,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val listenBrainzUser = MutableStateFlow<String?>(null)
     val listenBrainzBusy = MutableStateFlow(false)
     val listenBrainzError = MutableStateFlow<String?>(null)
+    val lastFmConnected = MutableStateFlow(false)
+    val lastFmError = MutableStateFlow<String?>(null)
+    private var activeLastFmCreds: LastFmCredentials? = null
     val updateLabel = MutableStateFlow("Check for updates")
     val version = BuildConfig.VERSION_NAME
     val update = MutableStateFlow<UpdateStatus.Available?>(null)
@@ -819,6 +835,54 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         listenBrainzError.value = null
         change { it.copy(listenBrainzEnabled = false) }
         message.value = "Disconnected ListenBrainz."
+    }
+
+    fun connectLastFm(apiKey: String, apiSecret: String, sessionKey: String) {
+        val creds = LastFmCredentials(apiKey.trim(), apiSecret.trim(), sessionKey.trim())
+        if (!creds.isValid) {
+            lastFmError.value = "Fill in API key, API secret, and session key."
+            return
+        }
+        lastFmError.value = null
+        activeLastFmCreds = creds
+        lastFmConnected.value = true
+        viewModelScope.launch(Dispatchers.IO) { lastFmAuthStore.save(creds) }
+        change { it.copy(lastFmEnabled = true) }
+        message.value = "Last.fm scrobbling enabled."
+    }
+
+    fun disconnectLastFm() {
+        viewModelScope.launch(Dispatchers.IO) { lastFmAuthStore.clear() }
+        activeLastFmCreds = null
+        lastFmConnected.value = false
+        lastFmError.value = null
+        change { it.copy(lastFmEnabled = false) }
+        message.value = "Disconnected Last.fm."
+    }
+
+    fun canHarmonicSortQueue(state: Playback): Boolean =
+        HarmonicQueue.countMeasuredUpcoming(state.queue, applicationState.acoustics.cachedMap(), state.index) >= 2
+
+    fun harmonicSortQueue(state: Playback) {
+        val desired = HarmonicQueue.order(state.queue, applicationState.acoustics.cachedMap(), state.index)
+        if (desired == state.queue) return
+        val working = state.queue.toMutableList()
+        for (targetIdx in (state.index + 1) until desired.size) {
+            val want = desired[targetIdx]
+            var foundIdx = -1
+            for (j in targetIdx until working.size) {
+                if (working[j].sameAs(want)) {
+                    foundIdx = j
+                    break
+                }
+            }
+            if (foundIdx > targetIdx) {
+                engine.move(foundIdx, targetIdx)
+                val moved = working.removeAt(foundIdx)
+                working.add(targetIdx, moved)
+            }
+        }
+        message.value = "Upcoming queue sorted by key and tempo."
     }
 
     fun dismissUpdate() {
@@ -3279,6 +3343,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (!pendingBackup.compareAndSet(preview, null)) return
         // An imported preference must never enable submissions with this device’s credentials.
         val restored = preview.library.copy(listenBrainzEnabled = expected.listenBrainzEnabled,
+            lastFmEnabled = expected.lastFmEnabled,
             sponsorBlockEnabled = expected.sponsorBlockEnabled,
             cachePermissionConfirmed = expected.cachePermissionConfirmed)
         change(
@@ -3416,6 +3481,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     activeScrobbleToken = session.token
                     listenBrainzUser.value = session.username
                 }
+                lastFmAuthStore.load()?.let { creds ->
+                    activeLastFmCreds = creds
+                    lastFmConnected.value = true
+                }
             }
             val playTracker = PlayTracker()
             var lastTrackKey: String? = null
@@ -3516,17 +3585,33 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         }
                         is PlayAction.NotifyNowPlaying -> {
                             val token = activeScrobbleToken
-                            if (state.queueMode != QueueMode.Offline && !token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
-                                viewModelScope.launch(Dispatchers.IO) {
-                                    if (listening.value.canScrobble()) listenBrainz.submitNowPlaying(token, action.track)
+                            val lfm = activeLastFmCreds
+                            if (state.queueMode != QueueMode.Offline && !listening.value.offlineMode) {
+                                if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
+                                    viewModelScope.launch(Dispatchers.IO) {
+                                        if (listening.value.canScrobble()) listenBrainz.submitNowPlaying(token, action.track)
+                                    }
+                                }
+                                if (lfm != null && listening.value.lastFmEnabled) {
+                                    viewModelScope.launch(Dispatchers.IO) {
+                                        if (listening.value.canScrobbleLastFm()) lastFm.updateNowPlaying(lfm, action.track)
+                                    }
                                 }
                             }
                         }
                         is PlayAction.NotifyScrobble -> {
                             val token = activeScrobbleToken
-                            if (state.queueMode != QueueMode.Offline && !token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
-                                viewModelScope.launch(Dispatchers.IO) {
-                                    if (listening.value.canScrobble()) listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
+                            val lfm = activeLastFmCreds
+                            if (state.queueMode != QueueMode.Offline && !listening.value.offlineMode) {
+                                if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
+                                    viewModelScope.launch(Dispatchers.IO) {
+                                        if (listening.value.canScrobble()) listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
+                                    }
+                                }
+                                if (lfm != null && listening.value.lastFmEnabled) {
+                                    viewModelScope.launch(Dispatchers.IO) {
+                                        if (listening.value.canScrobbleLastFm()) lastFm.scrobble(lfm, action.track, action.listenedAtEpochSec)
+                                    }
                                 }
                             }
                         }

@@ -137,6 +137,7 @@ data class Listening(
     val sponsorBlockEnabled: Boolean = false,
     val autoplayEnabled: Boolean = true,
     val listenBrainzEnabled: Boolean = false,
+    val lastFmEnabled: Boolean = false,
     val pauseHistory: Boolean = false,
     val strictDiscoveryMode: Boolean = false,
     val offlineMode: Boolean = false,
@@ -172,6 +173,7 @@ data class Listening(
         return if (visibleCount >= 2) copy(hiddenNavTabs = next) else this
     }
     fun canScrobble() = listenBrainzEnabled && !pauseHistory
+    fun canScrobbleLastFm() = lastFmEnabled && !pauseHistory
     fun favourite(track: Track) = favourites.any(track::sameAs)
     fun toggle(track: Track) = copy(
         favourites = if (favourite(track)) favourites.filterNot(track::sameAs)

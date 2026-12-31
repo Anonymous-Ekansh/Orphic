@@ -1333,6 +1333,28 @@ private fun ActiveWordLyricText(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun RomanizeChip(active: Boolean, onClick: () -> Unit) {
+    val p = O
+    Row(
+        Modifier
+            .clip(EdgePill)
+            .background(if (active) p.lime.copy(alpha = if (p.dark) 0.16f else 0.24f) else p.raised)
+            .border(0.8.dp, if (active) p.limeInk.copy(alpha = 0.36f) else p.hairlineStrong, EdgePill)
+            .clickable(onClickLabel = "Toggle romanized lyrics", onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (active) "Romanized" else "Romanize",
+            color = if (active) p.limeInk else p.ink,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun LyricsPanel(
     lyrics: Lyrics?,
     loading: Boolean,
@@ -1356,6 +1378,12 @@ private fun LyricsPanel(
     val p = O
     val translatedLines = (translation as? LyricsTranslationResult.Translated)?.lines
     val statusText = lyricsTranslationStatus(translationLanguage, translating, translation)
+    val canRomanize = remember(lyrics) { lyrics != null && LyricRomanizer.hasNonLatinScript(lyrics) }
+    var romanize by remember(lyrics) { mutableStateOf(false) }
+    val romanizedLines = remember(lyrics, romanize) {
+        if (!romanize || lyrics == null) null
+        else lyrics.lines.map { l -> LyricRomanizer.romanize(l.text).takeIf { it.isNotBlank() && it != l.text } }
+    }
     Column(modifier) {
         when {
             lyrics != null && lyrics.synced && lyrics.lines.any { it.timeMs != null } -> {
@@ -1409,6 +1437,7 @@ private fun LyricsPanel(
                                 else (.955f - (dist * .014f).coerceAtMost(.06f)),
                                 tween(if (motion) 240 else 0), label = "lyricScale")
                             val translated = translatedLines?.getOrNull(index)?.takeIf { it.isNotBlank() && it != line.text }
+                            val romanized = romanizedLines?.getOrNull(index)
                             Column(
                                 Modifier
                                     .fillMaxWidth()
@@ -1455,6 +1484,16 @@ private fun LyricsPanel(
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                                     )
                                 }
+                                if (romanized != null) {
+                                    Text(
+                                        romanized,
+                                        color = tint.copy(alpha = (tint.alpha * 0.76f).coerceAtLeast(0.28f)),
+                                        fontSize = (if (active) size.activeSp + 1 else size.inactiveSp + 1).sp,
+                                        lineHeight = (if (active) size.activeSp + 6 else size.inactiveSp + 7).sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(top = 3.dp),
+                                    )
+                                }
                                 if (translated != null) {
                                     Text(
                                         translated,
@@ -1493,6 +1532,7 @@ private fun LyricsPanel(
                                     Text("Follow", color = p.onLime, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
                             }
+                            if (canRomanize) RomanizeChip(romanize) { romanize = !romanize }
                             LyricsTranslateChip(translationLanguage, translating) { onChooseTranslation() }
                             if (!shareableLine.isNullOrBlank()) {
                                 Row(Modifier
@@ -1519,6 +1559,7 @@ private fun LyricsPanel(
                 ) {
                     itemsIndexed(lyrics.lines) { index, line ->
                         val translated = translatedLines?.getOrNull(index)?.takeIf { it.isNotBlank() && it != line.text }
+                        val romanized = romanizedLines?.getOrNull(index)
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -1537,6 +1578,16 @@ private fun LyricsPanel(
                                 fontSize = (size.inactiveSp + 5).sp,
                                 lineHeight = (size.inactiveSp + 12).sp,
                             )
+                            if (romanized != null) {
+                                Text(
+                                    romanized,
+                                    color = p.sub,
+                                    fontSize = (size.inactiveSp + 1).sp,
+                                    lineHeight = (size.inactiveSp + 7).sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
                             if (translated != null) {
                                 Text(
                                     translated,
@@ -1560,7 +1611,14 @@ private fun LyricsPanel(
                             translation is LyricsTranslationResult.RateLimited,
                         onRetryTranslation,
                     )
-                    LyricsTranslateChip(translationLanguage, translating) { onChooseTranslation() }
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (canRomanize) RomanizeChip(romanize) { romanize = !romanize }
+                        LyricsTranslateChip(translationLanguage, translating) { onChooseTranslation() }
+                    }
                 }
             }
             loading -> Column(
