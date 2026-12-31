@@ -592,8 +592,10 @@ class SpotifyProvider(
         }
     }
 
-    private suspend fun gql(operation: String, hash: String, variables: JsonObject): JsonObject {
+    private suspend fun gql(operation: String, hash: String, variables: JsonObject, retried: Boolean = false): JsonObject {
         ensureAuth()
+        val usedAccess = accessToken
+        val usedClient = clientToken
         val body = buildJsonObject {
             put("operationName", operation)
             put("variables", variables)
@@ -605,8 +607,8 @@ class SpotifyProvider(
             }
         }.toString()
         val headers = buildMap {
-            accessToken?.let { put("Authorization", "Bearer $it") }
-            clientToken?.let { put("client-token", it) }
+            usedAccess?.let { put("Authorization", "Bearer $it") }
+            usedClient?.let { put("client-token", it) }
             put("User-Agent", USER_AGENT)
             put("app-platform", "WebPlayer")
             put("spotify-app-version", SPOTIFY_VERSION)
@@ -617,6 +619,15 @@ class SpotifyProvider(
             put("Accept-Language", "en")
         }
         val (status, text) = request(GQL_URL, method = HttpMethod.Post, body = body, headers = headers)
+        if (status == 401 && !retried) {
+            authLock.withLock {
+                if (accessToken == usedAccess && clientToken == usedClient) {
+                    accessExpiresAt = 0L
+                    clientExpiresAt = 0L
+                }
+            }
+            return gql(operation, hash, variables, retried = true)
+        }
         if (status == 429) throw ProviderFailureException(StreamFailure.Busy)
         if (status !in 200..299) throw httpError(status)
         val root = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()

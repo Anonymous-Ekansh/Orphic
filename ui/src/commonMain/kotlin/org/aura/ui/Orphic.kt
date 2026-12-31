@@ -114,6 +114,7 @@ fun Orphic(
     removeCurve: (String) -> Unit = {},
     importAutoEq: () -> Unit = {},
     openSystemEq: () -> Unit = {},
+    exportPlaylist: (Playlist) -> Unit = {},
     exportBackup: () -> Unit = {},
     importBackup: () -> Unit = {},
     pendingBackupTitle: String? = null,
@@ -537,6 +538,8 @@ fun Orphic(
                                             Tab.Library -> Library(
                                                 library, state.current, add, more, { settings = true }, { queue = true },
                                                 openImport = { onClearImportError(); showImport = true },
+                                                exportPlaylist = exportPlaylist,
+                                                openStats = { onRefreshStats(); showStats = true },
                                                 onSyncPlaylist = onSyncPlaylist,
                                                 reselect = reselect,
                                             )
@@ -619,6 +622,12 @@ fun Orphic(
                 options?.let {
                     TrackOptions(
                         it, origin, state, forget,
+                        onFindPlayable = { track ->
+                            navigate(Tab.Search)
+                            selectSource("YouTube")
+                            selectFilter(SearchFilter.Songs)
+                            search(track.title + " " + track.artist.name)
+                        },
                         onGoToAlbum = { track ->
                             options = null
                             focus.clearFocus()

@@ -15,6 +15,30 @@ class SoundProcessorTest {
         check(org.aura.core.SimilarQueueBuilder.songKey("Daylight {Live} [HD] (Official)") == "daylight")
     }
 
+    @Test fun highPrecisionPcmPreservesFlatFramesAndProcessesMono() {
+        val flat = SoundProfile()
+        for ((encoding, width) in listOf(C.ENCODING_PCM_24BIT to 3, C.ENCODING_PCM_32BIT to 4, C.ENCODING_PCM_FLOAT to 4)) {
+            val dsp = SoundProcessor { flat }
+            for (channels in 1..2) {
+                dsp.configure(AudioProcessor.AudioFormat(96_000, channels, encoding))
+                dsp.flush()
+                val sample = ByteBuffer.allocate(width).order(ByteOrder.nativeOrder())
+                when (encoding) {
+                    C.ENCODING_PCM_24BIT -> sample.put(byteArrayOf(1, 2, -4))
+                    C.ENCODING_PCM_32BIT -> sample.putInt(-123456789)
+                    else -> sample.putFloat(-0.25f)
+                }
+                val frames = ByteBuffer.allocateDirect(width * channels).order(ByteOrder.nativeOrder())
+                repeat(channels) { frames.put(sample.array()) }
+                frames.flip()
+                dsp.queueInput(frames)
+                val output = dsp.output
+                check(output.remaining() == width * 2)
+                repeat(2) { check(sample.array().all { output.get() == it }) }
+            }
+        }
+    }
+
     @Test fun emptyStereoPollsPreservePcmAcrossSongs() {
         val flat = SoundProfile()
         val processor = SoundProcessor { flat }

@@ -124,10 +124,16 @@ data class AudioSignal(
     val localCopy: Boolean = false,
     val outputDevice: String? = null,
     val bitPerfect: Boolean = false,
+    val bitDepth: Int? = null,
+    val floatPcm: Boolean = false,
+    val eqActive: Boolean = false,
 ) {
-    val qualityClass: String get() = when (mimeType?.substringBefore(';')?.lowercase()) {
-        "audio/flac", "audio/x-flac", "audio/alac" -> "Lossless source"
-        "audio/raw" -> "PCM"
+    private val mime get() = mimeType?.substringBefore(';')?.lowercase()
+    val isLossless get() = mime in setOf("audio/flac", "audio/x-flac", "audio/alac", "audio/raw")
+    val isHiRes get() = isLossless && (bitDepth ?: 0) >= 24 && (sampleRateHz ?: 0) > 48_000
+    val qualityClass: String get() = when (mime) {
+        "audio/flac", "audio/x-flac", "audio/alac", "audio/raw" ->
+            if (isHiRes) "Hi-Res lossless source" else if (mime == "audio/raw") "PCM" else "Lossless source"
         "audio/opus", "audio/vorbis", "audio/mpeg", "audio/mp4a-latm", "audio/aac" -> "Lossy source"
         null -> "Waiting for decoder"
         else -> "Unknown"
@@ -149,6 +155,8 @@ data class AudioSignal(
             val v = it / 1000.0
             if (v % 1.0 == 0.0) "${v.toInt()} kHz" else "${((v * 10).toInt()) / 10.0} kHz"
         }
+        if (isLossless) return listOfNotNull(if (isHiRes) "HI-RES $label" else label,
+            bitDepth?.let { "$it-bit" }, khz ?: kbps).joinToString(" · ")
         return listOfNotNull(label, kbps ?: khz).joinToString(" · ")
     }
 }

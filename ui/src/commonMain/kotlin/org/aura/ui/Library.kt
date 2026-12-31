@@ -235,6 +235,7 @@ internal fun displayLicense(raw: String?): String? {
     state: Playback,
     forget: (Track) -> Unit,
     onGoToAlbum: ((Track) -> Unit)? = null,
+    onFindPlayable: (Track) -> Unit,
     close: () -> Unit,
 ) {
     val p = O
@@ -327,6 +328,9 @@ internal fun displayLicense(raw: String?): String? {
                         add(Triple(Glyph.Queue, "Add to queue") { a.engine.append(track); close() })
                         add(Triple(Glyph.Add, "Add to playlist") { choosing = true })
                         add(Triple(Glyph.Spark, "Start Side B") { a.startSideB(track); close() })
+                    }
+                    if (!playable) {
+                        add(Triple(Glyph.Search, "Find playable version") { close(); onFindPlayable(track) })
                     }
                     if (onGoToAlbum != null) {
                         track.album?.title?.takeIf { it.isNotBlank() }?.let {
@@ -555,6 +559,8 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
     settings: () -> Unit,
     queue: () -> Unit,
     openImport: () -> Unit = {},
+    exportPlaylist: (Playlist) -> Unit,
+    openStats: () -> Unit,
     onSyncPlaylist: (Playlist) -> Unit = {},
     reselect: Int,
 ) {
@@ -741,6 +747,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
             verticalAlignment = Alignment.CenterVertically) {
             if (root) {
                 Heading("Library", 32, Modifier.weight(1f), pixel = true)
+                Tool(Glyph.Bars, "Recap and stats", action = openStats)
                 Tool(Glyph.Queue, "Queue", action = queue)
                 Tool(Glyph.Gear, "Settings", action = settings)
             } else {
@@ -755,6 +762,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                     if (list.source != null && list.sourceId != null) {
                         Tool(Glyph.History, "Sync playlist", p.limeInk, 19.dp) { onSyncPlaylist(list) }
                     }
+                    Tool(Glyph.Share, "Export playlist as M3U", p.ink, 19.dp) { exportPlaylist(list) }
                     Tool(Glyph.Edit, "Edit playlist", p.ink, 19.dp) {
                         renameText = list.name
                         renameDesc = list.description.orEmpty()
@@ -1668,6 +1676,14 @@ private class QueuePreview(tracks: List<Track>) {
                         value = "${s.playbackPitch}×",
                         pos = SegmentPos.Middle,
                         onClick = { pickPitch = true },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Volume,
+                        title = "Skip non-music sections",
+                        subtitle = "Send YouTube video IDs to SponsorBlock to skip intros, outros and non-music. Off during Pause History and offline queues.",
+                        checked = s.sponsorBlockEnabled,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(sponsorBlockEnabled = v) } },
                     )
                     SettingsSwitchRow(
                         icon = Glyph.Volume,

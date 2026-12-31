@@ -91,10 +91,13 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 - Spotify listings and imported playlists are metadata only. Orphic does not substitute YouTube search results for Spotify recordings. Select a playable recording from its source.
 - Only play audio you have permission to access. YouTube track and playlist downloads require you to confirm provider and rights-holder permission. Orphic cannot independently verify that permission. Only enable the optional 256 MB audio cache for streams you may store. Existing local files remain accessible.
 - Provider imports are limited to 500 tracks. An incomplete fetch at the limit is rejected. This limit does not apply to local playlists. Backups are limited to 10 MiB. Legacy files must contain recognizable library data.
-- Crossfade requires a ready second decoder and turns off during video playback, repeat-one and end-of-track sleep. Sound processing supports mono and stereo PCM16. Bluetooth resume is optional and requires an identifiable headset.
+- Crossfade requires a ready second decoder and turns off during video playback, repeat-one and end-of-track sleep. The sound processor accepts mono and stereo PCM16, PCM24, PCM32 and float. Device output may be converted. Bluetooth resume is optional and requires an identifiable headset.
 - Android Auto uses the phone’s media library. A compatible host and an installation accepted by that host are required. The car interface is audio-only.
 
 ## Privacy
+
+- **Skip non-music sections** is off by default. Enabling it sends the currently playing YouTube video ID and requested segment categories to SponsorBlock. Pause History and offline queues disable those lookups.
+- **M3U8 export** preserves ordered public track links, including duplicates. Local files appear as comments without private paths or document grants.
 
 - **Lyrics translation** is off by default. After you allow it on this device, viewing full or inline lyrics can send lyric text and the target language to Google Translate. Romanized lyrics may also be sent to Google Input Tools with the detected language for a native-script retry. Google also receives your IP address. Translations are cached locally. Select **Original only** to stop future requests, or clear the lyrics cache to remove saved translations. A restored language preference alone does not grant permission.
 

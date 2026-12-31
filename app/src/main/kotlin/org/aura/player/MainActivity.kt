@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
         if (freshLaunch) handleVoiceRequest(intent)
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
+            val playlistExporter = rememberLauncherForActivityResult(CreateDocument("audio/x-mpegurl"), model::finishPlaylistExport)
             val backupExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
                 if (uri != null) model.exportBackup(uri)
             }
@@ -224,6 +225,10 @@ class MainActivity : ComponentActivity() {
                     runCatching { startActivity(intent) }.onFailure {
                         model.message.value = "No system equalizer found on this device."
                     }
+                },
+                exportPlaylist = { playlist ->
+                    model.exportingPlaylist = playlist
+                    playlistExporter.launch(playlist.name.replace('/', '-').take(80) + ".m3u8")
                 },
                 exportBackup = { backupExporter.launch("orphic-backup.json") },
                 importBackup = { backupImporter.launch(arrayOf("application/json", "text/*")) },
@@ -515,10 +520,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun clearMediaCache() {
+        if (PlaybackService.busy()) {
+            message.value = "Pause playback before clearing cached audio."
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            getApplication<AuraApp>().clearMediaCache()
+            val cleared = getApplication<AuraApp>().clearMediaCache()
             refreshCacheSize()
-            message.value = "Cleared cached audio."
+            message.value = if (cleared) "Cleared cached audio." else "Some cached audio is still in use."
         }
     }
 
@@ -2970,6 +2979,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
         if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
         if (updated.audioQuality != previous.audioQuality) youtube.audioQuality = updated.audioQuality
+        applicationState.skipIntros.value = updated.sponsorBlockEnabled
         if (updated.skipSilence != previous.skipSilence) engine.setSkipSilence(updated.skipSilence)
         if (updated.loudnessNormalization != previous.loudnessNormalization) {
             engine.setLoudnessNormalization(updated.loudnessNormalization)
@@ -2993,6 +3003,31 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 throw cancel
             } catch (_: Exception) {
                 message.value = "Couldn’t clear all cached lyrics. Please retry."
+            }
+        }
+    }
+
+    var exportingPlaylist: Playlist? = null
+    fun finishPlaylistExport(uri: Uri?) {
+        val playlist = exportingPlaylist
+        exportingPlaylist = null
+        if (uri == null) return
+        if (playlist == null) {
+            message.value = "Select the playlist again to export."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val text = playlist.toM3u()
+                checkNotNull(applicationState.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(text) }
+                message.value = if (text.contains("\n# Unlinked:")) "M3U exported. Private files are listed without paths."
+                    else "M3U playlist exported."
+            } catch (_: java.io.IOException) {
+                message.value = "Couldn’t write the playlist file."
+            } catch (_: SecurityException) {
+                message.value = "No permission to write this file."
+            } catch (_: IllegalStateException) {
+                message.value = "The selected folder is unavailable."
             }
         }
     }
@@ -3046,6 +3081,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (!pendingBackup.compareAndSet(preview, null)) return
         // An imported preference must never enable submissions with this device’s credentials.
         val restored = preview.library.copy(listenBrainzEnabled = expected.listenBrainzEnabled,
+            sponsorBlockEnabled = expected.sponsorBlockEnabled,
             cachePermissionConfirmed = expected.cachePermissionConfirmed)
         change(
             edit = { if (it == expected) restored else throw StaleLibrary() },
@@ -3086,6 +3122,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     listening.value = loaded
                     if (!loaded.pauseHistory) updateSession(loaded.recent.firstOrNull() ?: loaded.favourites.firstOrNull())
                     applicationState.pauseHistory.value = loaded.pauseHistory
+                    applicationState.skipIntros.value = loaded.sponsorBlockEnabled
                     val now = System.currentTimeMillis()
                     runCatching {
                         withContext(Dispatchers.IO) {

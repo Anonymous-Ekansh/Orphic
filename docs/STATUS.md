@@ -14,7 +14,7 @@ The release targets for startup time, playback success, crash rate and backgroun
 
 On Android 14 or later a matching USB mixer preference is requested only with flat processing and a compatible output format. This does not certify end-to-end fidelity. Sound settings follow the Android output. Profiles remain local to the installation and are separate from library backups.
 Import headphone corrections from an AutoEq ParametricEQ text file with a preamp and up to ten peak or shelf filters.
-The processor supports mono and stereo PCM16. Normalization prefers source loudness, then ReplayGain track tags. Untagged audio uses a gated, attenuation-only stereo RMS estimate. This is neither an integrated LUFS reading nor a guarantee of uniform song loudness. EQ boosts use linked sample limiting. Imported headphone curves can be recalled on other outputs without changing balance, Bluetooth resume, mono or crossfade.
+Tone processing accepts mono and stereo PCM16, packed PCM24, PCM32 and float before sink conversion. Actual output depth depends on the decoder, Media3 and the device. Normalization prefers source loudness, then ReplayGain track tags. Untagged audio uses a gated, attenuation-only stereo RMS estimate. This is neither an integrated LUFS reading nor a guarantee of uniform song loudness. EQ boosts use linked sample limiting. Imported headphone curves can be recalled on other outputs without changing balance, Bluetooth resume, mono or crossfade.
 Crossfade is off by default. Compatible tracks use Media3 gapless playback. Overlap requires a ready second decoder and is disabled for video, repeat-one and end-of-track sleep.
 Bluetooth resume is opt-in and requires Android to expose a stable headset address and confirm the audio route.
 
@@ -44,6 +44,10 @@ Radio checks up to four pages within eight seconds when a full fresh batch is un
 `SmartRecommendationEvalTest` is a deterministic offline evaluation on a fixed sample history. It ranks the same candidate pool with a generic cold snapshot and with the learned snapshot, passes the outcomes through the real outcome tracker and quality counters, and writes skip rate, completion rate and artist diversity to `shared/build/reports/recommendation-eval.txt`. Outcomes are simulated (liked tracks complete, off-taste tracks early-skip), so the numbers show ranking quality on that sample, not real-listener results.
 
 For you keeps its shelves, Adventure level and feedback controls. The section shortcut chips, repetitive captions and in-feed quality panel are hidden. Recommendation quality remains available in listening stats.
+
+# Recovered library and playback tools
+
+Library exports M3U8 public links with private document paths omitted. Metadata-only selections can open a separate playable search. SponsorBlock is opt-in and pauses for offline queues and Pause History. The service rechecks the playing item before seeking. Screen-off widgets stop periodic refreshes.
 
 # Side B
 

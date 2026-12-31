@@ -25,6 +25,9 @@ class AuraApp : Application() {
     val libraryRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val pauseHistory = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
     internal val sound by lazy { SoundOutputs(this) }
+    val skipIntros = kotlinx.coroutines.flow.MutableStateFlow(false)
+    lateinit var segments: SponsorBlockClient
+        private set
     val videoActive = kotlinx.coroutines.flow.MutableStateFlow(false)
     val sleepTimer = kotlinx.coroutines.flow.MutableStateFlow(SleepTimer.Off)
     lateinit var youtube: YouTubeProvider
@@ -48,12 +51,13 @@ class AuraApp : Application() {
     }.getOrDefault(0L)
 
     @OptIn(UnstableApi::class)
-    fun clearMediaCache() {
-        synchronized(cacheLock) {
-            val cache = cachedMediaCache
-            if (cache == null) runCatching { cacheDir.resolve("media_cache").deleteRecursively() }
-            else cache.keys.toList().forEach { key -> runCatching { cache.removeResource(key) } }
-        }
+    fun clearMediaCache(): Boolean = synchronized(cacheLock) {
+        val cache = cachedMediaCache
+        if (cache == null) cacheDir.resolve("media_cache").deleteRecursively()
+        else runCatching {
+            cache.keys.toList().forEach(cache::removeResource)
+            cache.keys.isEmpty()
+        }.getOrDefault(false)
     }
     private val logLock = Any()
     private val logRing = ArrayDeque<String>(128)
@@ -99,6 +103,7 @@ class AuraApp : Application() {
         artworkLoader = ArtworkLoader(app, streamHttpClient, diagnostics)
         val provider = YouTubeProvider(http, System::currentTimeMillis, diagnostics)
         val spotifyProvider = SpotifyProvider(http, System::currentTimeMillis)
+        segments = SponsorBlockClient(http)
         youtube = provider
         startKoin {
             modules(module {

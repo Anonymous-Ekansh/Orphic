@@ -65,6 +65,7 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var fade: Crossfade
     private lateinit var bluetooth: BluetoothResume
     private val widgetHandler = Handler(Looper.getMainLooper())
+    private var screenReceiver: android.content.BroadcastReceiver? = null
     private var widgetTick: Runnable? = null
 
     @OptIn(UnstableApi::class)
@@ -164,7 +165,16 @@ class PlaybackService : MediaLibraryService() {
             app.sound.syncBitPerfect(exo.audioSessionId, exo.isPlaying && fmt != null &&
                 !normalizeLoudness && !exo.skipSilenceEnabled && exo.volume == 1f &&
                 exo.playbackParameters == PlaybackParameters.DEFAULT)
+            val profile = app.sound.state.value.profile
             mutableSignal.value = AudioSignal(
+                bitDepth = when (fmt?.pcmEncoding) {
+                    C.ENCODING_PCM_16BIT -> 16
+                    C.ENCODING_PCM_24BIT -> 24
+                    C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 32
+                    else -> null
+                },
+                floatPcm = fmt?.pcmEncoding == C.ENCODING_PCM_FLOAT,
+                eqActive = profile.enabled || profile.balance != 0 || profile.mono,
                 codec = fmt?.codecs,
                 mimeType = fmt?.sampleMimeType,
                 bitrateKbps = bitrateKbps,
@@ -199,15 +209,43 @@ class PlaybackService : MediaLibraryService() {
             OrphicWidgetProvider.updateAll(this@PlaybackService, snap)
             val tick = widgetTick
             if (tick != null) widgetHandler.removeCallbacks(tick)
-            if (exo.isPlaying && OrphicWidgetProvider.hasAnyWidget(this@PlaybackService)) {
+            if (exo.isPlaying && getSystemService(android.os.PowerManager::class.java)?.isInteractive != false && OrphicWidgetProvider.hasAnyWidget(this@PlaybackService)) {
                 val next = Runnable { publishWidget(exo) }
                 widgetTick = next
                 widgetHandler.postDelayed(next, 1_500L)
             }
         }
+        screenReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                if (player.isPlaying) publishWidget(player)
+            }
+        }
+        registerReceiver(screenReceiver, android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_ON))
         activePlayerRef = java.lang.ref.WeakReference(player)
         // Handle HTTP stream failures inside the service so caches and client cooldowns stay
         // accurate even when the UI activity is stopped or backgrounded.
+        val playingItem = kotlinx.coroutines.flow.MutableStateFlow<MediaItem?>(null)
+        serviceScope.launch {
+            var lastId: String? = null
+            var segments = emptyList<org.aura.core.SponsorSegment>()
+            kotlinx.coroutines.flow.combine(app.skipIntros, app.pauseHistory, playingItem) { enabled, paused, item ->
+                item?.takeIf { enabled && paused == false && it.queueMode() != org.aura.core.QueueMode.Offline &&
+                    it.requestMetadata.mediaUri?.host == "youtube" }
+            }.collectLatest { item ->
+                val id = item?.requestMetadata?.mediaUri?.lastPathSegment ?: return@collectLatest
+                if (id != lastId) {
+                    segments = withContext(Dispatchers.IO) { app.segments.segments(id) }
+                    lastId = id
+                }
+                while (segments.isNotEmpty() && player.isPlaying && player.currentMediaItem == item) {
+                    if (player.isCurrentMediaItemSeekable && player.duration > 0) {
+                        org.aura.core.activeSponsorSkipMs(segments, player.currentPosition)
+                            ?.takeIf { it <= player.duration }?.let { player.seekTo(it) }
+                    }
+                    delay(350L)
+                }
+            }
+        }
         val listener = object : Player.Listener {
             private var lastShuffle: String? = null
 
@@ -225,10 +263,12 @@ class PlaybackService : MediaLibraryService() {
                 publishWidget(player)
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                playingItem.value = mediaItem.takeIf { player.isPlaying }
                 publishSignal(player)
                 publishWidget(player)
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playingItem.value = player.currentMediaItem.takeIf { isPlaying }
                 publishWidget(player)
                 publishSignal(player)
             }
@@ -264,6 +304,7 @@ class PlaybackService : MediaLibraryService() {
         }
         var timing: PlaybackTiming? = null
         fun bind(deck: Deck) {
+            playingItem.value = player.currentMediaItem.takeIf { player.isPlaying }
             if (BuildConfig.DEBUG) {
                 timing = PlaybackTiming(player, localCopies, app::recordDiagnostic).also(player::addAnalyticsListener)
             }
@@ -372,6 +413,8 @@ class PlaybackService : MediaLibraryService() {
         val activeSignal = mutableSignal.asStateFlow()
         @Volatile private var activePlayerRef: java.lang.ref.WeakReference<ExoPlayer>? = null
 
+        fun busy(): Boolean = activePlayerRef?.get()?.let { it.playWhenReady || it.isLoading } == true
+
         fun dispatchWidgetAction(action: String): Boolean {
             val exo = activePlayerRef?.get() ?: return false
             when (action) {
@@ -406,6 +449,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         widgetTick?.let { widgetHandler.removeCallbacks(it) }
         widgetTick = null
+        screenReceiver?.let { unregisterReceiver(it) }
         activePlayerRef = null
         synchronized(streamMeta) { streamMeta.clear() }
         fade.close()
