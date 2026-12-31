@@ -135,7 +135,7 @@ internal object SpotifyJson {
             album = albumName?.let { Album(it, artwork) },
             durationMs = duration,
             artwork = artwork,
-            availability = Availability.MetadataOnly,
+            availability = Availability.Stream,
             credit = Credit("https://open.spotify.com/track/$id"),
         )
     }
@@ -411,17 +411,25 @@ internal fun selectBestVideoId(track: Track, candidates: List<Track>): String? {
 }
 
 /**
- * Spotify discovery through the anonymous web-player token and Pathfinder queries.
- * Catalogue metadata is never a playback or download grant.
+ * Spotify discovery backed by YouTube stream matching when [youtube] is supplied.
  */
 class SpotifyProvider(
     private val http: HttpClient,
     private val now: () -> Long,
+    private val youtube: YouTubeProvider? = null,
 ) : MusicProvider {
+    constructor(http: HttpClient, now: () -> Long) : this(http, now, null)
     override val name = "Spotify"
-    override val capabilities = setOf(Capability.Discover, Capability.Search, Capability.Collections)
+    override val capabilities = if (youtube != null) {
+        setOf(Capability.Discover, Capability.Search, Capability.Collections, Capability.Playback, Capability.Download, Capability.DiskCache)
+    } else {
+        setOf(Capability.Discover, Capability.Search, Capability.Collections)
+    }
 
     private val authLock = Mutex()
+    private val matchLock = Mutex()
+    private val matches = ConcurrentHashMap<String, String>()
+    private val failures = ConcurrentHashMap<String, StreamFailure>()
     private val searchCache = ConcurrentHashMap<String, Pair<Long, Page>>()
     private val deviceId: String by lazy { UUID.randomUUID().toString() }
     private var accessToken: String? = null
@@ -800,8 +808,88 @@ class SpotifyProvider(
         }
     }
 
-    // No provider-issued mapping or playback grant is available for catalogue IDs.
-    override suspend fun resolve(track: Track): String? = null
+    /** Read-only accessor returning the matched YouTube video ID if [track] was already resolved. */
+    fun matchedYouTubeId(track: Track): String? =
+        if (track.provider == name) matches[track.id] else null
+
+    private suspend fun findVideo(track: Track): String? {
+        val yt = youtube ?: return null
+        val primaryArtist = track.artist.name.split(ARTIST_SPLIT_REGEX).firstOrNull()?.trim().orEmpty()
+        val cleanTitle = stripTitleSuffix(track.title)
+        val primaryQuery = listOf(cleanTitle, primaryArtist).filter(String::isNotBlank).joinToString(" ")
+        val candidates = try {
+            yt.browse(primaryQuery, 0, SearchFilter.Songs).tracks
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            failures[track.id] = classifyFailure(error)
+            return null
+        }
+        selectBestVideoId(track, candidates)?.let { return it }
+
+        val normalizedQuery = listOf(normalizeTitle(track.title), primaryArtist).filter(String::isNotBlank).joinToString(" ")
+        if (normalizedQuery.isNotBlank() && !normalizedQuery.equals(primaryQuery, ignoreCase = true)) {
+            val retryCandidates = try {
+                yt.browse(normalizedQuery, 0, SearchFilter.Songs).tracks
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                emptyList()
+            }
+            selectBestVideoId(track, retryCandidates)?.let { return it }
+        }
+        failures[track.id] = StreamFailure.NoMatch
+        return null
+    }
+
+    suspend fun resolveStream(track: Track): ResolvedStream? {
+        val yt = youtube ?: return null
+        if (track.provider != name) return null
+        val video = matches[track.id] ?: matchLock.withLock {
+            matches[track.id] ?: findVideo(track)?.also { matches[track.id] = it }
+        }
+        if (video == null) {
+            if (failures[track.id] == null) failures[track.id] = StreamFailure.NoMatch
+            return null
+        }
+        val stream = yt.resolveStream(video)
+        if (stream == null) {
+            failures[track.id] = yt.failure(video) ?: StreamFailure.Missing
+            return null
+        }
+        failures.remove(track.id)
+        return stream
+    }
+
+    suspend fun resolveMusicVideo(track: Track, supported: (String, Int, Int, Int) -> Boolean): MusicVideo? {
+        val yt = youtube ?: return null
+        if (track.provider != name) return null
+        val id = matches[track.id] ?: return null
+        return yt.resolveMusicVideo(track.copy(provider = YouTubeProvider.NAME, id = id), supported)
+    }
+
+    override suspend fun resolve(track: Track): String? = resolveStream(track)?.url
+
+    override fun invalidate(track: Track) {
+        val yt = youtube ?: return
+        if (track.provider != name) return
+        matches[track.id]?.let { video ->
+            yt.invalidate(
+                track.copy(provider = YouTubeProvider.NAME, id = video, availability = Availability.Stream)
+            )
+        }
+        failures.remove(track.id)
+    }
+
+    /** Delegates a Media3 HTTP failure to the matched YouTube recording so fallback clients are used on retry. */
+    fun onStreamHttpError(track: Track, httpStatus: Int, urlExpired: Boolean) {
+        val yt = youtube ?: return
+        if (track.provider != name) return
+        matches[track.id]?.let { video -> yt.onStreamHttpError(video, httpStatus, urlExpired) }
+        failures.remove(track.id)
+    }
+
+    fun failure(trackId: String): StreamFailure? = failures[trackId]
 
     override fun notice(error: Throwable): String = when (error) {
         is ProviderFailureException -> "$name: ${error.failure.message}"

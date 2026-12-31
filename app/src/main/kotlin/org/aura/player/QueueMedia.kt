@@ -16,6 +16,17 @@ internal fun MediaItem.queueMode(): QueueMode {
 private fun streamUri(track: Track, mode: QueueMode): Uri = when (track.provider) {
     YouTubeProvider.NAME -> if (mode == QueueMode.Offline) Uri.parse("aura://offline/" + track.id)
         else Uri.parse("aura://youtube/${track.id}")
+    SpotifyProvider.NAME -> Uri.parse("aura://spotify/${track.id}").buildUpon()
+        .appendQueryParameter("title", track.title)
+        .appendQueryParameter("artist", track.artist.name)
+        .apply {
+            if (track.durationMs > 0L) appendQueryParameter("duration", track.durationMs.toString())
+            track.album?.title?.let { appendQueryParameter("album", it) }
+            track.artwork?.takeIf { mode != QueueMode.Offline || it.startsWith("file://") || it.startsWith("content://") }
+                ?.let { appendQueryParameter("artwork", it) }
+            if (mode == QueueMode.Offline) appendQueryParameter("offline", "1")
+        }
+        .build()
     else -> Uri.parse(track.id)
 }
 
@@ -87,6 +98,7 @@ internal fun MediaItem.playable(root: java.io.File): MediaItem? {
             (uri.scheme == "file" && isOwnedFile(root, java.io.File(uri.path.orEmpty()))))
         YouTubeProvider.NAME -> track.availability == Availability.Stream &&
             Regex("[A-Za-z0-9_-]{11}").matches(track.id)
+        SpotifyProvider.NAME -> track.id.isNotBlank() && uri.scheme == "aura" && uri.host == "spotify"
         else -> false
     }
     return if (allowed) buildUpon().setUri(uri).build() else null

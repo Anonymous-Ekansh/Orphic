@@ -3432,7 +3432,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 continuation = result.continuation
                                 result.tracks
                             }
-                            spotify.name -> emptyList()
                             else -> withContext(Dispatchers.IO) {
                                 val relatedArtist = LocalCooccurrenceGraph
                                     .relatedArtistsForTrack(seed, listening.value, recentEvents, limit = 1)

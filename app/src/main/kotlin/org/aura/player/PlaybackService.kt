@@ -34,10 +34,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
+import org.aura.core.Album
+import org.aura.core.Artist
 import org.aura.core.AudioSignal
+import org.aura.core.Availability
 import org.aura.core.Capability
 import org.aura.core.ResolvedStream
+import org.aura.core.SpotifyProvider
 import org.aura.core.StreamFailure
+import org.aura.core.Track
 import org.aura.core.YouTubeProvider
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
@@ -73,6 +78,7 @@ class PlaybackService : MediaLibraryService() {
         super.onCreate()
         val app = application as AuraApp
         val youtube = app.youtube
+        val spotify = app.spotify
         // Use the same OkHttp TLS/HTTP2 stack as the resolver probe so Media3 requests match.
         val http = OkHttpDataSource.Factory(app.streamHttpClient)
         // The session only accepts this provider's own IDs. Disk storage requires a
@@ -106,6 +112,48 @@ class PlaybackService : MediaLibraryService() {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
                     }
                     val previous = getStreamMeta(key)
+                    val wasLocal = localCopies.remove(key)
+                    putStreamMeta(key, stream)
+                    if (spec.position != 0L && (wasLocal || (previous != null &&
+                            (previous.itag != stream.itag || previous.mimeType != stream.mimeType ||
+                                previous.bitrateBps != stream.bitrateBps)))) throw RenditionChanged()
+                    val remote = Uri.parse(stream.url)
+                    // Keep signed URLs out of the cache index and separate encoder revisions.
+                    val revision = remote.getQueryParameter("lmt")?.toLongOrNull() ?: stream.expiresAtMs
+                    spec.buildUpon()
+                        .setKey(listOf(key, stream.itag, stream.bitrateBps, revision).joinToString(":"))
+                        .setUri(remote)
+                        .setHttpRequestHeaders(stream.headers)
+                        .build()
+                }
+                uri.scheme == "aura" && uri.host in setOf("spotify", "spotify-video") -> {
+                    val id = uri.lastPathSegment.orEmpty()
+                    val key = "${SpotifyProvider.NAME}:$id"
+                    OfflineDownloads.existingAudio(filesDir.resolve("downloads"), key)?.let { file ->
+                        val previous = synchronized(streamMeta) { streamMeta.remove(key) }
+                        if (localCopies.size >= 64) localCopies.clear()
+                        localCopies.add(key)
+                        if (previous != null && spec.position != 0L) throw RenditionChanged()
+                        return@resolve spec.withUri(Uri.fromFile(file))
+                    }
+                    if (uri.getQueryParameter("offline") == "1") {
+                        throw java.io.FileNotFoundException("Offline copy unavailable")
+                    }
+                    val track = Track(
+                        id = id,
+                        provider = SpotifyProvider.NAME,
+                        title = uri.getQueryParameter("title").orEmpty(),
+                        artist = Artist(uri.getQueryParameter("artist").orEmpty().ifBlank { "Spotify" }),
+                        album = uri.getQueryParameter("album")?.let { Album(it) },
+                        durationMs = uri.getQueryParameter("duration")?.toLongOrNull() ?: 0L,
+                        artwork = uri.getQueryParameter("artwork"),
+                        availability = Availability.Stream,
+                    )
+                    val stream = runBlocking(Dispatchers.IO) { spotify.resolveStream(track) }
+                    if (stream == null) {
+                        throw StreamException(spotify.failure(id) ?: StreamFailure.NoMatch)
+                    }
+                    val previous = synchronized(streamMeta) { streamMeta[key] }
                     val wasLocal = localCopies.remove(key)
                     putStreamMeta(key, stream)
                     if (spec.position != 0L && (wasLocal || (previous != null &&
@@ -299,6 +347,17 @@ class PlaybackService : MediaLibraryService() {
                 if (info == null) return
                 when (provider) {
                     YouTubeProvider.NAME -> youtube.onStreamHttpError(trackId, info.status, info.urlExpired)
+                    SpotifyProvider.NAME -> spotify.onStreamHttpError(
+                        Track(
+                            id = trackId,
+                            provider = SpotifyProvider.NAME,
+                            title = item.mediaMetadata.title?.toString().orEmpty(),
+                            artist = Artist(item.mediaMetadata.artist?.toString().orEmpty()),
+                            availability = Availability.Stream,
+                        ),
+                        info.status,
+                        info.urlExpired,
+                    )
                 }
             }
         }

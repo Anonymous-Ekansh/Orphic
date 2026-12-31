@@ -37,7 +37,7 @@ class SpotifyParsingTest {
         assertEquals("Spotify", track.provider)
         assertEquals("Sachin-Jigar, Arijit Singh", track.artist.name)
         assertEquals("https://img/big", track.artwork)
-        assertEquals(Availability.MetadataOnly, track.availability)
+        assertEquals(Availability.Stream, track.availability)
         assertNull(track.credit?.license)
         assertEquals("https://open.spotify.com/track/t1", track.credit?.page)
         assertEquals(1, songs.next)

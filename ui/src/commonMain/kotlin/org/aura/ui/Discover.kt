@@ -701,7 +701,6 @@ private fun SearchStart(
                     feed.tracks.firstOrNull { it.hasPlaybackSource() }?.let { first -> PlayButton { play(first) } }
                     if (collection != null && collection.kind != CollectionKind.Artist && feed.tracks.isNotEmpty()) {
                         when (collection.provider) {
-                            "Spotify" -> Label("Metadata only · no downloads", p.sub)
                             "Device" -> Label("On device", p.sub)
                             else -> DownloadListTool(collection.title) { a.downloadCollection(collection) }
                         }

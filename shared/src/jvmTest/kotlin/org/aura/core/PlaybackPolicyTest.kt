@@ -403,6 +403,37 @@ class PlaybackPolicyTest {
         }
     }
 
+    @Test fun spotifyWithYouTubeResolvesMatchedStreamAndRejectsMismatch() = runBlocking {
+        client { request ->
+            when (request.url.encodedPath) {
+                "/sw.js_data" -> respond(visitor)
+                "/youtubei/v1/search" -> respond(search)
+                "/youtubei/v1/player" -> respond(allowed)
+                "/a" -> respond("ok", HttpStatusCode.PartialContent, headersOf("Content-Type", "audio/webm"))
+                else -> error("Unexpected media request")
+            }
+        }.use { http ->
+            val youtube = YouTubeProvider(http, { 0 })
+            val spotify = SpotifyProvider(http, { 0 }, youtube)
+            assertTrue(Capability.Playback in spotify.capabilities)
+            assertTrue(Capability.Download in spotify.capabilities)
+            assertTrue(Capability.DiskCache in spotify.capabilities)
+
+            val matched = Track("sp-match", spotify.name, "Calibration", Artist("Aura"), durationMs = 10_000L, availability = Availability.MetadataOnly)
+            assertTrue(matched.isPlayableWith(mapOf(spotify.name to spotify)))
+            assertTrue(matched.canDownloadOffline(spotify))
+            val stream = assertNotNull(spotify.resolveStream(matched))
+            assertEquals("https://media.invalid/a?sig=private", stream.url)
+            assertEquals(id, spotify.matchedYouTubeId(matched))
+            assertNull(spotify.failure(matched.id))
+
+            val wrong = Track("sp-wrong", spotify.name, "Completely Different Song", Artist("Nobody"), durationMs = 240_000L, availability = Availability.Stream)
+            assertNull(spotify.resolveStream(wrong))
+            assertEquals(StreamFailure.NoMatch, spotify.failure(wrong.id))
+            assertNull(spotify.matchedYouTubeId(wrong))
+        }
+    }
+
     @Test fun searchDoesNotRetryDeniedRequestOrSwitchExtractors() = runBlocking {
         var calls = 0
         client {

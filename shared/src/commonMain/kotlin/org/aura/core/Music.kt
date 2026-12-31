@@ -82,7 +82,7 @@ fun List<Track>.page(query: String, offset: Int, limit: Int = 24): Page {
 data class PlayQueue(val items: List<Track>, val startIndex: Int)
 
 fun Track.isPlayableWith(providers: Map<String, MusicProvider>): Boolean =
-    availability != Availability.MetadataOnly &&
+    (availability != Availability.MetadataOnly || provider == "Spotify") &&
         Capability.Playback in (providers[provider]?.capabilities ?: emptySet())
 
 /** Queue building never resolves streams. Resolution happens on demand for the exact track. */
@@ -242,10 +242,11 @@ fun Track.isDownloadedLocal(): Boolean = provider == "Device" && id.startsWith("
 
 /** Technical eligibility only. The user must separately confirm permission before starting a download. */
 fun Track.canDownloadOffline(source: MusicProvider): Boolean =
-    availability == Availability.Stream && provider == source.name && Capability.Download in source.capabilities
+    (availability == Availability.Stream || provider == "Spotify") &&
+        provider == source.name && Capability.Download in source.capabilities
 
-// Legacy Spotify library entries still carry Stream. Keep their IDs and order without offering playback.
-fun Track.hasPlaybackSource() = provider != "Spotify" && availability != Availability.MetadataOnly
+// Allow legacy saved Spotify library entries (previously stamped MetadataOnly) to resolve via YouTube.
+fun Track.hasPlaybackSource() = provider == "Spotify" || availability != Availability.MetadataOnly
 
 /** Parses total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-524287/3456789`). */
 fun parseContentRangeTotal(header: String?): Long {

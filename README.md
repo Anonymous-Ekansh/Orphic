@@ -89,8 +89,8 @@ If you installed an earlier debug-signed build before `v0.7.0` release signing w
 - Android only for now (no iOS or desktop builds yet).
 - Orphic is distributed via GitHub Releases, not Google Play.
 - Streaming availability and video mode depend on external public catalogues and may vary by recording or region.
-- Spotify listings and imported playlists are metadata only. Orphic does not substitute YouTube search results for Spotify recordings. Select a playable recording from its source.
-- Only play audio you have permission to access. YouTube track and playlist downloads require you to confirm provider and rights-holder permission. Orphic cannot independently verify that permission. Only enable the optional 256 MB audio cache for streams you may store. Existing local files remain accessible.
+- Spotify listings and imported playlists resolve playable YouTube streams when a matching recording is found. If no confident match exists, playback reports no match instead of substituting an unrelated track.
+- Only play audio you have permission to access. Track and playlist downloads require you to confirm provider and rights-holder permission. Orphic cannot independently verify that permission. Only enable the optional 256 MB audio cache for streams you may store. Existing local files remain accessible.
 - Remote playlist imports and download planning accept up to 10,000 tracks or 1,000 pages. Incomplete or looping page sequences are rejected before transfers begin. This limit does not apply to local playlists. Backups are limited to 10 MiB. Legacy files must contain recognizable library data.
 - Crossfade requires a ready second decoder and turns off during video playback, repeat-one and end-of-track sleep. The sound processor accepts mono and stereo PCM16, PCM24, PCM32 and float. Device output may be converted. Bluetooth resume is optional and requires an identifiable headset.
 - Android Auto uses the phone’s media library. A compatible host and an installation accepted by that host are required. The car interface is audio-only.
