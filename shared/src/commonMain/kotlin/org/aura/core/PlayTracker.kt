@@ -24,6 +24,7 @@ sealed interface PlayAction {
         val isReplay: Boolean,
     ) : PlayAction
     data class NotifyNowPlaying(val track: Track) : PlayAction
+    data class LastFmListen(val track: Track, val startedSec: Long) : PlayAction
     data class NotifyScrobble(val track: Track, val listenedAtEpochSec: Long) : PlayAction
     data class TrackCompleted(val track: Track) : PlayAction
 }
@@ -60,6 +61,7 @@ class PlayTracker(
         var lastPersistedOutcome: ListenOutcome? = null,
         var lastPersistedMs: Long = 0L,
         var lastPersistedDurationMs: Long = 0L,
+        var lastFmSent: Boolean = false,
         var scrobbleEmitted: Boolean = false,
         var substantialEmitted: Boolean = false,
         var completeEmitted: Boolean = false,
@@ -187,6 +189,10 @@ class PlayTracker(
             )
         }
 
+        if (!current.lastFmSent && duration > 30_000L && listened >= minOf(duration / 2, 240_000L)) {
+            current.lastFmSent = true
+            actions += PlayAction.LastFmListen(current.track, current.startedAtMs / 1000L)
+        }
         if (!current.scrobbleEmitted && listened >= partialThresholdMs) {
             current.scrobbleEmitted = true
             promoteEvent(current, outcome, actions)

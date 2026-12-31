@@ -381,7 +381,7 @@ internal const val MIN_MATCH_CONFIDENCE = 0.72
 private const val AMBIGUOUS_SCORE_GAP = 0.04
 
 /**
- * Rank visual counterparts only. Never use metadata similarity to authorize audio.
+ * Rank recording counterparts. This score does not grant download permission.
  */
 internal fun selectBestVideoId(track: Track, candidates: List<Track>): String? {
     val scored = candidates.mapNotNull { candidate ->
@@ -399,13 +399,11 @@ internal fun selectBestVideoId(track: Track, candidates: List<Track>): String? {
     if (bestScore < MIN_MATCH_CONFIDENCE) return null
     val runnerUp = scored.getOrNull(1)
     if (runnerUp != null && runnerUp.first.id != best.id && bestScore - runnerUp.second < AMBIGUOUS_SCORE_GAP) {
-        val d1 = best.durationMs
-        val d2 = runnerUp.first.durationMs
-        val differentDuration = when {
-            d1 > 0L && d2 > 0L -> abs(d1 - d2) > 2_000L
-            else -> d1 != d2
-        }
-        if (differentDuration || bestScore == runnerUp.second) return null
+        val other = runnerUp.first
+        val sameRecording = normalizeTitle(best.title) == normalizeTitle(other.title) &&
+            splitArtists(best.artist.name) == splitArtists(other.artist.name) &&
+            abs(best.durationMs - other.durationMs) <= 2_000L
+        if (!sameRecording || bestScore == runnerUp.second) return null
     }
     return best.id
 }

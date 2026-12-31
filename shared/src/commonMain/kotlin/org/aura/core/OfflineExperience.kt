@@ -128,3 +128,27 @@ object OfflineRadio {
             .toList()
     }
 }
+
+/** Suggestions only. The offline readiness sheet checks the files and asks before any transfer. */
+fun Listening.offlineMixSuggestion(): Playlist? {
+    if (!predictiveOfflineMixes) return null
+    val played = if (pauseHistory) emptyList() else recent
+    val preferred = (played + favourites.take(40)).map { RecommendationEngine.primaryArtistKey(it.artist.name) }
+        .filter(String::isNotEmpty).toSet()
+    val candidates = (favourites.asSequence().take(500) +
+        playlists.asSequence().take(40).flatMap { it.tracks.asSequence().take(50) } + played.asSequence())
+        .filter { it.hasPlaybackSource() && !isHidden(it) }
+        .distinctBy(DiscoveryRotation::recording)
+        .groupBy { RecommendationEngine.primaryArtistKey(it.artist.name) }
+    val artists = candidates.keys.sortedByDescending { it in preferred }
+    val mix = buildList {
+        for (round in 0 until 20) {
+            for (artist in artists) {
+                candidates.getValue(artist).getOrNull(round)?.let { add(it) }
+                if (size == 20) return@buildList
+            }
+            if (artists.none { candidates.getValue(it).size > round + 1 }) break
+        }
+    }
+    return mix.takeIf { it.isNotEmpty() }?.let { Playlist("For the road", it) }
+}

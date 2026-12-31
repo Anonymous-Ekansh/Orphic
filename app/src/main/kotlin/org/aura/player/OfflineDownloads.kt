@@ -5,6 +5,8 @@ import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +25,6 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -49,7 +50,6 @@ class OfflineDownloads(
         .build()
 
     private val dir = File(context.filesDir, "downloads").apply { mkdirs() }
-    private val inFlight = ConcurrentHashMap.newKeySet<String>()
     private val _states = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     val states: StateFlow<Map<String, DownloadState>> = _states.asStateFlow()
 
@@ -102,26 +102,69 @@ class OfflineDownloads(
         return if (files == 0) "No offline downloads" else "$files song${if (files == 1) "" else "s"} · $size"
     }
 
-    /** Removes stale `.tmp` files and, when [limitMb] > 0, oldest non-protected app-owned files. */
-    fun cleanupWithinBudget(protectedTracks: List<Track>, limitMb: Int): Int {
-        val protectedStems = protectedTracks.mapNotNullTo(HashSet()) { stemFor(it) }
-        val files = dir.listFiles()?.filter { it.isFile && isOwnedFile(dir, it) }.orEmpty()
-        val entries = files.map { file ->
-            val isTemp = file.name.endsWith(".tmp")
-            val stem = file.name.substringBefore('.')
-            OfflineFileEntry(key = stem, sizeBytes = file.length(), lastModifiedMs = file.lastModified(), isTemp = isTemp)
-        }
-        val toRemove = OfflineStoragePlanner.selectEvictable(entries, protectedStems, limitMb)
-        var removed = 0
-        for (entry in toRemove) {
-            files.filter { file ->
-                if (entry.isTemp) file.name.endsWith(".tmp") && file.name.substringBefore('.') == entry.key
-                else file.name.substringBefore('.') == entry.key && !file.name.endsWith(".tmp")
-            }.forEach { file ->
-                if (file.delete()) removed++
+    // Only one writer or eviction can change the byte ledger at a time.
+    private val filesLock = Mutex()
+    private val app = context.applicationContext as AuraApp
+    private val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
+
+    fun blockedReason(): String? {
+        val s = app.preferences
+        if (!s.offlineMode && connectivity?.activeNetwork == null) return "Waiting for a network connection."
+        return OfflineStoragePlanner.canStartDownload(s.offlineMode, s.wifiOnlyDownloads,
+            s.wifiOnlyDownloads && connectivity?.isActiveNetworkMetered != false, 0L, 0).reason
+    }
+
+    private fun ensureNetwork() {
+        blockedReason()?.let { throw IllegalStateException(it) }
+    }
+
+    private fun remainingBytes(): Long {
+        val mb = app.preferences.downloadStorageLimitMb
+        return if (mb <= 0) Long.MAX_VALUE else mb * 1_048_576L - storageBytes()
+    }
+
+    private fun makeRoom(bytes: Long, incoming: String, reserved: Set<String>) {
+        val s = app.preferences
+        if (s.downloadStorageLimitMb <= 0) return
+        val limit = s.downloadStorageLimitMb * 1_048_576L
+        check(bytes <= limit) { "This song exceeds your download budget." }
+        var needed = bytes - remainingBytes()
+        if (needed <= 0L) return
+        if (s.smartOfflineCleanup) {
+            val protected = (s.favourites + s.playlists.flatMap { it.tracks } + listOfNotNull(app.playingTrack))
+                .mapNotNullTo(hashSetOf(incoming)) { stemFor(it) }
+            val groups = dir.listFiles().orEmpty().filter {
+                it.isFile && isOwnedFile(dir, it) && it.extension in AUDIO_EXTENSIONS + listOf("art", "source") &&
+                    it.nameWithoutExtension !in protected && it.nameWithoutExtension !in reserved
+            }.groupBy { it.nameWithoutExtension }.values.sortedBy { group -> group.maxOf { it.lastModified() } }
+            if (groups.sumOf { group -> group.sumOf { it.length() } } >= needed) {
+                for (group in groups) {
+                    if (needed <= 0L || app.preferences !== s) break
+                    if (app.playingTrack?.let(::stemFor) == group.first().nameWithoutExtension) continue
+                    for (file in group) {
+                        val length = file.length()
+                        if (!file.delete()) continue
+                        needed -= length
+                        if (file.extension in AUDIO_EXTENSIONS) local.library.forget(Uri.fromFile(file).toString())
+                    }
+                    _states.update { states -> states.filterKeys { fileStem(it) != group.first().nameWithoutExtension } }
+                    app.libraryRevision.value++
+                }
             }
         }
-        return removed
+        check(needed <= 0L) { "Download budget reached. Free space or raise the limit." }
+    }
+
+    suspend fun reconcile() = withContext(Dispatchers.IO) {
+        filesLock.withLock {
+            val cutoff = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(24)
+            dir.listFiles().orEmpty().filter {
+                it.isFile && isOwnedFile(dir, it) && it.extension == "tmp" && it.lastModified() < cutoff
+            }.forEach { it.delete() }
+            for (track in local.library.indexedTracks()) {
+                if (track.isDownloadedLocal() && stemFor(track) != null && !isDownloaded(track)) local.library.forget(track.id)
+            }
+        }
     }
 
     fun clearFailed(key: String) {
@@ -130,7 +173,15 @@ class OfflineDownloads(
         }
     }
 
-    suspend fun download(track: Track): Result<Track> {
+    fun reservedFiles(playlist: Playlist): Set<String> = playlist.tracks.mapNotNullTo(hashSetOf(), ::stemFor)
+
+    suspend fun download(track: Track, reserved: Set<String> = emptySet()): Result<Track> = withContext(Dispatchers.IO) {
+        filesLock.withLock {
+            if (isDownloaded(track)) Result.success(track) else downloadLocked(track, reserved)
+        }
+    }
+
+    private suspend fun downloadLocked(track: Track, reserved: Set<String>): Result<Track> {
         if (track.availability != Availability.Stream && track.provider != SpotifyProvider.NAME) {
             return Result.failure(IllegalStateException("Only online streams can be downloaded."))
         }
@@ -138,13 +189,11 @@ class OfflineDownloads(
             return Result.failure(IllegalStateException("Offline download isn’t available for this source."))
         }
         val key = downloadKey(track)
-        if (!inFlight.add(key)) {
-            return Result.failure(IllegalStateException("Download already in progress."))
-        }
         _states.update { it + (key to DownloadState.Downloading(0, track.title, track.artist.name)) }
         diagnostics("stage=dl_start ref=*${track.id.takeLast(4)} provider=${track.provider}")
         return try {
             val saved = withContext(Dispatchers.IO) {
+                ensureNetwork()
                 val stream = when (track.provider) {
                     YouTubeProvider.NAME -> youtube.resolveStream(track.id, force = false)
                         ?: youtube.resolveStream(track.id, force = true)
@@ -157,13 +206,19 @@ class OfflineDownloads(
                     else -> null
                 } ?: error("Couldn’t resolve an audio stream for this track.")
 
+                val recording = if (track.provider == SpotifyProvider.NAME)
+                    spotify.matchedYouTubeId(track) ?: error("No confirmed recording for this download.")
+                else track.id
+                check(Capability.Download in youtube.capabilities && recording.isNotBlank()) {
+                    "The audio source does not support downloads."
+                }
                 val ext = extensionForMime(stream.mimeType)
                 val stem = fileStem(key)
                 val target = File(dir, "$stem.$ext")
                 val temp = File(dir, "$stem.$ext.tmp")
                 if (temp.exists()) temp.delete()
 
-                val totalWritten = downloadChunked(stream, temp) { written, total ->
+                val totalWritten = downloadChunked(stream, temp, stem, reserved) { written, total ->
                     val pct = if (total > 0L) ((written * 100L) / total).toInt().coerceIn(0, 99) else 0
                     _states.update { map ->
                         val prev = map[key] as? DownloadState.Downloading
@@ -184,9 +239,10 @@ class OfflineDownloads(
                     Files.move(temp.toPath(), target.toPath(), REPLACE_EXISTING)
                 }
 
+                val sourceKey = "${youtube.name}:$recording"
+                if (remainingBytes() >= sourceKey.length) runCatching { writeAtomicText(File(dir, "$stem.source"), sourceKey) }
                 val artUri = saveCover(stem, track.artwork)
                 val uriString = Uri.fromFile(target).toString()
-                onFileSaved?.invoke(track, target)
                 local.library.save(
                     uri = uriString,
                     title = track.title,
@@ -195,6 +251,7 @@ class OfflineDownloads(
                     duration = track.durationMs,
                     artwork = artUri,
                 )
+                runCatching { onFileSaved?.invoke(track, target) }
                 diagnostics("stage=dl_done ref=*${track.id.takeLast(4)} bytes=$totalWritten ext=$ext")
                 Track(
                     id = uriString,
@@ -222,8 +279,6 @@ class OfflineDownloads(
             diagnostics("stage=dl_err ref=*${track.id.takeLast(4)} err=${error::class.simpleName}")
             _states.update { it + (key to DownloadState.Failed(msg, track.title)) }
             Result.failure(error)
-        } finally {
-            inFlight.remove(key)
         }
     }
 
@@ -234,15 +289,33 @@ class OfflineDownloads(
     private suspend fun downloadChunked(
         stream: ResolvedStream,
         temp: File,
+        stem: String,
+        reserved: Set<String>,
         onProgress: (written: Long, total: Long) -> Unit,
     ): Long {
         var offset = 0L
         var total = -1L
         var attempts = 0
+        var available = Long.MAX_VALUE
+        var policy = app.preferences
+        fun admit(expected: Long) {
+            ensureNetwork()
+            makeRoom(expected.coerceAtLeast(1L), stem, reserved)
+            available = remainingBytes()
+            policy = app.preferences
+        }
+        fun checkBytes(end: Long) {
+            if (app.preferences !== policy) {
+                policy = app.preferences
+                available = remainingBytes().let { if (it == Long.MAX_VALUE) it else it + temp.length() }
+            }
+            check(end <= available) { "Download storage budget reached." }
+        }
         RandomAccessFile(temp, "rw").use { raf ->
             raf.setLength(0L)
             while (total <= 0L || offset < total) {
                 currentCoroutineContext().ensureActive()
+                ensureNetwork()
                 val end = if (total > 0L) minOf(offset + CHUNK_BYTES - 1L, total - 1L) else (offset + CHUNK_BYTES - 1L)
                 val req = Request.Builder()
                     .url(stream.url)
@@ -260,6 +333,7 @@ class OfflineDownloads(
                                 if (!header.startsWith("bytes $offset-") || rangeEnd == null ||
                                     rangeEnd !in offset..end || rangeTotal <= rangeEnd ||
                                     (total > 0L && total != rangeTotal)) throw IOException("Invalid audio range")
+                                if (total < 0) admit(rangeTotal)
                                 total = rangeTotal
                                 val body = res.body ?: throw IOException("Empty chunk body")
                                 raf.seek(offset)
@@ -270,6 +344,7 @@ class OfflineDownloads(
                                         currentCoroutineContext().ensureActive()
                                         val read = input.read(buf)
                                         if (read < 0) break
+                                        checkBytes(raf.filePointer + read)
                                         raf.write(buf, 0, read)
                                         chunkRead += read
                                     }
@@ -284,6 +359,7 @@ class OfflineDownloads(
                                 if (offset > 0L) throw IOException("Unexpected 200 during range download")
                                 val body = res.body ?: throw IOException("Empty response body")
                                 val length = body.contentLength()
+                                admit(length)
                                 if (length > 0L) total = length
                                 raf.seek(0L)
                                 val buf = ByteArray(16 * 1024)
@@ -293,7 +369,9 @@ class OfflineDownloads(
                                         currentCoroutineContext().ensureActive()
                                         val read = input.read(buf)
                                         if (read < 0) break
+                                        checkBytes(raf.filePointer + read)
                                         raf.write(buf, 0, read)
+                                        if (readTotal / CHUNK_BYTES != (readTotal + read) / CHUNK_BYTES) ensureNetwork()
                                         readTotal += read
                                         onProgress(readTotal, total)
                                     }
@@ -322,7 +400,8 @@ class OfflineDownloads(
     }
 
     /** Removes a downloaded track from disk and `aura.db` (`local_file`). */
-    suspend fun remove(track: Track) = withContext(Dispatchers.IO) {
+    suspend fun remove(track: Track) = withContext(Dispatchers.IO) { filesLock.withLock {
+        stemFor(track)?.let { File(dir, "$it.source").delete() }
         if (track.isDownloadedLocal()) {
             val path = runCatching { Uri.parse(track.id).path }.getOrNull()
             if (!path.isNullOrBlank()) {
@@ -349,7 +428,9 @@ class OfflineDownloads(
         }
     }
 
-    suspend fun clearAll(): Int = withContext(Dispatchers.IO) {
+    }
+
+    suspend fun clearAll(): Int = withContext(Dispatchers.IO) { filesLock.withLock {
         var removed = 0
         dir.listFiles()?.forEach { file ->
             if (file.isFile) {
@@ -363,7 +444,7 @@ class OfflineDownloads(
         }
         _states.value = emptyMap()
         removed
-    }
+    } }
 
     private fun saveCover(stem: String, url: String?): String? {
         if (url.isNullOrBlank()) return null
@@ -373,6 +454,10 @@ class OfflineDownloads(
             val temp = File(dir, "$stem.art.tmp")
             temp.outputStream().use { out ->
                 bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+            }
+            if (remainingBytes() < 0) {
+                temp.delete()
+                return null
             }
             try {
                 Files.move(temp.toPath(), artFile.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)

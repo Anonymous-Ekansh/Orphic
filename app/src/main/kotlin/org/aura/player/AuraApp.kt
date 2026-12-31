@@ -22,6 +22,22 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class AuraApp : Application() {
+    // The service may start before the activity. Read the persisted policy on first IO access.
+    @Volatile private var policy: Listening? = null
+    internal val preferences: Listening
+        get() = policy ?: synchronized(this) {
+            policy ?: runCatching { ListeningStore(filesDir.resolve("listening.json")).read() }
+                .getOrElse { Listening(offlineMode = true) }.also { policy = it }
+        }
+    @Volatile internal var playingTrack: Track? = null
+
+    @Synchronized
+    internal fun publishPreferences(value: Listening) {
+        val previous = policy
+        policy = value
+        if (value.offlineMode && previous?.offlineMode != true) streamHttpClient.dispatcher.cancelAll()
+    }
+
     val libraryRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val pauseHistory = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
     internal val sound by lazy { SoundOutputs(this) }
@@ -95,6 +111,7 @@ class AuraApp : Application() {
 
     fun dumpDiagnostics(): String = synchronized(logLock) {
         buildString {
+            appendLine("Orphic ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${BuildConfig.REVISION}")
             appendLine("Orphic diagnostics (redacted: no URLs, tokens, headers or bodies)")
             appendLine("Entries: ${logRing.size}")
             appendLine("---")
@@ -107,12 +124,22 @@ class AuraApp : Application() {
         super.onCreate()
         val app = this
         streamHttpClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (preferences.offlineMode) throw java.io.IOException("Offline mode is on.")
+                chain.proceed(chain.request())
+            }
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
             .build()
+        coil3.SingletonImageLoader.setSafe { context ->
+            coil3.ImageLoader.Builder(context)
+                .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, 0.12).build() }
+                .components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { streamHttpClient })) }
+                .build()
+        }
         val http = HttpClient(OkHttp) {
             engine { preconfigured = streamHttpClient }
             install(HttpTimeout) {

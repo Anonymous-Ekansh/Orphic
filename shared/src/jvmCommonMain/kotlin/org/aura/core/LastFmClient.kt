@@ -5,7 +5,8 @@ import io.ktor.client.request.forms.submitForm
 import io.ktor.http.Parameters
 import io.ktor.http.isSuccess
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
+import io.ktor.client.statement.bodyAsText
 import java.io.File
 import java.security.MessageDigest
 
@@ -51,6 +52,10 @@ class LastFmAuthStore(
 
 /** Minimal Last.fm scrobbling client following the official MD5 `api_sig` spec. */
 class LastFmClient(private val http: HttpClient) {
+    suspend fun validate(creds: LastFmCredentials): Boolean = creds.isValid && post(
+        mapOf("method" to "user.getInfo", "sk" to creds.sessionKey, "api_key" to creds.apiKey), creds.apiSecret,
+    )
+
     suspend fun updateNowPlaying(creds: LastFmCredentials, track: Track): Boolean {
         if (!creds.isValid || track.title.isBlank() || track.artist.name.isBlank()) return false
         val params = buildMap {
@@ -90,8 +95,20 @@ class LastFmClient(private val http: HttpClient) {
                 append("format", "json")
             },
         )
-        response.status.isSuccess()
-    }.getOrDefault(false)
+        if (!response.status.isSuccess()) return false
+        val result = Json.parseToJsonElement(response.bodyAsText()).jsonObject
+        if ("error" in result) return false
+        when (params["method"]) {
+            "user.getInfo" -> !result["user"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+            "track.scrobble" -> result["scrobbles"]?.jsonObject?.get("@attr")?.jsonObject
+                ?.get("accepted")?.jsonPrimitive?.intOrNull == 1
+            else -> result["nowplaying"]?.jsonObject?.get("ignoredMessage")?.jsonObject
+                ?.get("code")?.jsonPrimitive?.intOrNull == 0
+        }
+    }.getOrElse {
+        if (it is kotlinx.coroutines.CancellationException) throw it
+        false
+    }
 
     companion object {
         const val ENDPOINT = "https://ws.audioscrobbler.com/2.0/"

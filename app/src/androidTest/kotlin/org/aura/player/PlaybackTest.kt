@@ -93,9 +93,12 @@ class PlaybackTest {
                     frame()?.let { it != before } == true
             }
         }
+        main { engine.pause() }
+        await("hold first occurrence") { !engine.state.value.playing && engine.state.value.index == 0 }
         click("Expand player")
         main { engine.seek(0) }
         click("Video")
+        main { if (!engine.state.value.playing) engine.toggle() }
         moving(0)
         click("Fullscreen video")
         click("Next")
