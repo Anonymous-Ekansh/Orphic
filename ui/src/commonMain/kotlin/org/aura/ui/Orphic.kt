@@ -67,6 +67,7 @@ internal class Actions(
     val startSideB: (Track) -> Unit = {},
     val importHistory: () -> Unit = {},
     val exportDiscoveryMetrics: () -> Unit = {},
+    val openDevices: () -> Unit = {},
     val options: (Track, Pair<Playlist, Int>?) -> Unit,
 )
 
@@ -126,6 +127,7 @@ fun Orphic(
     pendingBackupSummary: String? = null,
     onConfirmBackup: () -> Unit = {},
     onDismissBackup: () -> Unit = {},
+    devices: DeviceActions = DeviceActions(),
     exportDiagnostics: () -> Unit = {},
     importHistory: () -> Unit = {},
     exportDiscoveryMetrics: () -> Unit = {},
@@ -242,6 +244,7 @@ fun Orphic(
             editingStep = OnboardingStep.Personalise
         }
     }
+    var showDevices by rememberSaveable { mutableStateOf(false) }
     var showImport by rememberSaveable { mutableStateOf(false) }
     var showStats by rememberSaveable { mutableStateOf(false) }
     var showEq by rememberSaveable { mutableStateOf(false) }
@@ -282,6 +285,7 @@ fun Orphic(
             translationOptions = translationOptions,
             chooseTranslation = chooseTranslation,
             showTranslation = showTranslation,
+            openDevices = { showDevices = true },
             startSideB = sideBActions.onStart,
         ) { track, from ->
             origin = from
@@ -348,6 +352,8 @@ fun Orphic(
                 ListenerWelcome(countAvailable, savingListener, listenerError, saveListener)
                 return@CompositionLocalProvider
             }
+            if (showDevices) DevicesDialog(devices) { showDevices = false }
+            DeviceRequest(devices)
             if (pendingBackupTitle != null && pendingBackupSummary != null) {
                 AlertDialog(
                     onDismissRequest = onDismissBackup,

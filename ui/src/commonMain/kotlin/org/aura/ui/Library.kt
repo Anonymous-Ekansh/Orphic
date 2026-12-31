@@ -1799,6 +1799,13 @@ private class QueuePreview(tracks: List<Track>) {
                         onClick = openEq,
                     )
                     SettingsValueRow(
+                        icon = Glyph.Volume,
+                        title = "Devices",
+                        subtitle = "Audio output, queue transfer and Wi-Fi remote.",
+                        pos = SegmentPos.Middle,
+                        onClick = a.openDevices,
+                    )
+                    SettingsValueRow(
                         icon = Glyph.Bars,
                         title = "System equalizer",
                         subtitle = "Open Android audio effects panel.",
