@@ -1,6 +1,69 @@
 package org.aura.core
 
+import kotlinx.serialization.Serializable
+import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sin
+import kotlin.math.PI
+
+@Serializable enum class SideBDuration(val label: String, val minutes: Int) {
+    M15("15 min", 15),
+    M30("30 min", 30),
+    M45("45 min", 45),
+    M60("60 min", 60),
+    M90("90 min", 90),
+}
+
+@Serializable enum class SideBEnergyCurve(val label: String) {
+    Steady("Steady"),
+    Rising("Rising"),
+    Falling("Falling"),
+    Wave("Wave"),
+}
+
+@Serializable enum class SideBFamiliarity(val label: String) {
+    Familiar("Familiar"),
+    Balanced("Balanced"),
+    Discovery("Discovery"),
+}
+
+@Serializable enum class SideBLanguageScope(val label: String) {
+    Any("Any language"),
+    Preferred("Preferred"),
+}
+
+@Serializable enum class SideBAvailability(val label: String) {
+    Online("Online"),
+    DownloadedOnly("Offline only"),
+}
+
+@Serializable enum class SideBDirection(val label: String) {
+    Smooth("Smooth"),
+    Adventurous("Adventurous"),
+}
+
+/** User-controlled Side B 2.0 mixtape parameters. */
+@Serializable
+data class SideBOptions(
+    val duration: SideBDuration? = null,
+    val energyCurve: SideBEnergyCurve = SideBEnergyCurve.Steady,
+    val familiarity: SideBFamiliarity = SideBFamiliarity.Balanced,
+    val language: SideBLanguageScope = SideBLanguageScope.Any,
+    val availability: SideBAvailability = SideBAvailability.Online,
+    val direction: SideBDirection = SideBDirection.Smooth,
+) {
+    fun targetEnergy(progress: Double): Double = when (energyCurve) {
+        SideBEnergyCurve.Steady -> 0.55
+        SideBEnergyCurve.Rising -> (0.25 + 0.65 * progress).coerceIn(0.0, 1.0)
+        SideBEnergyCurve.Falling -> (0.90 - 0.65 * progress).coerceIn(0.0, 1.0)
+        SideBEnergyCurve.Wave -> (0.55 + 0.30 * sin(progress * 2.0 * PI)).coerceIn(0.0, 1.0)
+    }
+
+    fun targetTrackCount(defaultCount: Int): Int {
+        val mins = duration?.minutes ?: return defaultCount
+        return ((mins * 60_000L) / 210_000L).toInt().coerceIn(4, 28)
+    }
+}
 
 enum class SideBSourceTab(val label: String) {
     Library("Library"),
@@ -34,6 +97,8 @@ data class SideBPlan(
     val pausedHistory: Boolean,
     val usedOnlineEnrichment: Boolean = false,
     val reasons: Map<String, String> = emptyMap(),
+    val acousticMatchCount: Int = 0,
+    val options: SideBOptions = SideBOptions(),
 ) {
     val intermediates: List<Track>
         get() = if (tracks.size > 2) tracks.subList(1, tracks.lastIndex) else emptyList()
@@ -108,6 +173,7 @@ data class SideBState(
     val undo: SideBUndo? = null,
     val expandedWhyKey: String? = null,
     val revision: Long = 0L,
+    val options: SideBOptions = SideBOptions(),
 )
 
 /**
@@ -163,10 +229,15 @@ object SideBPlanner {
         targetSize: Int = DEFAULT_TARGET,
         beamWidth: Int = DEFAULT_BEAM_WIDTH,
         usedOnlineEnrichment: Boolean = false,
+        options: SideBOptions = SideBOptions(),
+        acoustic: Map<String, AcousticProfile> = emptyMap(),
+        isOfflineAvailable: (Track) -> Boolean = { true },
     ): SideBOutcome {
+        val effectiveTarget = options.targetTrackCount(targetSize)
         val context = prepare(
             opener, closer, candidates, listening, snapshot, nowMs,
-            artistGenres, graphEdges, similarArtistEdges, targetSize,
+            artistGenres, graphEdges, similarArtistEdges, effectiveTarget,
+            options, acoustic, isOfflineAvailable,
         ) ?: return rejectReason(opener, closer)
         if (context.error != null) return SideBOutcome.Rejected(context.error)
 
@@ -467,6 +538,8 @@ object SideBPlanner {
         val artistGenres: Map<String, Set<String>>,
         val graphEdges: Map<String, Set<String>>,
         val similarArtistEdges: Map<String, Set<String>>,
+        val options: SideBOptions = SideBOptions(),
+        val acoustic: Map<String, AcousticProfile> = emptyMap(),
         val error: String? = null,
     ) {
         private val tagsCache = HashMap<String, TrackTags>()
@@ -490,6 +563,8 @@ object SideBPlanner {
             tagsCache.getOrPut(track.provider + ":" + track.id) { TasteTagger.tagsFor(track) }
 
         /** Measured non-personal compatibility between two tracks (0.0 means no known link). */
+        fun acousticOf(track: Track): AcousticProfile? = acoustic[downloadKey(track)]
+
         fun pairEdge(a: Track, b: Track): Double {
             val meaningful = meaningfulEdge(a, b)
             val langsA = tagsOf(a).languages - MusicLanguage.Other
@@ -500,7 +575,10 @@ object SideBPlanner {
                 meaningful > 0.0 && langsA.any { it in langsB } -> 0.15
                 else -> 0.0
             }
-            return meaningful + langBonus
+            val aa = acousticOf(a)
+            val ab = acousticOf(b)
+            val acousticBonus = if (aa != null && ab != null) AcousticAnalyzer.transition(aa, ab).score * 1.4 else 0.0
+            return meaningful + langBonus + acousticBonus
         }
 
         /** Connection strength excluding bare default-language overlap, for honest edge counting. */
@@ -554,16 +632,27 @@ object SideBPlanner {
         }
 
         fun personalBonus(next: Track): Double {
-            if (pausedHistory || snapshot == null) return 0.0
             var personal = 0.0
-            val rawAff = snapshot.artistAffinity(next.artist.name)
-            if (rawAff > 0.0) {
-                personal += (0.35 + adventure.familiarityBias * 0.35) * (1.0 - exp(-rawAff / 3.0))
+            val known = !pausedHistory && snapshot != null && (snapshot.signal(next) != null || snapshot.isKnownArtist(next))
+            if (!pausedHistory && snapshot != null) {
+                val rawAff = snapshot.artistAffinity(next.artist.name)
+                if (rawAff > 0.0) {
+                    val famBoost = when (options.familiarity) {
+                        SideBFamiliarity.Familiar -> 1.35
+                        SideBFamiliarity.Balanced -> 0.35 + adventure.familiarityBias * 0.35
+                        SideBFamiliarity.Discovery -> -0.35
+                    }
+                    personal += famBoost * (1.0 - exp(-rawAff / 3.0))
+                }
+                personal += snapshot.genreMatch(next, tagsOf(next)) * 0.25
+                personal += snapshot.languageMatch(next, tagsOf(next)) * 0.15
             }
-            personal += snapshot.genreMatch(next, tagsOf(next)) * 0.25
-            personal += snapshot.languageMatch(next, tagsOf(next)) * 0.15
-            if (snapshot.signal(next) == null && !snapshot.isKnownArtist(next)) {
-                personal += 0.1 + adventure.discoveryShare * 0.45
+            if (!known) {
+                personal += when (options.familiarity) {
+                    SideBFamiliarity.Familiar -> -0.55
+                    SideBFamiliarity.Balanced -> 0.1 + adventure.discoveryShare * 0.45
+                    SideBFamiliarity.Discovery -> 1.25
+                }
             }
             return personal
         }
@@ -591,13 +680,18 @@ object SideBPlanner {
 
             val prevArtist = artistOf(prev)
             val priorCount = if (nextArtist.isEmpty()) 0 else usedArtists[nextArtist] ?: 0
+            val adjWeight = if (options.direction == SideBDirection.Smooth) 1.35 else 0.75
+            val divWeight = if (options.direction == SideBDirection.Adventurous) 1.4 else 1.0
             val runPenalty = when {
-                nextArtist.isNotEmpty() && nextArtist == prevArtist -> 2.4
-                priorCount > 0 -> priorCount * 0.85
+                nextArtist.isNotEmpty() && nextArtist == prevArtist -> 2.4 * divWeight
+                priorCount > 0 -> priorCount * 0.85 * divWeight
                 else -> 0.0
             }
+            val energyScore = acousticOf(next)?.let { prof ->
+                (1.0 - abs(prof.energy - options.targetEnergy(progress)) * 1.8) * 1.1
+            } ?: 0.0
 
-            return adj * 1.15 + blend * 0.85 + bridge + personal - exposure - runPenalty
+            return adj * adjWeight + blend * 0.85 + bridge + personal + energyScore - exposure - runPenalty
         }
 
         private fun explain(prev: Track, track: Track, next: Track): String {
@@ -614,7 +708,17 @@ object SideBPlanner {
             val nextWiki = artistGenres[nextArtist].orEmpty()
             val key = keyOf(track)
 
+            val aa = acousticOf(prev)
+            val ab = acousticOf(track)
+            if (aa != null && ab != null) {
+                val tr = AcousticAnalyzer.transition(aa, ab)
+                if (tr.bpmCompatible) parts += "Matched tempo (${aa.bpm.toInt()}→${ab.bpm.toInt()} BPM, measured)"
+                else if (tr.keyCompatible && aa.keyLabel != null && ab.keyLabel != null) {
+                    parts += "Compatible key (${aa.keyLabel}→${ab.keyLabel}, measured)"
+                }
+            }
             when {
+                parts.isNotEmpty() -> Unit
                 trackArtist.isNotEmpty() && trackArtist == prevArtist ->
                     parts += "Same artist as ${prev.title}"
                 trackTokens.any { it in tokensOf(prev) } ->
@@ -670,8 +774,10 @@ object SideBPlanner {
             val tracks = listOf(opener) + intermediates + listOf(closer)
             val (durationMs, unknownDuration) = SideBPlan.computeDuration(tracks)
             var sharedEdges = 0
+            var acousticMatches = 0
             for (i in 0 until tracks.lastIndex) {
                 if (meaningfulEdge(tracks[i], tracks[i + 1]) > 0.0) sharedEdges++
+                if (acousticOf(tracks[i]) != null && acousticOf(tracks[i + 1]) != null) acousticMatches++
             }
             val reasons = LinkedHashMap<String, String>(intermediates.size)
             for (i in intermediates.indices) {
@@ -714,6 +820,8 @@ object SideBPlanner {
                 pausedHistory = pausedHistory,
                 usedOnlineEnrichment = usedOnlineEnrichment,
                 reasons = reasons,
+                acousticMatchCount = acousticMatches,
+                options = options,
             )
         }
     }
@@ -729,6 +837,9 @@ object SideBPlanner {
         graphEdges: Map<String, Set<String>>,
         similarArtistEdges: Map<String, Set<String>>,
         targetSize: Int,
+        options: SideBOptions = SideBOptions(),
+        acoustic: Map<String, AcousticProfile> = emptyMap(),
+        isOfflineAvailable: (Track) -> Boolean = { true },
     ): Context? {
         if (!opener.hasPlaybackSource() || !closer.hasPlaybackSource()) return null
         val openerRec = DiscoveryRotation.recording(opener)
@@ -736,12 +847,18 @@ object SideBPlanner {
         if (opener.sameAs(closer) || openerRec == closerRec) return null
 
         val paused = listening.pauseHistory
+        val prefLangs = listening.preferredLanguages.mapNotNull { MusicLanguage.fromKey(it) }.toSet()
         val seen = hashSetOf(openerRec, closerRec)
         val seenIds = hashSetOf(RecommendationEngine.trackKey(opener), RecommendationEngine.trackKey(closer))
         val pool = ArrayList<Track>()
         for (track in candidates) {
             if (!track.hasPlaybackSource()) continue
             if (track.availability != Availability.Stream && track.provider != "Device") continue
+            if (options.availability == SideBAvailability.DownloadedOnly && !isOfflineAvailable(track)) continue
+            if (options.language == SideBLanguageScope.Preferred && prefLangs.isNotEmpty()) {
+                val langs = TasteTagger.tagsFor(track, artistGenres).languages
+                if (langs.none { it in prefLangs }) continue
+            }
             if (listening.isHidden(track)) continue
             if (LOW_QUALITY_TAGS.containsMatchIn(track.title)) continue
             if (!paused && snapshot?.coolingDown(track) == true) continue
@@ -785,6 +902,8 @@ object SideBPlanner {
             artistGenres = artistGenres,
             graphEdges = graphEdges,
             similarArtistEdges = similarArtistEdges,
+            options = options,
+            acoustic = acoustic,
         )
     }
 }

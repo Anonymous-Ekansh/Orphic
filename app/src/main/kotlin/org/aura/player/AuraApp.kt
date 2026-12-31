@@ -25,6 +25,7 @@ class AuraApp : Application() {
     val libraryRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val pauseHistory = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
     internal val sound by lazy { SoundOutputs(this) }
+    internal val acoustics by lazy { LocalAcousticAnalyzer(cacheDir.resolve("acoustic_cache.json")) }
     val skipIntros = kotlinx.coroutines.flow.MutableStateFlow(false)
     lateinit var segments: SponsorBlockClient
         private set

@@ -180,6 +180,7 @@ class MainActivity : ComponentActivity() {
                     onRefreshRemaining = model::refreshSideBRemaining,
                     onUndo = model::undoSideB,
                     onToggleWhy = model::toggleSideBWhy,
+                    onUpdateOptions = model::updateSideBOptions,
                     onDismissNotice = model::dismissSideBNotice,
                     onPlay = model::playSideB,
                     onSave = model::saveSideBPlaylist,
@@ -1942,6 +1943,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
+    fun updateSideBOptions(options: SideBOptions) {
+        sideB.update { it.copy(options = options) }
+        val closer = sideB.value.closer
+        if (sideB.value.opener != null && closer != null) selectSideBCloser(closer)
+    }
+
     fun selectSideBCloser(closer: Track) {
         val opener = sideB.value.opener ?: return
         sideBPlanJob?.cancel()
@@ -2017,6 +2024,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             sideBGraphEdges = emptyMap()
             sideBSimilarEdges = cachedSimilar
 
+            val options = sideB.value.options
+            val acousticMap = withContext(Dispatchers.IO) { applicationState.acoustics.cachedMap() }
+            val offlineCheck: (Track) -> Boolean = { track ->
+                track.availability == Availability.Local || downloader.isDownloaded(track)
+            }
             val firstOutcome = withContext(Dispatchers.Default) {
                 SideBPlanner.plan(
                     opener = opener,
@@ -2027,6 +2039,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     nowMs = nowMs,
                     artistGenres = cachedGenres,
                     similarArtistEdges = cachedSimilar,
+                    options = options,
+                    acoustic = acousticMap,
+                    isOfflineAvailable = offlineCheck,
                 )
             }
             ensureActive()
@@ -2097,6 +2112,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     graphEdges = graphEdges,
                     similarArtistEdges = cachedSimilar,
                     usedOnlineEnrichment = true,
+                    options = options,
+                    acoustic = acousticMap,
+                    isOfflineAvailable = offlineCheck,
                 )
             }
             ensureActive()
