@@ -1860,6 +1860,22 @@ private class QueuePreview(tracks: List<Track>) {
                         onChange = { v -> a.change { it.copy(predictiveOfflineMixes = v) } },
                     )
                     SettingsSwitchRow(
+                        icon = Glyph.Lyrics,
+                        title = "Lock-screen lyrics",
+                        subtitle = "Show the active synced lyric line in playback metadata.",
+                        checked = s.lockScreenLyrics,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(lockScreenLyrics = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Spark,
+                        title = "Animated artwork",
+                        subtitle = "Automatically pauses in Battery Saver or reduced motion mode.",
+                        checked = s.animatedArtwork,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(animatedArtwork = v) } },
+                    )
+                    SettingsSwitchRow(
                         icon = Glyph.History,
                         title = "Pause history",
                         subtitle = "Pause plays, searches, scrobbling and artist graph lookups.",

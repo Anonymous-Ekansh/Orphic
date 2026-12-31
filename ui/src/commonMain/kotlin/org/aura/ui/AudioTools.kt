@@ -125,6 +125,7 @@ private fun Float.db() = "${(this * 10).roundToInt() / 10f} dB"
                     else -> "Center"
                 }, -100f..100f) { update(s.copy(balance = if (abs(it) < 3) 0 else it.roundToInt())) }
                 SoundSwitch("Mono audio", s.mono) { update(s.copy(mono = it)) }
+                SoundSwitch("Karaoke vocal reduction", s.vocalReduction) { update(s.copy(vocalReduction = it)) }
                 SoundSwitch("Resume on Bluetooth reconnect", s.resumeBluetooth) { update(s.copy(resumeBluetooth = it)) }
                 Label("Same identifiable headset within 30 seconds", p.sub)
             }

@@ -55,6 +55,7 @@ data class SoundProfile(
     val headphone: String? = null,
     val resumeBluetooth: Boolean = false,
     val transitionMode: TransitionMode = TransitionMode.Gapless,
+    val vocalReduction: Boolean = false,
 ) {
     val effectiveTransitionMode: TransitionMode
         get() = if (transitionMode == TransitionMode.Gapless && fadeSeconds > 0) TransitionMode.Crossfade else transitionMode
@@ -86,6 +87,12 @@ data class SoundProfile(
         fun decode(text: String) = Json.decodeFromString<SoundProfile>(text)
         fun legacy(saved: Listening) = SoundProfile().withPreset(saved.eqPreset, saved.eqBands)
             .copy(enabled = saved.eqEnabled, bass = saved.bassBoost.coerceIn(0, 1000))
+
+        /** Mid/side center-channel reduction for stereo karaoke playback (cancels panned-center vocals). */
+        fun reduceVocals(left: Double, right: Double): Pair<Double, Double> {
+            val side = (left - right) * 0.5
+            return side to -side
+        }
     }
 }
 

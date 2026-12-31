@@ -90,6 +90,7 @@ enum class LibrarySort(val label: String) {
     Default("Order"),
     Title("Title"),
     Artist("Artist"),
+    Album("Album"),
     Duration("Duration"),
 }
 
@@ -97,6 +98,7 @@ fun List<Track>.sortedByMode(mode: LibrarySort): List<Track> = when (mode) {
     LibrarySort.Default -> this
     LibrarySort.Title -> sortedBy { it.title.lowercase() }
     LibrarySort.Artist -> sortedWith(compareBy({ it.artist.name.lowercase() }, { it.title.lowercase() }))
+    LibrarySort.Album -> sortedWith(compareBy({ it.album?.title?.lowercase() ?: "\uFFFF" }, { it.title.lowercase() }))
     LibrarySort.Duration -> sortedByDescending { it.durationMs }
 }
 
@@ -142,6 +144,8 @@ data class Listening(
     val downloadStorageLimitMb: Int = 0,
     val smartOfflineCleanup: Boolean = false,
     val predictiveOfflineMixes: Boolean = false,
+    val lockScreenLyrics: Boolean = false,
+    val animatedArtwork: Boolean = true,
     // Missing on legacy profiles. Only a new store explicitly opts into first-run setup.
     val setupComplete: Boolean = true,
     val discoveryStyle: String? = null,

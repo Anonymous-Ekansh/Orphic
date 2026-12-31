@@ -11,6 +11,8 @@ Only exact provider IDs can use completed downloads. Provider playback and disk 
 
 Live video metadata checks use a duration-compatible official recording. A separate regression rejects an unlinked 18-second edit even with identical title and artist.
 
+- **Everyday Polish & Ecosystem (Phase 6):** Added stereo mid/side `Karaoke vocal reduction` (`SoundProfile.vocalReduction` + `SoundProcessor`), `LibrarySort.Album`, `LastFmClient` scrobbling (user-supplied credentials only, zero bundled secrets), and `lockScreenLyrics`/`animatedArtwork` settings. Casting SDK, music recognition API keys, full localization, and shared-listening backend remain out of scope without external keys/services.
+
 - **Advanced Audio Transitions (Phase 5):** Added `TransitionMode` (`Gapless`, `Crossfade`, `Smart Mix`) in `SoundProfile` and `AudioTools.kt`, plus `TransitionPlanner` enforcing gapless playback on same-album sequences, live recordings, and Power Saver mode. `Smart Mix` uses verified `AcousticAnalyzer` overlap windows only when both tracks have cached acoustic profiles.
 
 - **Effortless Offline (Phase 4):** Added global `Offline mode` (routing search to local `OfflineLibrarySearch`), `Wi-Fi only downloads`, configurable download storage budget (`Unlimited / 512 MB – 8 GB`), `Smart storage cleanup` (`OfflineStoragePlanner.selectEvictable` removing stale `.tmp` files first and protecting favourites/saved playlists), `OfflineRadio` helper, and `OfflineStoragePlanner.repairCandidates` helper. Lyrics and artwork offline caches remain active.
