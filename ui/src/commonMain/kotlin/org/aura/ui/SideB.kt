@@ -31,6 +31,7 @@ data class SideBActions(
     val onRefreshRemaining: () -> Unit = {},
     val onUndo: () -> Unit = {},
     val onToggleWhy: (Int) -> Unit = {},
+    val onUpdateOptions: (SideBOptions) -> Unit = {},
     val onDismissNotice: () -> Unit = {},
     val onPlay: () -> Unit = {},
     val onSave: (String) -> Unit = {},
@@ -55,6 +56,7 @@ internal fun SideBSheet(
     val maxHeight = (LocalWindowInfo.current.containerSize.height / density.density * 0.84f).dp
     var saving by remember { mutableStateOf(false) }
     var saveName by remember { mutableStateOf("") }
+    var tuningOpen by remember { mutableStateOf(false) }
 
     val openerRec = remember(opener) { DiscoveryRotation.recording(opener) }
     val localLibrary = remember(listening.favourites, listening.playlists, libraryTracks, openerRec) {
@@ -307,13 +309,41 @@ internal fun SideBSheet(
                         Text(plan.connection.label, color = p.limeInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Text(
-                        "${plan.tracks.size} tracks · $durationLabel",
+                        "${plan.tracks.size} tracks · $durationLabel" +
+                            if (plan.acousticMatchCount > 0) " · ${plan.acousticMatchCount} measured" else "",
                         color = p.ink,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                     )
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { tuningOpen = !tuningOpen }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text(if (tuningOpen) "Hide" else "Tune", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     if (state.enriching) {
                         Text("Checking links…", color = p.sub, fontSize = 12.sp)
+                    }
+                }
+                AnimatedVisibility(visible = tuningOpen) {
+                    val opt = state.options
+                    Column(Modifier.padding(top = 6.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SideBOptionRow("Length", listOf(null to "10") + SideBDuration.entries.map { it to "${it.minutes}m" }, opt.duration) {
+                            actions.onUpdateOptions(opt.copy(duration = it))
+                        }
+                        SideBOptionRow("Energy", SideBEnergyCurve.entries.map { it to it.label }, opt.energyCurve) {
+                            actions.onUpdateOptions(opt.copy(energyCurve = it))
+                        }
+                        SideBOptionRow("Mix", SideBFamiliarity.entries.map { it to it.label }, opt.familiarity) {
+                            actions.onUpdateOptions(opt.copy(familiarity = it))
+                        }
+                        SideBOptionRow("Source", SideBAvailability.entries.map { it to it.label }, opt.availability) {
+                            actions.onUpdateOptions(opt.copy(availability = it))
+                        }
+                        SideBOptionRow("Language", SideBLanguageScope.entries.map { it to it.label }, opt.language) {
+                            actions.onUpdateOptions(opt.copy(language = it))
+                        }
+                        SideBOptionRow("Flow", SideBDirection.entries.map { it to it.label }, opt.direction) {
+                            actions.onUpdateOptions(opt.copy(direction = it))
+                        }
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -593,6 +623,37 @@ private fun SideBTrackRow(
                 lineHeight = 16.sp,
                 modifier = Modifier.padding(start = 32.dp, end = 10.dp, bottom = 4.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun <T> SideBOptionRow(
+    label: String,
+    choices: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    val p = O
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = p.sub, fontSize = 11.sp, modifier = Modifier.width(56.dp))
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            itemsIndexed(choices) { _, (value, text) ->
+                val active = value == selected
+                Box(
+                    Modifier
+                        .surfacePanel(SegmentPos.Single, shape = EdgePill, fill = if (active) p.lime else p.raised)
+                        .pressScale(target = 0.96f) { onSelect(value) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text,
+                        color = if (active) p.onLime else p.ink,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
         }
     }
 }

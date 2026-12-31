@@ -90,6 +90,7 @@ enum class LibrarySort(val label: String) {
     Default("Order"),
     Title("Title"),
     Artist("Artist"),
+    Album("Album"),
     Duration("Duration"),
 }
 
@@ -97,6 +98,7 @@ fun List<Track>.sortedByMode(mode: LibrarySort): List<Track> = when (mode) {
     LibrarySort.Default -> this
     LibrarySort.Title -> sortedBy { it.title.lowercase() }
     LibrarySort.Artist -> sortedWith(compareBy({ it.artist.name.lowercase() }, { it.title.lowercase() }))
+    LibrarySort.Album -> sortedWith(compareBy({ it.album?.title?.lowercase() ?: "\uFFFF" }, { it.title.lowercase() }))
     LibrarySort.Duration -> sortedByDescending { it.durationMs }
 }
 
@@ -135,7 +137,16 @@ data class Listening(
     val sponsorBlockEnabled: Boolean = false,
     val autoplayEnabled: Boolean = true,
     val listenBrainzEnabled: Boolean = false,
+    val lastFmEnabled: Boolean = false,
     val pauseHistory: Boolean = false,
+    val strictDiscoveryMode: Boolean = false,
+    val offlineMode: Boolean = false,
+    val wifiOnlyDownloads: Boolean = true,
+    val downloadStorageLimitMb: Int = 0,
+    val smartOfflineCleanup: Boolean = false,
+    val predictiveOfflineMixes: Boolean = false,
+    val lockScreenLyrics: Boolean = false,
+    val animatedArtwork: Boolean = true,
     // Missing on legacy profiles. Only a new store explicitly opts into first-run setup.
     val setupComplete: Boolean = true,
     val discoveryStyle: String? = null,
@@ -162,6 +173,7 @@ data class Listening(
         return if (visibleCount >= 2) copy(hiddenNavTabs = next) else this
     }
     fun canScrobble() = listenBrainzEnabled && !pauseHistory
+    fun canScrobbleLastFm() = lastFmEnabled && !pauseHistory
     fun favourite(track: Track) = favourites.any(track::sameAs)
     fun toggle(track: Track) = copy(
         favourites = if (favourite(track)) favourites.filterNot(track::sameAs)

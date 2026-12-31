@@ -179,7 +179,8 @@ class ArtworkLoader(
         fun trimLetterbox(src: Bitmap): Bitmap {
             val w = src.width
             val h = src.height
-            if (w < 48 || h < 48 || w == h || src.config == Bitmap.Config.HARDWARE) return src
+            if (w < 48 || h < 48 || src.config == Bitmap.Config.HARDWARE) return src
+            val isSquare = w == h
             fun lum(c: Int) = (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
             fun dist(a: Int, b: Int) =
                 kotlin.math.abs(Color.red(a) - Color.red(b)) +
@@ -188,11 +189,12 @@ class ArtworkLoader(
 
             fun uniformCol(x: Int): Int? {
                 val ref = src.getPixel(x, h / 2)
-                if (lum(ref) > 60) return null
+                if (lum(ref) > 72) return null
                 val step = (h / 16).coerceAtLeast(1)
+                var outliers = 0
                 var y = 0
                 while (y < h) {
-                    if (dist(src.getPixel(x, y), ref) > 28) return null
+                    if (dist(src.getPixel(x, y), ref) > 32 && ++outliers > 1) return null
                     y += step
                 }
                 return ref
@@ -200,35 +202,56 @@ class ArtworkLoader(
 
             fun uniformRow(y: Int): Int? {
                 val ref = src.getPixel(w / 2, y)
-                if (lum(ref) > 60) return null
+                if (lum(ref) > 72) return null
                 val step = (w / 16).coerceAtLeast(1)
+                var outliers = 0
                 var x = 0
                 while (x < w) {
-                    if (dist(src.getPixel(x, y), ref) > 28) return null
+                    if (dist(src.getPixel(x, y), ref) > 32 && ++outliers > 1) return null
                     x += step
                 }
                 return ref
             }
 
-            val maxPadX = (w * 0.26f).toInt()
+            val maxPadX = (w * (if (isSquare) 0.24f else 0.26f)).toInt()
             var padX = 0
             while (padX < maxPadX) {
                 val l = uniformCol(padX) ?: break
                 val r = uniformCol(w - 1 - padX) ?: break
-                if (dist(l, r) > 36) break
+                if (dist(l, r) > 40) break
                 padX++
             }
-            if (padX == maxPadX || padX < (w * 0.04f).toInt()) padX = 0
+            if (padX == maxPadX || padX < (w * (if (isSquare) 0.06f else 0.04f)).toInt()) padX = 0
 
-            val maxPadY = (h * 0.26f).toInt()
+            val maxPadY = (h * (if (isSquare) 0.24f else 0.26f)).toInt()
             var padY = 0
             while (padY < maxPadY) {
                 val t = uniformRow(padY) ?: break
                 val b = uniformRow(h - 1 - padY) ?: break
-                if (dist(t, b) > 36) break
+                if (dist(t, b) > 40) break
                 padY++
             }
-            if (padY == maxPadY || padY < (h * 0.04f).toInt()) padY = 0
+            if (padY == maxPadY || padY < (h * (if (isSquare) 0.06f else 0.04f)).toInt()) padY = 0
+
+            // On square covers, keep minimalist dark art that has uniform borders on all 4 sides.
+            if (isSquare && padX > 0 && padY > 0) return src
+            // Require a noticeable edge jump inside square-image bars so smooth dark gradients aren't cropped.
+            if (isSquare && padX > 0) {
+                val bar = src.getPixel(0, h / 2)
+                val inner = (0 until 4).maxOf { k ->
+                    val y = (h * (k + 1)) / 5
+                    maxOf(dist(src.getPixel(padX + 1, y), bar), dist(src.getPixel(w - 2 - padX, y), bar))
+                }
+                if (inner < 20) return src
+            }
+            if (isSquare && padY > 0) {
+                val bar = src.getPixel(w / 2, 0)
+                val inner = (0 until 4).maxOf { k ->
+                    val x = (w * (k + 1)) / 5
+                    maxOf(dist(src.getPixel(x, padY + 1), bar), dist(src.getPixel(x, h - 2 - padY), bar))
+                }
+                if (inner < 20) return src
+            }
 
             val nw = w - padX * 2
             val nh = h - padY * 2

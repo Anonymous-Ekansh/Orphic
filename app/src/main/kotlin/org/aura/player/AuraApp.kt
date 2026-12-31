@@ -25,6 +25,7 @@ class AuraApp : Application() {
     val libraryRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val pauseHistory = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
     internal val sound by lazy { SoundOutputs(this) }
+    internal val acoustics by lazy { LocalAcousticAnalyzer(cacheDir.resolve("acoustic_cache.json")) }
     val skipIntros = kotlinx.coroutines.flow.MutableStateFlow(false)
     lateinit var segments: SponsorBlockClient
         private set
@@ -111,8 +112,9 @@ class AuraApp : Application() {
             modules(module {
                 single { AuraDatabase(AndroidSqliteDriver(AuraDatabase.Schema, app, "aura.db")) }
                 single { HistoryStore(get()) }
+                single { DiscoveryMemoryStore(get()) }
                 single { LocalAudio(app, get()) }
-                single { OfflineDownloads(app, streamHttpClient, provider, spotifyProvider, get(), artworkLoader, diagnostics) }
+                single { OfflineDownloads(app, streamHttpClient, provider, spotifyProvider, get(), artworkLoader, diagnostics) { track, file -> acoustics.analyzeFile(track, file) } }
                 single { http }
                 single { provider }
                 single { spotifyProvider }
@@ -131,6 +133,8 @@ class AuraApp : Application() {
                 single { AuthStore(app.filesDir.resolve("auth_session.bin"), get<KeystoreCipher>()) }
                 single { ScrobbleAuthStore(app.filesDir.resolve("scrobble_session.bin"), get<KeystoreCipher>()) }
                 single { ListenBrainzClient(get()) }
+                single { LastFmAuthStore(app.noBackupFilesDir.resolve("lastfm_session.bin"), get<KeystoreCipher>()) }
+                single { LastFmClient(get()) }
                 single { UpdateChecker(get()) }
                 single { FirebaseListeners(app) }
                 single { ListenerProfileStore(app.noBackupFilesDir.resolve("listener.bin"), get<KeystoreCipher>()) }

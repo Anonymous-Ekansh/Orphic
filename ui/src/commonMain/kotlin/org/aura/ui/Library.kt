@@ -1137,7 +1137,12 @@ private class QueuePreview(tracks: List<Track>) {
     }
 }
 
-@Composable internal fun Queue(state: Playback, engine: AudioEngine) {
+@Composable internal fun Queue(
+    state: Playback,
+    engine: AudioEngine,
+    canHarmonicSort: Boolean = false,
+    onHarmonicSort: () -> Unit = {},
+) {
     val p = O
     val a = LocalActions.current
     val bottomPad = LocalBottomPadding.current
@@ -1237,6 +1242,17 @@ private class QueuePreview(tracks: List<Track>) {
             }
             if (state.queue.isNotEmpty()) {
                 DownloadListTool("Queue") { a.downloadPlaylist(Playlist("Queue", state.queue)) }
+                if (canHarmonicSort) {
+                    Box(
+                        Modifier
+                            .pressScale(target = 0.96f, onClick = onHarmonicSort)
+                            .surfacePanel(SegmentPos.Single, shape = EdgePill)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Text("Harmonic", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
                 Box(
                     Modifier
                         .pressScale(target = 0.96f) {
@@ -1376,6 +1392,8 @@ private class QueuePreview(tracks: List<Track>) {
     openEq: () -> Unit = {},
     openListenBrainz: () -> Unit = {},
     listenBrainzUser: String? = null,
+    openLastFm: () -> Unit = {},
+    lastFmConnected: Boolean = false,
     cacheSizeLabel: String = "",
     clearMediaCache: () -> Unit = {},
     downloadsLabel: String = "",
@@ -1793,6 +1811,14 @@ private class QueuePreview(tracks: List<Track>) {
                         pos = SegmentPos.Middle,
                         onClick = openListenBrainz,
                     )
+                    SettingsValueRow(
+                        icon = Glyph.Spark,
+                        title = "Last.fm",
+                        subtitle = if (lastFmConnected) "Using your saved Last.fm API credentials." else "Optional scrobbling with your own API keys.",
+                        value = if (lastFmConnected) (if (s.lastFmEnabled) "On" else "Paused") else "Off",
+                        pos = SegmentPos.Middle,
+                        onClick = openLastFm,
+                    )
                     SettingsSwitchRow(
                         icon = Glyph.Download,
                         title = "Cache streamed audio",
@@ -1816,12 +1842,56 @@ private class QueuePreview(tracks: List<Track>) {
                         onClick = { confirmClearDownloads = true },
                     )
                     SettingsSwitchRow(
+                        icon = Glyph.Download,
+                        title = "Offline mode",
+                        subtitle = "Play and search saved music only without network requests.",
+                        checked = s.offlineMode,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(offlineMode = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Download,
+                        title = "Wi-Fi only downloads",
+                        subtitle = "Block new downloads on metered connections.",
+                        checked = s.wifiOnlyDownloads,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(wifiOnlyDownloads = v) } },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Folder,
+                        title = "Download storage budget",
+                        subtitle = "Tap to cycle limit. Smart cleanup protects favourites and playlists.",
+                        value = if (s.downloadStorageLimitMb <= 0) "Unlimited" else "${s.downloadStorageLimitMb} MB",
+                        pos = SegmentPos.Middle,
+                        onClick = {
+                            val opts = OfflineStoragePlanner.budgetOptionsMb
+                            val next = opts[(opts.indexOf(s.downloadStorageLimitMb) + 1) % opts.size]
+                            a.change { it.copy(downloadStorageLimitMb = next) }
+                        },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Trash,
+                        title = "Smart storage cleanup",
+                        subtitle = "Evict oldest un-saved downloads when over budget; never touches saved playlists.",
+                        checked = s.smartOfflineCleanup,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(smartOfflineCleanup = v) } },
+                    )
+                    SettingsSwitchRow(
                         icon = Glyph.History,
                         title = "Pause history",
                         subtitle = "Pause plays, searches, scrobbling and artist graph lookups.",
                         checked = s.pauseHistory,
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(pauseHistory = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Spark,
+                        title = "Strict discovery mode",
+                        subtitle = "Hide previously heard tracks and alternate uploads from Discover Weekly and Fresh Releases.",
+                        checked = s.strictDiscoveryMode,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(strictDiscoveryMode = v) } },
                     )
                     val hiddenTracks = s.hiddenTrackKeys.size
                     val hiddenArtists = s.hiddenArtists.size
@@ -1868,6 +1938,20 @@ private class QueuePreview(tracks: List<Track>) {
                         subtitle = "Load a previously exported Orphic JSON file.",
                         pos = SegmentPos.Middle,
                         onClick = a.importBackup,
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Add,
+                        title = "Import listening history",
+                        subtitle = "Spotify Extended, YouTube Takeout, Last.fm or ListenBrainz.",
+                        pos = SegmentPos.Middle,
+                        onClick = a.importHistory,
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.CardView,
+                        title = "Export discovery metrics",
+                        subtitle = "Local evaluation summary JSON (respects Pause history).",
+                        pos = SegmentPos.Middle,
+                        onClick = a.exportDiscoveryMetrics,
                     )
                     SettingsValueRow(
                         icon = Glyph.CardView,

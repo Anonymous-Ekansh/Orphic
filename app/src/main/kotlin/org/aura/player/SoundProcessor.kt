@@ -120,15 +120,20 @@ internal class SoundProcessor(private val level: TrackLevel = TrackLevel(), priv
         }
         val out = replaceOutputBuffer(input.remaining() * if (stereo) 1 else 2)
         val measure = level.measure
-        if (stereo && !measure && remaining == 0 && !profile.enabled && profile.balance == 0 && !profile.mono) {
+        if (stereo && !measure && remaining == 0 && !profile.enabled && profile.balance == 0 && !profile.mono && !profile.vocalReduction) {
             leveler = null
             out.put(input)
         } else {
             val levels = leveler ?: StereoLeveler(rate).also { leveler = it }
             val active = checkNotNull(filter)
             while (input.hasRemaining()) {
-                val l = readSample(input, encoding)
-                val r = if (stereo) readSample(input, encoding) else l
+                var l = readSample(input, encoding)
+                var r = if (stereo) readSample(input, encoding) else l
+                if (stereo && profile.vocalReduction) {
+                    val (vl, vr) = SoundProfile.reduceVocals(l, r)
+                    l = vl
+                    r = vr
+                }
                 active.process(l, r)
                 var left = active.left
                 var right = active.right

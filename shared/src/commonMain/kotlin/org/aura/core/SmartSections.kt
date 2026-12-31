@@ -106,6 +106,7 @@ object SmartSectionPlanner {
         maxPerArtist: Int = 2,
         quality: RecommendationQuality = RecommendationQuality(),
         relatedKeys: Set<String> = emptySet(),
+        memoryKeys: Set<String> = emptySet(),
     ): List<RecommendationCard> {
         val kind = request.kind
         val adventure = listening.adventure
@@ -140,6 +141,11 @@ object SmartSectionPlanner {
             .filter { it.hasPlaybackSource() && !snapshot.coolingDown(it) }
             .filter { if (request.localOnly) true else it.availability == Availability.Stream }
             .filter { !listening.isHidden(it) }
+            .filter { track ->
+                if (!listening.strictDiscoveryMode || memoryKeys.isEmpty() ||
+                    kind !in setOf(SmartSection.DiscoverWeekly, SmartSection.FreshReleases)
+                ) true else DiscoveryVariant.recordingKey(track) !in memoryKeys
+            }
             .filter { isHistorySection || !LOW_QUALITY_TAGS.containsMatchIn(it.title) }
             .filter { if (kind == SmartSection.BecauseYouPlayed && seedKey != null) DiscoveryRotation.recording(it) != seedKey else true }
             .filter { if (kind == SmartSection.ContinueTheVibe) DiscoveryRotation.recording(it) !in sessionKeys else true }
@@ -659,7 +665,7 @@ object SmartSectionPlanner {
         return SectionRequest(
             kind = SmartSection.BecauseYouPlayed,
             key = SmartSection.BecauseYouPlayed.id,
-            title = "Because you played ${seed.title}",
+            title = "Because you played ${shelfDisplayTitle(seed.title)}",
             subtitle = "Songs that share its sound and mood",
             queries = queries.distinct().take(3),
             seeds = listOf(seed),
@@ -788,7 +794,7 @@ object SmartSectionPlanner {
                 val seed = request.seeds.firstOrNull()
                 if (seed != null) "Continues ${seed.artist.name}" else "Continues the vibe"
             }
-            SmartSection.BecauseYouPlayed -> "Because you played ${request.seeds.firstOrNull()?.title ?: artist}"
+            SmartSection.BecauseYouPlayed -> "Because you played ${request.seeds.firstOrNull()?.title?.let(::shelfDisplayTitle) ?: artist}"
             SmartSection.FreshReleases -> "New from $artist"
             SmartSection.YourDailyMix -> "${request.tag ?: "Daily"} pick for you"
             SmartSection.DiscoverWeekly -> if (signal == null && !snapshot.isKnownArtist(track)) "New for you this week" else "Worth another listen"
