@@ -742,7 +742,7 @@ private fun TwinHarmonicBar(
                         Tool(Glyph.More, "Track options") { actions.options(track, null) }
                     }
                     LyricsPanel(
-                        lyrics, lyricsLoading, activeIndex, previewMs != null,
+                        lyrics, lyricsLoading, activeIndex, displayTime, s.playbackSpeed, previewMs != null,
                         state.seekable && state.duration > 0, state.playing && !state.buffering, s.lyricsSize,
                         accent = animatedAccent,
                         translation = lyricsTranslation,
@@ -1185,10 +1185,14 @@ private fun LyricCardSheet(
 ) {
     val p = O
     val indices = remember(lyrics) { lyrics.lines.indices.filter { lyrics.lines[it].text.isNotBlank() } }
-    var start by rememberSaveable(initialIndex) {
+    if (indices.isEmpty()) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
+    var start by rememberSaveable(lyrics, initialIndex) {
         mutableIntStateOf(indices.indexOfFirst { it >= initialIndex }.takeIf { it >= 0 } ?: indices.lastIndex)
     }
-    var count by rememberSaveable { mutableIntStateOf(1) }
+    var count by rememberSaveable(lyrics, initialIndex) { mutableIntStateOf(1) }
     val available = minOf(MAX_LYRIC_CARD_LINES, indices.size - start)
     val quote = remember(lyrics, start, count) { lyrics.cardLines(indices[start], count).joinToString("\n") }
     ModalBottomSheet(
@@ -1274,12 +1278,60 @@ private fun timedLine(lyrics: Lyrics?, elapsed: Long, speed: Float, advancing: B
     return index
 }
 
+/** Highlights only the active line using real word timestamps, sleeping directly until each word boundary. */
+@Composable
+private fun ActiveWordLyricText(
+    line: LyricLine,
+    elapsed: Long,
+    speed: Float,
+    advancing: Boolean,
+    accent: Color,
+    upcoming: Color,
+    fontSizeSp: Float,
+    lineHeightSp: Float,
+) {
+    val initial = remember(line, elapsed) { line.reachedCharOffset(elapsed) }
+    var reached by remember(line, elapsed, speed, advancing) { mutableIntStateOf(initial) }
+    LaunchedEffect(line, elapsed, speed, advancing) {
+        if (!advancing || speed <= 0f) return@LaunchedEffect
+        var waited = 0L
+        for (word in line.words) {
+            if (word.timeMs <= elapsed) continue
+            val due = ((word.timeMs - elapsed) / speed).toLong()
+            if (due > 500L) break
+            if (due > waited) delay(due - waited)
+            waited = due
+            reached = maxOf(reached, word.end).coerceIn(0, line.text.length)
+        }
+    }
+    val annotated = remember(line.text, reached, accent, upcoming) {
+        androidx.compose.ui.text.buildAnnotatedString {
+            append(line.text)
+            if (reached > 0) {
+                addStyle(androidx.compose.ui.text.SpanStyle(color = accent), 0, reached)
+            }
+            if (reached < line.text.length) {
+                addStyle(androidx.compose.ui.text.SpanStyle(color = upcoming), reached, line.text.length)
+            }
+        }
+    }
+    // Color-only spans keep glyph shaping, line wrapping and RTL ordering identical with zero width jitter.
+    Text(
+        annotated,
+        fontSize = fontSizeSp.sp,
+        lineHeight = lineHeightSp.sp,
+        fontWeight = FontWeight.Bold,
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LyricsPanel(
     lyrics: Lyrics?,
     loading: Boolean,
     current: Int,
+    elapsedMs: Long,
+    speed: Float,
     scrubbing: Boolean,
     seekable: Boolean,
     playing: Boolean,
@@ -1376,13 +1428,26 @@ private fun LyricsPanel(
                                     )
                                     .padding(vertical = 5.dp, horizontal = 6.dp),
                             ) {
-                                Text(
-                                    line.text,
-                                    color = tint,
-                                    fontSize = (size.activeSp + 7).sp,
-                                    lineHeight = (size.activeSp + 14).sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                                )
+                                if (active && line.words.isNotEmpty()) {
+                                    ActiveWordLyricText(
+                                        line = line,
+                                        elapsed = elapsedMs,
+                                        speed = speed,
+                                        advancing = playing && !scrubbing,
+                                        accent = accent,
+                                        upcoming = p.ink.copy(alpha = 0.58f),
+                                        fontSizeSp = (size.activeSp + 7).toFloat(),
+                                        lineHeightSp = (size.activeSp + 14).toFloat(),
+                                    )
+                                } else {
+                                    Text(
+                                        line.text,
+                                        color = tint,
+                                        fontSize = (size.activeSp + 7).sp,
+                                        lineHeight = (size.activeSp + 14).sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                    )
+                                }
                                 if (translated != null) {
                                     Text(
                                         translated,
