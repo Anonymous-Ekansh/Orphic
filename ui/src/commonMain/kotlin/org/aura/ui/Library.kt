@@ -1484,6 +1484,7 @@ private class QueuePreview(tracks: List<Track>) {
         LyricsLanguageSheet(
             current = s.lyricsTranslationLanguage,
             defaultLanguage = a.defaultLyricsLanguage,
+            options = a.translationOptions,
             onSelect = a.chooseTranslation,
             onDismiss = { pickLyricsTranslation = false },
         )

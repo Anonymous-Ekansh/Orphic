@@ -140,6 +140,7 @@ class MainActivity : ComponentActivity() {
             val message by model.message.collectAsStateWithLifecycle()
             val lyrics by model.lyrics.collectAsStateWithLifecycle()
             val lyricsLoading by model.lyricsLoading.collectAsStateWithLifecycle()
+            val translationOptions by model.translationOptions.collectAsStateWithLifecycle()
             val lyricsTranslation by model.lyricsTranslation.collectAsStateWithLifecycle()
             val lyricsTranslating by model.lyricsTranslating.collectAsStateWithLifecycle()
             val related by model.related.collectAsStateWithLifecycle()
@@ -379,6 +380,7 @@ class MainActivity : ComponentActivity() {
                 lyricsTranslating = lyricsTranslating,
                 onRetryLyricsTranslation = model::retryLyricsTranslation,
                 defaultLyricsLanguage = defaultLyricsLanguage,
+                translationOptions = translationOptions,
                 chooseTranslation = model::chooseTranslation,
                 showTranslation = model::showTranslation,
                 sideB = sideB,
@@ -1305,14 +1307,45 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val translationVisible = MutableStateFlow(false)
     // Consent is local to this installation. A restored language alone never enables uploads.
     private val translationPrefs = app.getSharedPreferences("translation_consent", Context.MODE_PRIVATE)
+    private val translationCipher by inject<KeystoreCipher>()
+    val translationOptions = MutableStateFlow(TranslationOptions(
+        provider = TranslationProvider.entries.firstOrNull { it.name == translationPrefs.getString("provider", null) }
+            ?: TranslationProvider.Google,
+        source = translationPrefs.getString("source", null) ?: "auto",
+        hasKey = translationPrefs.contains("sealedDeepL"),
+    ))
     private val allowedTarget = MutableStateFlow(translationPrefs.getString("language", null))
+
+    private fun deepLKey(): String? = translationPrefs.getString("sealedDeepL", null)?.let { encoded ->
+        runCatching {
+            translationCipher.decrypt(android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)).decodeToString()
+        }.getOrNull()
+    }
 
     fun showTranslation(visible: Boolean) { translationVisible.value = visible }
 
-    fun chooseTranslation(language: String?) {
+    fun chooseTranslation(language: String?, options: TranslationOptions, newKey: String) {
+        allowedTarget.value = null
+        lyricsTranslation.value = null
         change(edit = { it.copy(lyricsTranslationLanguage = language) }, onSaved = {
-            translationPrefs.edit().putString("language", language).apply()
+            val next = if (language == null) TranslationOptions() else options
+            val prefs = translationPrefs.edit().putString("language", language)
+                .putString("provider", next.provider.name).putString("source", next.source)
+            if (next.provider != TranslationProvider.DeepL) prefs.remove("sealedDeepL")
+            else if (newKey.isNotBlank()) {
+                val encrypted = runCatching {
+                    android.util.Base64.encodeToString(translationCipher.encrypt(newKey.trim().encodeToByteArray()), android.util.Base64.NO_WRAP)
+                }.getOrNull()
+                if (encrypted == null) {
+                    message.value = "Couldn’t store the DeepL key securely. Translation paused."
+                    return@change
+                }
+                prefs.putString("sealedDeepL", encrypted)
+            }
+            prefs.apply()
+            translationOptions.value = next.copy(hasKey = translationPrefs.contains("sealedDeepL"))
             allowedTarget.value = language
+            lyricsTranslationAttempt.value++
         })
     }
     val related = MutableStateFlow<List<Track>>(emptyList())
@@ -3513,6 +3546,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     lyricsTranslating.value = false
                     return@collectLatest
                 }
+                val options = translationOptions.value
                 val lineTexts = currentLyrics.lines.map { it.text }
                 val force = forcedTranslationRetry
                 forcedTranslationRetry = false
@@ -3520,7 +3554,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 lyricsTranslating.value = true
                 try {
                     val result = withContext(Dispatchers.IO) {
-                        lyricsTranslator.translate(lineTexts, language, force = force)
+                        val key = if (options.provider == TranslationProvider.DeepL) deepLKey() else null
+                        lyricsTranslator.translate(lineTexts, language, force = force, options = options, deepLKey = key)
                     }
                     lyricsTranslation.value = result
                 } catch (cancel: CancellationException) {

@@ -17,6 +17,67 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.*
 
 class LyricsTranslationTest {
+    @Test fun independentProviderKeepsRepeatedAndBlankLinesAndScopesItsCache() = runBlocking<Unit> {
+        val calls = AtomicInteger()
+        val client = HttpClient(MockEngine { req ->
+            calls.incrementAndGet()
+            assertEquals("api-free.deepl.com", req.url.host)
+            assertEquals("DeepL-Auth-Key test-only", req.headers[HttpHeaders.Authorization])
+            val body = Json.parseToJsonElement(formBody(req)).jsonObject
+            assertEquals("EN", body["target_lang"]?.jsonPrimitive?.content)
+            assertEquals("DE", body["source_lang"]?.jsonPrimitive?.content)
+            assertEquals(2, body["text"]?.jsonArray?.size)
+            assertTrue("Zwei" in body["context"]!!.jsonPrimitive.content)
+            respond("""{"translations":[{"text":"One","detected_source_language":"DE"},{"text":"Two","detected_source_language":"DE"}]}""")
+        }) { install(HttpTimeout) }
+        try {
+            val translator = LyricsTranslator(client)
+            val lines = listOf("Eins", "", "Zwei", "♪", "Eins")
+            val opts = TranslationOptions(TranslationProvider.DeepL, "de")
+            val translated = assertIs<LyricsTranslationResult.Translated>(
+                translator.translate(lines, "en", options = opts, deepLKey = "test-only"))
+            assertEquals(listOf("One", "", "Two", "♪", "One"), translated.lines)
+            assertTrue(assertIs<LyricsTranslationResult.Translated>(
+                translator.translate(lines, "en", options = opts)).fromCache)
+            assertIs<LyricsTranslationResult.ProviderError>(
+                translator.translate(lines, "en", options = opts.copy(source = "auto")))
+            assertEquals(1, calls.get())
+        } finally { client.close() }
+    }
+
+    @Test fun deepLRefusalsAndShortResponsesDoNotTriggerGoogleOrPoisonCache() = runBlocking<Unit> {
+        val calls = AtomicInteger()
+        val client = HttpClient(MockEngine { req ->
+            assertEquals("api-free.deepl.com", req.url.host)
+            when (calls.incrementAndGet()) {
+                1 -> respond("", HttpStatusCode.Forbidden)
+                2 -> respond("""{"translations":[]}""")
+                else -> respond("", HttpStatusCode.TooManyRequests)
+            }
+        }) { install(HttpTimeout) }
+        try {
+            val translator = LyricsTranslator(client)
+            suspend fun request() = translator.translate(listOf("Uno"), "en",
+                options = TranslationOptions(TranslationProvider.DeepL), deepLKey = "test-only")
+            assertIs<LyricsTranslationResult.ProviderError>(request())
+            assertEquals(LyricsTranslationResult.Unavailable, request())
+            assertEquals(LyricsTranslationResult.RateLimited, request())
+            assertEquals(LyricsTranslationResult.RateLimited, request())
+            assertEquals(3, calls.get())
+        } finally { client.close() }
+    }
+
+    @Test fun mixedLanguageOutputSurvivesDominantTargetDetection() = runBlocking<Unit> {
+        val client = HttpClient(MockEngine { req ->
+            val q = formField(formBody(req), "q").orEmpty()
+            respond(googleResponse(q.replace("Uno", "One"), "en"), HttpStatusCode.OK, jsonHeaders())
+        }) { install(HttpTimeout) }
+        try {
+            val result = LyricsTranslator(client).translate(listOf("English", "Uno"), "en")
+            assertEquals(listOf("English", "One"), assertIs<LyricsTranslationResult.Translated>(result).lines)
+        } finally { client.close() }
+    }
+
     private fun googleResponse(translated: String, source: String = "en"): String = buildJsonArray {
         add(buildJsonArray {
             add(buildJsonArray {

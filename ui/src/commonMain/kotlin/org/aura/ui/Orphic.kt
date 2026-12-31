@@ -59,7 +59,8 @@ internal class Actions(
     val removeDownload: (Track) -> Unit = {},
     val clearDownloadError: (String) -> Unit = {},
     val defaultLyricsLanguage: String = "en",
-    val chooseTranslation: (String?) -> Unit = {},
+    val translationOptions: TranslationOptions = TranslationOptions(),
+    val chooseTranslation: (String?, TranslationOptions, String) -> Unit = { _, _, _ -> },
     val showTranslation: (Boolean) -> Unit = {},
     val startSideB: (Track) -> Unit = {},
     val options: (Track, Pair<Playlist, Int>?) -> Unit,
@@ -205,7 +206,8 @@ fun Orphic(
     lyricsTranslating: Boolean = false,
     onRetryLyricsTranslation: () -> Unit = {},
     defaultLyricsLanguage: String = "en",
-    chooseTranslation: (String?) -> Unit = {},
+    translationOptions: TranslationOptions = TranslationOptions(),
+    chooseTranslation: (String?, TranslationOptions, String) -> Unit = { _, _, _ -> },
     showTranslation: (Boolean) -> Unit = {},
     sideB: SideBState = SideBState(),
     sideBActions: SideBActions = SideBActions(),
@@ -241,7 +243,7 @@ fun Orphic(
     val actions = remember(
         listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics,
         clearLyricsCache, shareText, shareLyricCard, downloadStates, playlistDownloads, onDownloadTrack,
-        onDownloadPlaylist, onRemoveDownload, defaultLyricsLanguage, chooseTranslation, showTranslation,
+        onDownloadPlaylist, onRemoveDownload, defaultLyricsLanguage, translationOptions, chooseTranslation, showTranslation,
     ) {
         Actions(
             listening, change, engine, sleepTimer, setSleepTimer,
@@ -257,6 +259,7 @@ fun Orphic(
             removeDownload = onRemoveDownload,
             clearDownloadError = onClearDownloadError,
             defaultLyricsLanguage = defaultLyricsLanguage,
+            translationOptions = translationOptions,
             chooseTranslation = chooseTranslation,
             showTranslation = showTranslation,
             startSideB = sideBActions.onStart,

@@ -674,6 +674,7 @@ private fun TwinHarmonicBar(
         LyricsLanguageSheet(
             current = s.lyricsTranslationLanguage,
             defaultLanguage = actions.defaultLyricsLanguage,
+            options = actions.translationOptions,
             onSelect = actions.chooseTranslation,
             onDismiss = { pickLyricsTranslation = false },
         )
