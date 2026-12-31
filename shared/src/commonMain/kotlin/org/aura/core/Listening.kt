@@ -137,6 +137,11 @@ data class Listening(
     val listenBrainzEnabled: Boolean = false,
     val pauseHistory: Boolean = false,
     val strictDiscoveryMode: Boolean = false,
+    val offlineMode: Boolean = false,
+    val wifiOnlyDownloads: Boolean = true,
+    val downloadStorageLimitMb: Int = 0,
+    val smartOfflineCleanup: Boolean = false,
+    val predictiveOfflineMixes: Boolean = false,
     // Missing on legacy profiles. Only a new store explicitly opts into first-run setup.
     val setupComplete: Boolean = true,
     val discoveryStyle: String? = null,

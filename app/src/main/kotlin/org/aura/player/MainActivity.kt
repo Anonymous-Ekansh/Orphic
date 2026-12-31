@@ -555,11 +555,37 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun clearDownloadError(key: String) = downloader.clearFailed(key)
 
+    private fun isNetworkMetered(): Boolean = runCatching {
+        getApplication<AuraApp>().getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+    }.getOrDefault(false)
+
+    private fun checkDownloadBudget(): Boolean {
+        val s = listening.value
+        val check = OfflineStoragePlanner.canStartDownload(
+            offlineMode = s.offlineMode,
+            wifiOnly = s.wifiOnlyDownloads,
+            metered = isNetworkMetered(),
+            currentBytes = downloader.storageBytes(),
+            limitMb = s.downloadStorageLimitMb,
+        )
+        if (!check.allowed) message.value = check.reason
+        return check.allowed
+    }
+
+    private fun maybeRunSmartCleanup() {
+        val s = listening.value
+        if (!s.smartOfflineCleanup || s.downloadStorageLimitMb <= 0) return
+        val protected = s.favourites + s.playlists.flatMap { it.tracks }
+        downloader.cleanupWithinBudget(protected, s.downloadStorageLimitMb)
+    }
+
     fun downloadTrack(track: Track) {
+        if (!checkDownloadBudget()) return
         message.value = "Downloading “${track.title}”…"
         viewModelScope.launch {
             val result = downloader.download(track)
             result.onSuccess {
+                withContext(Dispatchers.IO) { maybeRunSmartCleanup() }
                 refresh()
                 refreshDownloadsLabel()
                 message.value = "Saved “${track.title}” to On device."
@@ -662,6 +688,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     // Keep one transfer per playlist and serialize batches so overlapping mixes reuse completed files.
     private val playlistTransfer = Mutex()
     private fun downloadBatch(key: String, saveList: Boolean = false, load: suspend () -> Playlist) {
+        if (!checkDownloadBudget()) return
         if (playlistDownloadJobs.containsKey(key)) {
             message.value = "A download named “$key” is already in progress."
             return
@@ -1342,7 +1369,24 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     // The primary catalogue starts in discovery until the first explicit search.
     val feed get() = if (results.started) results.feed else discovery.feed
-    fun search(query: String) = results.search(query)
+    fun search(query: String) {
+        if (listening.value.offlineMode) {
+            val s = listening.value
+            val pool = s.favourites + s.playlists.flatMap { it.tracks } + s.recent + library.value.tracks
+            val page = OfflineLibrarySearch.search(query, pool, s.playlists)
+            results.showLocal(
+                Feed(
+                    query = query,
+                    source = "Device",
+                    tracks = page.tracks,
+                    collections = page.collections,
+                    notice = if (page.tracks.isEmpty()) "Offline mode: no matching saved songs." else "Offline mode: showing saved music.",
+                ),
+            )
+            return
+        }
+        results.search(query)
+    }
     val library = MutableStateFlow(Page(emptyList()))
     val message = MutableStateFlow<String?>(null)
     val pendingBackup = MutableStateFlow<BackupPreview?>(null)
@@ -3740,6 +3784,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         private var albumLookup: Track? = null
         private val collectionParents = ArrayDeque<Feed>()
         private val opened get() = feed.value.collection
+
+        fun showLocal(value: Feed) {
+            searching?.cancel()
+            started = true
+            feed.value = value
+        }
 
         fun page(snapshot: Feed) = BrowsePage(snapshot, ::moreResults, ::openCollection, ::closeCollection, ::retry, ::openArtistByName, ::openAlbum)
 

@@ -101,6 +101,28 @@ class OfflineDownloads(
         return if (files == 0) "No offline downloads" else "$files song${if (files == 1) "" else "s"} · $size"
     }
 
+    /** Removes stale `.tmp` files and, when [limitMb] > 0, oldest non-protected app-owned files. */
+    fun cleanupWithinBudget(protectedTracks: List<Track>, limitMb: Int): Int {
+        val protectedStems = protectedTracks.mapTo(HashSet()) { fileStem(downloadKey(it)) }
+        val files = dir.listFiles()?.filter { it.isFile && isOwnedFile(dir, it) }.orEmpty()
+        val entries = files.map { file ->
+            val isTemp = file.name.endsWith(".tmp")
+            val stem = file.name.substringBefore('.')
+            OfflineFileEntry(key = stem, sizeBytes = file.length(), lastModifiedMs = file.lastModified(), isTemp = isTemp)
+        }
+        val toRemove = OfflineStoragePlanner.selectEvictable(entries, protectedStems, limitMb)
+        var removed = 0
+        for (entry in toRemove) {
+            files.filter { file ->
+                if (entry.isTemp) file.name.endsWith(".tmp") && file.name.substringBefore('.') == entry.key
+                else file.name.substringBefore('.') == entry.key && !file.name.endsWith(".tmp")
+            }.forEach { file ->
+                if (file.delete()) removed++
+            }
+        }
+        return removed
+    }
+
     fun clearFailed(key: String) {
         _states.update { map ->
             if (map[key] is DownloadState.Failed) map - key else map

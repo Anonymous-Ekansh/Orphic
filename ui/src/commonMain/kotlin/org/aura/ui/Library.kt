@@ -1816,6 +1816,50 @@ private class QueuePreview(tracks: List<Track>) {
                         onClick = { confirmClearDownloads = true },
                     )
                     SettingsSwitchRow(
+                        icon = Glyph.Download,
+                        title = "Offline mode",
+                        subtitle = "Play and search saved music only without network requests.",
+                        checked = s.offlineMode,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(offlineMode = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Download,
+                        title = "Wi-Fi only downloads",
+                        subtitle = "Block new downloads on metered connections.",
+                        checked = s.wifiOnlyDownloads,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(wifiOnlyDownloads = v) } },
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Folder,
+                        title = "Download storage budget",
+                        subtitle = "Tap to cycle limit. Smart cleanup protects favourites and playlists.",
+                        value = if (s.downloadStorageLimitMb <= 0) "Unlimited" else "${s.downloadStorageLimitMb} MB",
+                        pos = SegmentPos.Middle,
+                        onClick = {
+                            val opts = OfflineStoragePlanner.budgetOptionsMb
+                            val next = opts[(opts.indexOf(s.downloadStorageLimitMb) + 1) % opts.size]
+                            a.change { it.copy(downloadStorageLimitMb = next) }
+                        },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Trash,
+                        title = "Smart storage cleanup",
+                        subtitle = "Evict oldest un-saved downloads when over budget; never touches saved playlists.",
+                        checked = s.smartOfflineCleanup,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(smartOfflineCleanup = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Spark,
+                        title = "Predictive offline mixes",
+                        subtitle = "Opt-in flag for preparing mixes when Wi-Fi and storage budget allow.",
+                        checked = s.predictiveOfflineMixes,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(predictiveOfflineMixes = v) } },
+                    )
+                    SettingsSwitchRow(
                         icon = Glyph.History,
                         title = "Pause history",
                         subtitle = "Pause plays, searches, scrobbling and artist graph lookups.",
