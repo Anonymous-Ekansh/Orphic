@@ -203,7 +203,7 @@ internal class PlaybackContinuity(
     }
 
     fun updatePreloading() {
-        buffer.preload = (app.sound.state.value.profile.fadeSeconds == 0 || app.videoActive.value) &&
+        buffer.preload = (app.sound.state.value.profile.effectiveTransitionMode == TransitionMode.Gapless || app.videoActive.value) &&
             player.isPlaying && player.hasNextMediaItem() &&
             player.repeatMode != Player.REPEAT_MODE_ONE && app.sleepTimer.value != SleepTimer.EndOfTrack
     }

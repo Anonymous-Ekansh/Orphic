@@ -77,11 +77,48 @@ private fun Float.db() = "${(this * 10).roundToInt() / 10f} dB"
             Heading("Sound", 24)
             Label("${sound.output} · Settings saved for this output", p.sub)
             Column(Modifier.fillMaxWidth().surfacePanel(SegmentPos.Single).padding(14.dp)) {
-                SoundSlider("Crossfade", s.fadeSeconds.toFloat(),
-                    if (s.fadeSeconds == 0) "Off" else "${s.fadeSeconds} sec", 0f..12f) {
-                    update(s.copy(fadeSeconds = it.roundToInt()))
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TransitionMode.entries.forEach { mode ->
+                        val active = s.effectiveTransitionMode == mode
+                        Box(
+                            Modifier
+                                .surfacePanel(SegmentPos.Single, shape = EdgePill, fill = if (active) p.lime else p.raised)
+                                .pressScale(target = 0.96f) {
+                                    update(
+                                        when (mode) {
+                                            TransitionMode.Gapless -> s.copy(transitionMode = mode, fadeSeconds = 0)
+                                            TransitionMode.Crossfade -> s.copy(transitionMode = mode, fadeSeconds = s.fadeSeconds.coerceAtLeast(3))
+                                            TransitionMode.SmartMix -> s.copy(transitionMode = mode)
+                                        },
+                                    )
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                mode.label,
+                                color = if (active) p.onLime else p.ink,
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        }
+                    }
                 }
-                Label(if (s.fadeSeconds == 0) "Gapless for compatible tracks" else "Overlaps songs when the next track is ready", p.sub)
+                if (s.effectiveTransitionMode != TransitionMode.Gapless) {
+                    SoundSlider(
+                        if (s.effectiveTransitionMode == TransitionMode.SmartMix) "Fallback crossfade" else "Crossfade",
+                        s.fadeSeconds.toFloat(),
+                        if (s.fadeSeconds == 0) "Off" else "${s.fadeSeconds} sec",
+                        0f..12f,
+                    ) { update(s.copy(fadeSeconds = it.roundToInt())) }
+                }
+                Label(
+                    when (s.effectiveTransitionMode) {
+                        TransitionMode.Gapless -> "Gapless for compatible tracks"
+                        TransitionMode.Crossfade -> "Overlaps songs when the next track is ready"
+                        TransitionMode.SmartMix -> "Uses measured acoustic windows when available; stays gapless on albums and live sets"
+                    },
+                    p.sub,
+                )
                 SoundSlider("Balance", s.balance.toFloat(), when {
                     s.balance < 0 -> "L ${abs(s.balance)}"
                     s.balance > 0 -> "R ${s.balance}"

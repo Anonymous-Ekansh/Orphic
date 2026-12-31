@@ -7,6 +7,37 @@ import kotlinx.serialization.json.Json
 enum class FilterShape(val label: String) { Peak("Peak"), LowShelf("Low shelf"), HighShelf("High shelf") }
 
 @Serializable
+enum class TransitionMode(val label: String) {
+    Gapless("Gapless"),
+    Crossfade("Crossfade"),
+    SmartMix("Smart Mix"),
+}
+
+/** Picks transition overlap honestly, preserving album/live continuity and respecting power saver. */
+object TransitionPlanner {
+    fun overlapMs(
+        mode: TransitionMode,
+        fadeSeconds: Int,
+        outgoing: AcousticProfile? = null,
+        incoming: AcousticProfile? = null,
+        sameAlbum: Boolean = false,
+        isLive: Boolean = false,
+        lowPower: Boolean = false,
+    ): Long {
+        if (sameAlbum || isLive || lowPower) return 0L
+        return when (mode) {
+            TransitionMode.Gapless -> 0L
+            TransitionMode.Crossfade -> fadeSeconds.coerceIn(0, 12) * 1_000L
+            TransitionMode.SmartMix -> if (outgoing != null && incoming != null) {
+                AcousticAnalyzer.transition(outgoing, incoming).recommendedOverlapMs
+            } else {
+                fadeSeconds.coerceIn(0, 12) * 1_000L
+            }
+        }
+    }
+}
+
+@Serializable
 data class ToneBand(val hz: Float, val gain: Float = 0f, val q: Float = 1.41f, val shape: FilterShape = FilterShape.Peak) {
     init { require(hz in 10f..24000f && gain in -24f..24f && q in 0.1f..20f) }
 }
@@ -23,7 +54,11 @@ data class SoundProfile(
     val preset: EqPreset = EqPreset.Flat,
     val headphone: String? = null,
     val resumeBluetooth: Boolean = false,
+    val transitionMode: TransitionMode = TransitionMode.Gapless,
 ) {
+    val effectiveTransitionMode: TransitionMode
+        get() = if (transitionMode == TransitionMode.Gapless && fadeSeconds > 0) TransitionMode.Crossfade else transitionMode
+
     init {
         require(bands.size == 10 && bass in 0..1000 && preamp in -30f..6f)
         require(balance in -100..100 && fadeSeconds in 0..12)

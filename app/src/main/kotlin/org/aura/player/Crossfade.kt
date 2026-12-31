@@ -10,7 +10,11 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
+import android.os.PowerManager
+import org.aura.core.DiscoveryVariant
 import org.aura.core.SleepTimer
+import org.aura.core.TransitionMode
+import org.aura.core.TransitionPlanner
 import kotlin.math.*
 
 internal data class Deck(val player: ExoPlayer, val buffer: MusicBuffer)
@@ -26,6 +30,7 @@ internal class Crossfade(
     private val promote: (Deck) -> Unit,
     private val gain: (ExoPlayer) -> Float,
 ) : Player.Listener {
+    private var mode = TransitionMode.Gapless
     private var seconds = 0
     private var task: Job? = null
     private var switching = false
@@ -36,9 +41,11 @@ internal class Crossfade(
         current().addListener(this)
         scope.launch {
             combine(app.sound.state, app.sleepTimer, app.videoActive) { sound, timer, video ->
-                if (timer == SleepTimer.EndOfTrack || video) 0 else sound.profile.fadeSeconds
-            }.distinctUntilChanged().collectLatest {
-                seconds = it
+                if (timer == SleepTimer.EndOfTrack || video) TransitionMode.Gapless to 0
+                else sound.profile.effectiveTransitionMode to sound.profile.fadeSeconds
+            }.distinctUntilChanged().collectLatest { (nextMode, nextSeconds) ->
+                mode = nextMode
+                seconds = nextSeconds
                 schedule()
             }
         }
@@ -62,11 +69,31 @@ internal class Crossfade(
     private fun schedule() {
         task?.cancel()
         val from = current()
-        if (seconds == 0 || !from.isPlaying || from.duration <= 0 || !from.hasNextMediaItem() ||
+        if (mode == TransitionMode.Gapless || !from.isPlaying || from.duration <= 0 || !from.hasNextMediaItem() ||
             from.repeatMode == Player.REPEAT_MODE_ONE || from.nextMediaItemIndex == from.currentMediaItemIndex) return
         val index = from.nextMediaItemIndex
+        val outTrack = from.currentMediaItem?.asTrack()
+        val inTrack = from.getMediaItemAt(index).asTrack()
+        val sameAlbum = outTrack != null && inTrack.album?.title?.isNotBlank() == true &&
+            outTrack.album?.title.equals(inTrack.album?.title, ignoreCase = true) &&
+            outTrack.artist.name.equals(inTrack.artist.name, ignoreCase = true)
+        val isLive = (outTrack != null && DiscoveryVariant.classify(outTrack.title) == "live") ||
+            DiscoveryVariant.classify(inTrack.title) == "live"
+        val lowPower = app.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+        val outAcoustic = outTrack?.let(app.acoustics::getCached)
+        val inAcoustic = app.acoustics.getCached(inTrack)
+        val plannedOverlapMs = TransitionPlanner.overlapMs(
+            mode = mode,
+            fadeSeconds = seconds,
+            outgoing = outAcoustic,
+            incoming = inAcoustic,
+            sameAlbum = sameAlbum,
+            isLive = isLive,
+            lowPower = lowPower,
+        )
+        if (plannedOverlapMs <= 0L) return
         val speed = from.playbackParameters.speed.toDouble()
-        val windowMs = min(seconds * 1000L, (from.duration / (2 * speed)).toLong())
+        val windowMs = min(plannedOverlapMs, (from.duration / (2 * speed)).toLong())
         fun remaining() = ((from.duration - from.currentPosition) / speed).toLong()
         task = scope.launch {
             // Avoid the second decoder and network request until close to the boundary.
