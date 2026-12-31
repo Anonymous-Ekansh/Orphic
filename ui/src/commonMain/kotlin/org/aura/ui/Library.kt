@@ -824,7 +824,7 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                             }
                         }
                     } else if ((detail != null || !grouped && section != "Playlists") && tracks.isNotEmpty()) {
-                        val playlist = list
+                        val playlist = list ?: if (section == "Local") null else Playlist(detail ?: section, tracks)
                         val playlistDownload = playlist?.let { a.playlistDownloads[it.name] }
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             tracks.firstOrNull { it.hasPlaybackSource() }?.let { first ->
@@ -857,13 +857,20 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                                     },
                                     onClick = { a.downloadPlaylist(playlist) },
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                TextButton(onClick = { a.checkOfflineReadiness(playlist) }) {
-                                    Text("Available offline", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
+
                             }
                             Spacer(Modifier.weight(1f))
                             TextButton({ sorting = true }) { Text("Sort by · " + a.saved.librarySort.label, color = p.sub) }
+                        }
+                        if (playlist != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { a.checkOfflineReadiness(playlist) }) {
+                                    Text("Available offline", color = p.limeInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                if (playlistDownload != null) TextButton({ a.cancelPlaylistDownload(playlist.name) }) {
+                                    Text("Stop download", color = p.sub)
+                                }
+                            }
                         }
                         if (playlist != null && playlistDownload != null) {
                             Column(
@@ -897,6 +904,15 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                     Spacer(Modifier.height(12.dp))
                 }
                 if (section == "Local") {
+                    items(a.playlistDownloads.keys.toList(), key = { "batch:$it" }) { name ->
+                        val progress = a.playlistDownloads[name] ?: return@items
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (progress.total == 0) "Preparing $name" else
+                                name + " · " + progress.finished + " of " + progress.total, Modifier.weight(1f),
+                                color = p.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            TextButton({ a.cancelPlaylistDownload(name) }) { Text("Stop", color = p.limeInk) }
+                        }
+                    }
                     val activeDownloads = a.downloadStates.entries.mapNotNull { (key, st) ->
                         when (st) {
                             is DownloadState.Downloading -> Triple(key, st, true)
@@ -1220,6 +1236,7 @@ private class QueuePreview(tracks: List<Track>) {
                 if (state.queue.isNotEmpty()) Label("Track ${state.index + 1} of ${state.queue.size}", tabular = true)
             }
             if (state.queue.isNotEmpty()) {
+                DownloadListTool("Queue") { a.downloadPlaylist(Playlist("Queue", state.queue)) }
                 Box(
                     Modifier
                         .pressScale(target = 0.96f) {
@@ -1634,7 +1651,7 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsValueRow(
                         icon = Glyph.Lyrics,
                         title = "Translate lyrics",
-                        subtitle = "Translate with Google when lyrics are visible.",
+                        subtitle = "Translate visible lyrics with " + a.translationOptions.provider.name + ". Choose the provider and languages.",
                         value = lyricsTranslationLanguageLabel(s.lyricsTranslationLanguage),
                         pos = SegmentPos.Middle,
                         onClick = { pickLyricsTranslation = true },
@@ -2086,4 +2103,12 @@ private fun NavTabsSheet(
             }
         }
     }
+}
+
+@Composable
+internal fun DownloadListTool(name: String, download: () -> Unit) {
+    val a = LocalActions.current
+    val active = a.playlistDownloads[name]
+    if (active == null) Tool(Glyph.Download, "Download $name", O.limeInk, 20.dp, action = download)
+    else Tool(Glyph.Remove, "Stop downloading $name", O.sub, 20.dp) { a.cancelPlaylistDownload(name) }
 }

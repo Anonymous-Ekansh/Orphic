@@ -54,7 +54,7 @@ class OrphicWidgetProvider : AppWidgetProvider() {
         @Volatile private var cachedUrl: String? = null
         @Volatile private var cachedRawArt: Bitmap? = null
         @Volatile private var cachedAccent: Int = LIME
-        @Volatile private var inFlightUrl: String? = null
+        private val inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
         @Volatile private var cachedBarBackdrop: Bitmap? = null
         @Volatile private var cachedBarBackdropKey: String = ""
@@ -90,6 +90,7 @@ class OrphicWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        @Synchronized
         fun updateAll(context: Context, snapshot: Snapshot) {
             currentSnapshot = snapshot
             val manager = AppWidgetManager.getInstance(context)
@@ -128,30 +129,32 @@ class OrphicWidgetProvider : AppWidgetProvider() {
 
             pushAll(context, manager, barIds, heroIds, snapshot, activeArt, activeAccent)
 
-            if (!url.isNullOrBlank() && activeArt == null && inFlightUrl != url && app != null) {
-                inFlightUrl = url
+            if (!url.isNullOrBlank() && activeArt == null && app != null && inFlight.add(url)) {
                 scope.launch {
                     try {
                         // Uses shared ArtworkLoader: handles https/http (+ ytimg fallback), file:// and content://
                         val bmp = app.artworkLoader.loadBlocking(url, 512)
                         if (bmp != null) {
                             val accent = WidgetArtRenderer.extractAccent(bmp)
-                            cachedUrl = url
-                            cachedRawArt = bmp
-                            cachedAccent = accent
-                            cachedBarBackdropKey = ""
-                            cachedHeroBackdropKey = ""
-                            cachedCoverKey = ""
-                            cachedBrandKey = ""
-                            cachedPlayBtnKey = ""
-                            lastFullBarKey = ""
-                            lastFullHeroKey = ""
-                            if (currentSnapshot.artworkUrl == url) {
-                                pushAll(context, manager, barIds, heroIds, currentSnapshot, bmp, accent)
+                            synchronized(this@Companion) {
+                                if (currentSnapshot.artworkUrl != url) return@synchronized
+                                cachedUrl = url
+                                cachedRawArt = bmp
+                                cachedAccent = accent
+                                cachedBarBackdropKey = ""
+                                cachedHeroBackdropKey = ""
+                                cachedCoverKey = ""
+                                cachedBrandKey = ""
+                                cachedPlayBtnKey = ""
+                                lastFullBarKey = ""
+                                lastFullHeroKey = ""
+                                if (currentSnapshot.artworkUrl == url) {
+                                    pushAll(context, manager, barIds, heroIds, currentSnapshot, bmp, accent)
+                                }
                             }
                         }
                     } finally {
-                        if (inFlightUrl == url) inFlightUrl = null
+                        inFlight.remove(url)
                     }
                 }
             }

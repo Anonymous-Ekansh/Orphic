@@ -103,6 +103,15 @@ class IntegrityReviewTest {
         assertEquals(500, all.size)
         assertEquals(song, all.last())
         second = Page(tracks = listOf(song, other))
+        assertEquals(501, PlaylistImportMerger.loadPages(source, item).size)
+        for (size in listOf(1_000, 5_000, PlaylistImportMerger.MAX_IMPORT_TRACKS)) {
+            second = Page(tracks = List(size - 499) { song })
+            val result = PlaylistImportMerger.loadPages(source, item)
+            assertEquals(size, result.size)
+            assertEquals(other, result[498])
+            assertEquals(song, result[499])
+        }
+        second = Page(tracks = List(PlaylistImportMerger.MAX_IMPORT_TRACKS - 498) { song })
         assertFailsWith<ProviderFailureException> { PlaylistImportMerger.loadPages(source, item) }
         second = Page(tracks = listOf(song), next = 1)
         assertFailsWith<ProviderFailureException> { PlaylistImportMerger.loadPages(source, item) }

@@ -341,8 +341,10 @@ internal fun MoodScreen(
 
         if (listRows.isNotEmpty()) {
             item(key = "rowsHeading") {
-                Box(Modifier.padding(horizontal = Gut)) {
-                    Section(if (featured.isEmpty()) "Songs" else "More for this mood")
+                Row(Modifier.padding(horizontal = Gut), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Section(if (featured.isEmpty()) "Songs" else "More for this mood") }
+                    val name = mood.label + " mix"
+                    DownloadListTool(name) { a.downloadPlaylist(Playlist(name, playable)) }
                 }
             }
             itemsIndexed(listRows, key = { _, t -> "mood:${t.provider}:${t.id}" }) { idx, track ->

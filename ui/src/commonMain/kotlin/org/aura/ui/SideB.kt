@@ -292,6 +292,7 @@ internal fun SideBSheet(
                 Text("Planning Side B…", color = p.sub, fontSize = 13.sp, modifier = Modifier.padding(vertical = 20.dp))
             } else if (activePlan != null) {
                 val plan = activePlan
+                val libraryActions = LocalActions.current
                 val durationLabel = when {
                     plan.totalDurationMs <= 0L -> "duration unknown"
                     plan.hasUnknownDuration -> "at least ${clock(plan.totalDurationMs)}"
@@ -423,7 +424,13 @@ internal fun SideBSheet(
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                val mixName = plan.defaultPlaylistName()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DownloadListTool(mixName) { libraryActions.downloadPlaylist(Playlist(mixName, plan.tracks)) }
+                    Text(if (mixName in libraryActions.playlistDownloads) "Downloading Side B" else "Download Side B",
+                        color = p.sub, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
                         Modifier

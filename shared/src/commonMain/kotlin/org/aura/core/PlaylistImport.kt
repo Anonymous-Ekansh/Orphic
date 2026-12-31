@@ -114,7 +114,9 @@ object PlaylistLinkParser {
 
 /** Pure-Kotlin non-destructive merge helpers for imported playlists. */
 object PlaylistImportMerger {
-    const val MAX_IMPORT_TRACKS = 500
+    // Network sanity bounds only. Never truncate an existing local playlist.
+    const val MAX_IMPORT_TRACKS = 10_000
+    const val MAX_PAGES = 1_000
 
     fun incomplete(): Nothing = throw ProviderFailureException(
         StreamFailure.Unsupported,
@@ -125,11 +127,11 @@ object PlaylistImportMerger {
         val rows = mutableListOf<Track>()
         val seen = mutableSetOf<Int>()
         var offset = 0
-        while (seen.add(offset) && seen.size <= MAX_IMPORT_TRACKS) {
+        while (offset >= 0 && seen.add(offset) && seen.size <= MAX_PAGES) {
             val page = provider.collection(collection, offset)
             if (page.notice != null || (page.tracks.isEmpty() && offset != 0)) incomplete()
+            if (page.tracks.size > MAX_IMPORT_TRACKS - rows.size) incomplete()
             rows.addAll(page.tracks)
-            if (rows.size > MAX_IMPORT_TRACKS) incomplete()
             offset = page.next ?: return rows
         }
         incomplete()
