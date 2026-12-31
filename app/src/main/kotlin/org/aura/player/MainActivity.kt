@@ -2661,7 +2661,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 val start = android.os.SystemClock.elapsedRealtime()
                                 val result = withContext(Dispatchers.Default) {
                                     selectRadioPage(seed, current.queue, listenNow, snapshot, recent, excluded, cached,
-                                        token, isCurrent = { isActive && engine.state.value.queue == current.queue }) { next ->
+                                        token, isCurrent = { isActive && req.matches(engine.state.value) }) { next ->
                                         val remaining = 8_000L - (android.os.SystemClock.elapsedRealtime() - start)
                                         try {
                                             withTimeoutOrNull(minOf(remaining, 6_000L)) { youtube.radio(seed, next) }
@@ -2684,6 +2684,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 } else emptyList()
                             }
                         }
+                        if (!autoplay.isCurrent(req, engine.state.value)) return@launch
                         lastTasteSnapshot = snapshot
                         val vibeRequest = SectionRequest(
                             kind = SmartSection.ContinueTheVibe,

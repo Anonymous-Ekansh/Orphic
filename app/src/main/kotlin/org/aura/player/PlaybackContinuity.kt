@@ -93,13 +93,23 @@ internal class PlaybackContinuity(
     }
     private var waiting: PlaybackException? = null
     private var waitingIndex: Int = C.INDEX_UNSET
-    private var waitingMediaId: String? = null
+    private var waitingWindow: Any? = null
+
+    // Media IDs repeat in playlists. A window UID identifies this occurrence even after reorder.
+    private fun currentWindow(): Any? {
+        val timeline = player.currentTimeline
+        val index = player.currentMediaItemIndex
+        return if (index in 0 until timeline.windowCount) timeline.getWindow(index, Timeline.Window()).uid else null
+    }
+
+    private fun sameOccurrence() = player.currentMediaItemIndex == waitingIndex && currentWindow() == waitingWindow
+
     private var deadline = 0L
     private val expire = Runnable { cancelRetry() }
     private val retry = Runnable {
         val error = waiting ?: return@Runnable
         if (SystemClock.elapsedRealtime() >= deadline || player.playerError !== error ||
-            player.currentMediaItemIndex != waitingIndex || player.currentMediaItem?.mediaId != waitingMediaId ||
+            !sameOccurrence() ||
             !player.playWhenReady || player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
             cancelRetry()
         } else if (online) {
@@ -156,11 +166,12 @@ internal class PlaybackContinuity(
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
         val renew = expired || error.changedRendition()
         if (!connectionError && (!renew || attempts != 0)) return
+        val window = currentWindow() ?: return
         cancelRetry()
         attempts++
         waiting = error
         waitingIndex = player.currentMediaItemIndex
-        waitingMediaId = item.mediaId
+        waitingWindow = window
         deadline = now + 60_000L
         handler.postDelayed(expire, 60_000L)
         handler.postDelayed(retry, when {
@@ -173,7 +184,7 @@ internal class PlaybackContinuity(
     private fun cancelRetry() {
         waiting = null
         waitingIndex = C.INDEX_UNSET
-        waitingMediaId = null
+        waitingWindow = null
         handler.removeCallbacks(expire)
         handler.removeCallbacks(retry)
     }
@@ -184,7 +195,10 @@ internal class PlaybackContinuity(
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
-        if (!player.playWhenReady || player.playerError == null) cancelRetry()
+        if (waiting != null && (!player.playWhenReady || player.playerError !== waiting ||
+                player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE || !sameOccurrence())) {
+            cancelRetry()
+        }
         updatePreloading()
     }
 

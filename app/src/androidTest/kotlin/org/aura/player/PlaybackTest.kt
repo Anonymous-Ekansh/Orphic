@@ -199,7 +199,7 @@ class PlaybackTest {
         }) { install(HttpTimeout) }
         val youtube = YouTubeProvider(http, System::currentTimeMillis)
         val fixtures = module {
-            single { Catalogue(listOf(youtube), featured = youtube) }
+            single { Catalogue(listOf(youtube, get<LocalAudio>().library), featured = youtube) }
             single { youtube }
             single { LyricsClient(http, System::currentTimeMillis) }
         }
@@ -221,9 +221,13 @@ class PlaybackTest {
             main { model = ViewModelProvider(screen)[MusicModel::class.java] }
             await("profile") { model.profileReady.value }
             // Keep synthetic playback tests local, without persisting a test profile.
-            main { model.listener.value = ListenerProfile("Playback test", sync = false) }
             main {
-                model.listening.value = model.listening.value.copy(setupComplete = true)
+                // Complete the synthetic profile before composing the player. Otherwise the
+                // upgrade preference sheet intercepts the playback accessibility actions.
+                model.listening.value = model.listening.value.copy(
+                    setupComplete = true, preferredLanguages = setOf(MusicLanguage.English.name),
+                )
+                model.listener.value = ListenerProfile("Playback test", sync = false)
                 model.engine.setMediaCacheEnabled(false)
             }
             main { model.search("Tone") }
@@ -279,6 +283,38 @@ class PlaybackTest {
                 await("pause during fade") { !state.value.playing }
             } finally {
                 main { model.sound.update(previousSound) }
+            }
+
+            // One synthetic file, reached through both the Device URI and the exact offline ID.
+            val offline = tracks.first().copy(id = "testoffline", title = "Saved tone")
+            val dir = app.filesDir.resolve("downloads").apply { mkdirs() }
+            val file = dir.resolve(OfflineDownloads.fileStem(downloadKey(offline)) + ".wav")
+            check(file.createNewFile()) { "Refusing to overwrite an existing fixture" }
+            try {
+                file.writeBytes(pcm)
+                val local = offline.copy(provider = "Device", availability = Availability.Local,
+                    id = android.net.Uri.fromFile(file).toString())
+                val localQueue = Playlist("Local duplicates", listOf(local, local))
+                val countBeforeLocal = requests.get()
+                main { engine.play(localQueue, local) }
+                await("local playback") { state.value.run { current?.sameAs(local) == true && playing && elapsed > 500 } }
+                val generation = state.value.queueGeneration
+                main { engine.play(localQueue, local) }
+                await("identical queue restarted") {
+                    state.value.run { queueGeneration != generation && current?.sameAs(local) == true && playing && seekable }
+                }
+                main { engine.seek(10000) }
+                await("automatic duplicate transition") {
+                    state.value.run { index == 1 && current?.sameAs(local) == true && playing && elapsed > 300 }
+                }
+                main { engine.play(Playlist("Offline", listOf(offline)), offline) }
+                await("download playback") {
+                    state.value.run { current?.sameAs(offline) == true && playing && signal.localCopy && elapsed > 500 }
+                }
+                check(requests.get() == countBeforeLocal) { "Local playback fetched audio from the server" }
+                main { engine.toggle() }
+            } finally {
+                file.delete()
             }
         } finally {
             main { activity?.finish() }

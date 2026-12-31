@@ -82,7 +82,7 @@ class AndroidEngine(
         val old = connection
         connection = null
         if (old != null) MediaController.releaseFuture(old)
-        playback.value = playback.value.copy(playing = false, buffering = false,
+        playback.value = playback.value.copy(playing = false, buffering = false, queueGeneration = ++queueGeneration,
             error = "Playback disconnected. Tap play to reconnect.")
         if (reconnect?.isActive == true) return
         reconnect = scope.launch {
@@ -186,9 +186,12 @@ class AndroidEngine(
         }
         val queue = playlist.resolveQueue(sources, start, position) ?: return
         player?.apply {
+            // An identical playlist replacement need not notify a controller of a timeline change.
+            queueGeneration++
             setMediaItems(queue.items.map(::item), queue.startIndex, 0)
             prepare()
             play()
+            if (playback.value.queueGeneration != queueGeneration) sync()
         }
     }
 

@@ -91,6 +91,22 @@ class AutoplayCoordinatorTest {
         assertEquals("y", accept(another, "c").single().id)
     }
 
+    @Test fun progressTicksDoNotRescanTheQueueOrRelaunchFailedRadio() {
+        val coordinator = AutoplayCoordinator()
+        var reads = 0
+        val queue = object : AbstractList<Track>() {
+            override val size = 5000
+            override fun get(index: Int): Track { reads++; return song(index.toString()) }
+        }
+        val state = Playback(queue = queue, index = queue.lastIndex)
+        val request = assertNotNull(coordinator.maybeRequest(state, Listening()))
+        coordinator.onRequestFailed(request)
+        reads = 0
+        repeat(10) { assertNull(coordinator.maybeRequest(state.copy(elapsed = it * 500L), Listening())) }
+        assertTrue(reads <= 10, "Progress ticks rescanned the queue ($reads reads)")
+        assertNotNull(coordinator.maybeRequest(state.copy(queueGeneration = 1), Listening()))
+    }
+
     @Test fun rejectsStaleAutoplayWhenHeadAndTailMatchButMiddleOrGenerationChanged() {
         val coord = AutoplayCoordinator(batchSize = 2, triggerRemaining = 1)
         val saved = Listening(autoplayEnabled = true)
@@ -105,6 +121,7 @@ class AutoplayCoordinatorTest {
 
         // Play-next edit keeps head ("a") and tail ("a") while inserting "x".
         val q3Inserted = Playback(queue = listOf(song("a"), song("x"), song("c"), song("a")), index = 3, queueGeneration = 2L)
+        assertFalse(req1.matches(q3Inserted.copy(queueGeneration = 1L)))
         val req2 = assertNotNull(coord.maybeRequest(q3Inserted, saved))
         // Restarting the exact same track list bumps queueGeneration -> stale request rejected.
         val q4Restarted = q3Inserted.copy(queueGeneration = 3L)

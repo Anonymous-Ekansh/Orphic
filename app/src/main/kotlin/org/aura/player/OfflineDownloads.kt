@@ -346,7 +346,7 @@ class OfflineDownloads(
                 .firstOrNull { it.isFile && it.length() > 0 && isOwnedFile(root, it) }
         }
 
-        private fun fileStem(key: String): String {
+        internal fun fileStem(key: String): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(key.encodeToByteArray())
             return digest.joinToString("") { "%02x".format(it) }.take(24)
         }
