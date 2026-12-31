@@ -1121,8 +1121,15 @@ private fun TwinHarmonicBar(
         signal.bitDepth?.let { add("Reported PCM depth" to if (signal.floatPcm) "$it-bit float" else "$it-bit") }
         add("Tone controls" to if (signal.eqActive) "Enabled" else "Flat")
         signal.outputDevice?.takeIf { it.isNotBlank() }?.let { add("Output device" to it) }
+        signal.outputFormatLabel()?.let { add("Output format" to it) }
         if (signal.bitPerfect || signal.outputDevice?.startsWith("USB DAC") == true) {
-            add("USB mixer" to if (signal.bitPerfect) "Bit-perfect requested" else "Standard mixer")
+            add(
+                "USB mixer" to when {
+                    signal.bitPerfect && signal.outputMixerVerified -> "Bit-perfect verified"
+                    signal.bitPerfect -> "Bit-perfect requested"
+                    else -> "Standard mixer"
+                },
+            )
         }
         signal.loudnessDb?.let {
             val formatted = "${((it * 10).toInt()) / 10.0} dB"

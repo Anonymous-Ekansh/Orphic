@@ -126,6 +126,7 @@ data class Listening(
     val playbackSpeed: Float = 1.0f,
     val playbackPitch: Float = 1.0f,
     val audioQuality: AudioQuality = AudioQuality.High,
+    val mobileAudioQuality: AudioQuality? = null,
     val eqEnabled: Boolean = false,
     val eqPreset: EqPreset = EqPreset.Flat,
     val eqBands: List<Int> = EqPreset.Flat.bands,
@@ -146,6 +147,9 @@ data class Listening(
     val preferredLanguages: Set<String> = emptySet(),
     val preferredGenres: Set<String> = emptySet(),
 ) {
+    fun effectiveAudioQuality(metered: Boolean): AudioQuality =
+        if (metered) (mobileAudioQuality ?: audioQuality) else audioQuality
+
     fun toggleLanguage(language: MusicLanguage): Listening {
         val key = language.name
         return copy(preferredLanguages = if (key in preferredLanguages) preferredLanguages - key else preferredLanguages + key)

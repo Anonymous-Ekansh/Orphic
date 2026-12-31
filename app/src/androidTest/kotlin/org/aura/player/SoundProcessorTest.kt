@@ -39,6 +39,51 @@ class SoundProcessorTest {
         }
     }
 
+    @Test fun syntheticGaplessSineWaveHasNoBoundaryDiscontinuity() {
+        val rate = 48_000
+        val freq = 480.0
+        val totalFrames = 4_800 // exact integer number of cycles (48)
+        val split = 2_400
+        val flat = SoundProfile()
+        val dsp = SoundProcessor { flat }
+        dsp.configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_16BIT))
+        dsp.flush()
+
+        fun sineBuffer(startFrame: Int, count: Int): ByteBuffer {
+            val buf = ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder())
+            for (i in 0 until count) {
+                val sample = (kotlin.math.sin(2.0 * kotlin.math.PI * freq * (startFrame + i) / rate) * 16_000.0)
+                    .toInt().toShort()
+                buf.putShort(sample).putShort(sample)
+            }
+            return buf.flip() as ByteBuffer
+        }
+
+        val expected = ShortArray(totalFrames * 2)
+        for (i in 0 until totalFrames) {
+            val s = (kotlin.math.sin(2.0 * kotlin.math.PI * freq * i / rate) * 16_000.0).toInt().toShort()
+            expected[i * 2] = s
+            expected[i * 2 + 1] = s
+        }
+
+        val out = mutableListOf<Short>()
+        dsp.queueInput(sineBuffer(0, split))
+        val part1 = dsp.output
+        while (part1.hasRemaining()) out += part1.short
+        dsp.queueInput(sineBuffer(split, totalFrames - split))
+        val part2 = dsp.output
+        while (part2.hasRemaining()) out += part2.short
+
+        check(out.size == expected.size) { "Expected ${expected.size} samples, got ${out.size}" }
+        for (i in expected.indices) {
+            check(out[i] == expected[i]) { "Mismatch at sample $i: ${out[i]} != ${expected[i]}" }
+        }
+        // Adjacent samples across the buffer boundary must follow the continuous wave slope.
+        val boundaryStep = kotlin.math.abs(out[split * 2].toInt() - out[split * 2 - 2].toInt())
+        val expectedStep = kotlin.math.abs(expected[split * 2].toInt() - expected[split * 2 - 2].toInt())
+        check(boundaryStep == expectedStep)
+    }
+
     @Test fun emptyStereoPollsPreservePcmAcrossSongs() {
         val flat = SoundProfile()
         val processor = SoundProcessor { flat }

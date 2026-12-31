@@ -214,6 +214,7 @@ class PlaybackService : MediaLibraryService() {
                 !normalizeLoudness && !exo.skipSilenceEnabled && exo.volume == 1f &&
                 exo.playbackParameters == PlaybackParameters.DEFAULT)
             val profile = app.sound.state.value.profile
+            val outFmt = app.sound.outputFormat
             mutableSignal.value = AudioSignal(
                 bitDepth = when (fmt?.pcmEncoding) {
                     C.ENCODING_PCM_16BIT -> 16
@@ -236,6 +237,11 @@ class PlaybackService : MediaLibraryService() {
                 localCopy = mediaId != null && mediaId in localCopies,
                 outputDevice = app.sound.routeLabel,
                 bitPerfect = app.sound.bitPerfectActive,
+                outputSampleRateHz = outFmt?.sampleRateHz,
+                outputBitDepth = outFmt?.bitDepth,
+                outputFloatPcm = outFmt?.floatPcm ?: false,
+                outputChannels = outFmt?.channels,
+                outputMixerVerified = outFmt?.mixerVerified ?: false,
             )
         }
         fun publishWidget(exo: ExoPlayer) {
@@ -453,7 +459,7 @@ class PlaybackService : MediaLibraryService() {
             if (app.pauseHistory.value != null) return@launch
             app.pauseHistory.value = saved.pauseHistory
             app.sound.legacy(saved)
-            youtube.audioQuality = saved.audioQuality
+            app.setAudioQuality(saved.audioQuality, saved.mobileAudioQuality)
             mediaCacheEnabled = saved.mediaCacheEnabled && saved.cachePermissionConfirmed
             normalizeLoudness = saved.loudnessNormalization
             player.skipSilenceEnabled = saved.skipSilence

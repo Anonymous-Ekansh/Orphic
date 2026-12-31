@@ -28,7 +28,17 @@ internal class SoundOutputs(context: Context) {
     val state = active.asStateFlow()
     private var confirmedBluetooth: String? = null
     private var disconnectedAt = 0L
+    internal data class OutputFormatInfo(
+        val sampleRateHz: Int,
+        val bitDepth: Int?,
+        val floatPcm: Boolean,
+        val channels: Int,
+        val mixerVerified: Boolean,
+    )
+
     @Volatile var bitPerfectActive: Boolean = false
+        private set
+    @Volatile var outputFormat: OutputFormatInfo? = null
         private set
     @Volatile var routeLabel: String = "Speaker"
         private set
@@ -52,8 +62,26 @@ internal class SoundOutputs(context: Context) {
 
     fun trackRouted(track: android.media.AudioTrack) {
         routedTrack = java.lang.ref.WeakReference(track)
+        outputFormat = readTrackFormat(track, mixerVerified = false)
         track.routedDevice?.let(::routed)
         onRouteChanged?.invoke()
+    }
+
+    private fun readTrackFormat(track: android.media.AudioTrack, mixerVerified: Boolean): OutputFormatInfo? {
+        if (track.state == android.media.AudioTrack.STATE_UNINITIALIZED) return null
+        val fmt = track.format
+        val (depth, isFloat) = encodingDepth(fmt.encoding)
+        val rate = fmt.sampleRate.takeIf { it > 0 } ?: return null
+        val channels = fmt.channelCount.takeIf { it > 0 } ?: return null
+        return OutputFormatInfo(rate, depth, isFloat, channels, mixerVerified)
+    }
+
+    private fun encodingDepth(encoding: Int): Pair<Int?, Boolean> = when {
+        encoding == android.media.AudioFormat.ENCODING_PCM_16BIT -> 16 to false
+        Build.VERSION.SDK_INT >= 31 && encoding == android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24 to false
+        Build.VERSION.SDK_INT >= 31 && encoding == android.media.AudioFormat.ENCODING_PCM_32BIT -> 32 to false
+        encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT -> 32 to true
+        else -> null to false
     }
 
     fun syncBitPerfect(session: Int, eligible: Boolean) {
@@ -68,21 +96,42 @@ internal class SoundOutputs(context: Context) {
         }
         val attributes = track.audioAttributes
         val format = track.format
+        var verifiedFormat: OutputFormatInfo? = null
         val applied = runCatching {
             val match = audioManager.getSupportedMixerAttributes(usb).firstOrNull {
                 it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
                     it.format.sampleRate == format.sampleRate && it.format.encoding == format.encoding &&
                     it.format.channelMask == format.channelMask
             } ?: return@runCatching false
-            if (lastBitPerfectDevice?.id == usb.id && lastBitPerfectAttrs == attributes &&
-                audioManager.getPreferredMixerAttributes(attributes, usb) == match) return@runCatching true
-            clearBitPerfect()
-            if (!audioManager.setPreferredMixerAttributes(attributes, usb, match)) return@runCatching false
-            lastBitPerfectDevice = usb
-            lastBitPerfectAttrs = attributes
-            audioManager.getPreferredMixerAttributes(attributes, usb) == match
+            val confirmed = if (lastBitPerfectDevice?.id == usb.id && lastBitPerfectAttrs == attributes &&
+                audioManager.getPreferredMixerAttributes(attributes, usb) == match) {
+                match
+            } else {
+                clearBitPerfect()
+                if (!audioManager.setPreferredMixerAttributes(attributes, usb, match)) return@runCatching false
+                lastBitPerfectDevice = usb
+                lastBitPerfectAttrs = attributes
+                audioManager.getPreferredMixerAttributes(attributes, usb)?.takeIf { it == match }
+            }
+            if (confirmed != null) {
+                val (depth, isFloat) = encodingDepth(confirmed.format.encoding)
+                verifiedFormat = OutputFormatInfo(
+                    sampleRateHz = confirmed.format.sampleRate,
+                    bitDepth = depth,
+                    floatPcm = isFloat,
+                    channels = confirmed.format.channelCount,
+                    mixerVerified = true,
+                )
+                true
+            } else false
         }.getOrDefault(false)
-        if (!applied) clearBitPerfect() else bitPerfectActive = true
+        if (!applied) {
+            clearBitPerfect()
+            outputFormat = readTrackFormat(track, mixerVerified = false)
+        } else {
+            bitPerfectActive = true
+            outputFormat = verifiedFormat ?: readTrackFormat(track, mixerVerified = false)
+        }
     }
 
     fun clearBitPerfect() {
@@ -96,6 +145,7 @@ internal class SoundOutputs(context: Context) {
         lastBitPerfectDevice = null
         lastBitPerfectAttrs = null
         bitPerfectActive = false
+        outputFormat = routedTrack.get()?.let { readTrackFormat(it, mixerVerified = false) }
     }
 
     private fun read() = prefs.getString(key, null)?.let { runCatching { SoundProfile.decode(it) }.getOrNull() } ?: fallback
