@@ -6,8 +6,16 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import org.aura.core.*
 
-private fun streamUri(track: Track): Uri = when (track.provider) {
-    YouTubeProvider.NAME -> Uri.parse("aura://youtube/${track.id}")
+private const val QUEUE_MODE = "org.aura.player.queueMode"
+
+internal fun MediaItem.queueMode(): QueueMode {
+    val name = mediaMetadata.extras?.getString(QUEUE_MODE)
+    return QueueMode.entries.firstOrNull { it.name == name } ?: QueueMode.Standard
+}
+
+private fun streamUri(track: Track, mode: QueueMode): Uri = when (track.provider) {
+    YouTubeProvider.NAME -> if (mode == QueueMode.Offline) Uri.parse("aura://offline/" + track.id)
+        else Uri.parse("aura://youtube/${track.id}")
     else -> Uri.parse(track.id)
 }
 
@@ -15,9 +23,13 @@ internal const val SHUFFLE_REQUEST = "org.aura.player.shuffleRequest"
 
 internal fun item(track: Track): MediaItem = item(track, null)
 
-internal fun item(track: Track, shuffleRequest: String?): MediaItem {
-    val uri = streamUri(track)
+internal fun item(track: Track, shuffleRequest: String?, mode: QueueMode = QueueMode.Standard): MediaItem {
+    val uri = streamUri(track, mode)
+    val artwork = track.artwork?.takeIf { it.isNotBlank() }?.let(Uri::parse)?.takeIf {
+        mode != QueueMode.Offline || it.scheme == "file" || it.scheme == "content"
+    }
     val extras = Bundle().apply {
+        if (mode != QueueMode.Standard) putString(QUEUE_MODE, mode.name)
         if (shuffleRequest != null) putString(SHUFFLE_REQUEST, shuffleRequest)
         putString("trackId", track.id)
         putString("provider", track.provider)
@@ -33,7 +45,7 @@ internal fun item(track: Track, shuffleRequest: String?): MediaItem {
     return MediaItem.Builder().setMediaId("${track.provider}:${track.id}")
         .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
         .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist.name)
-            .setAlbumTitle(track.album?.title).setArtworkUri(track.artwork?.takeIf { it.isNotBlank() }?.let(Uri::parse))
+            .setAlbumTitle(track.album?.title).setArtworkUri(artwork)
             .setExtras(extras).build())
         .build()
 }
@@ -69,7 +81,7 @@ internal fun androidx.media3.common.Player.playOrder(shuffled: Boolean = shuffle
 internal fun MediaItem.playable(root: java.io.File): MediaItem? {
     val uri = requestMetadata.mediaUri ?: return null
     val track = asTrack()
-    if (mediaId != downloadKey(track) || uri != streamUri(track)) return null
+    if (mediaId != downloadKey(track) || uri != streamUri(track, queueMode())) return null
     val allowed = when (track.provider) {
         "Device" -> track.availability == Availability.Local && (uri.scheme == "content" ||
             (uri.scheme == "file" && isOwnedFile(root, java.io.File(uri.path.orEmpty()))))

@@ -4,6 +4,21 @@ import java.nio.file.Files
 import kotlin.test.*
 
 class QueueStoreTest {
+    @Test fun offlineModeSurvivesCheckpointAndMissingItem() {
+        val root = Files.createTempDirectory("offline-queue").toFile()
+        try {
+            val song = Track("fixture0001", "YouTube", "Tone", Artist("Fixture"), availability = Availability.Stream)
+            val saved = SavedQueue(listOf(song, song), listOf(0, 1), mode = QueueMode.Offline)
+            val point = QueueCursor(saved.revision, 1, 430, false, 0)
+            QueueStore(root).save(saved, point)
+            val (queue, cursor) = assertNotNull(QueueStore(root).read())
+            assertEquals(QueueMode.Offline, queue.mode)
+            assertEquals(QueueMode.Offline, queue.restorable(cursor) { it == 1 }?.first?.mode)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun preservesDuplicatePositionAndRejectsMismatchedCheckpoints() {
         val root = Files.createTempDirectory("queue").toFile()
         try {

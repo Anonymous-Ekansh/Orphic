@@ -640,7 +640,10 @@ fun Orphic(
                     OfflineReadinessSheet(
                         state = offlineReadiness,
                         onPlayAvailable = onPlayOfflineAvailable,
-                        onDownloadMissing = { pl -> pendingDownload = pl.name to { onDownloadPlaylist(pl) } },
+                        onDownloadMissing = { pl ->
+                            onDismissOfflineReadiness()
+                            pendingDownload = pl.name to { onDownloadPlaylist(pl) }
+                        },
                         onRecheck = onCheckOfflineReadiness,
                         onDismiss = onDismissOfflineReadiness,
                     )

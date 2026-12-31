@@ -782,7 +782,7 @@ private fun TwinHarmonicBar(
                 val reserve = (384 + extra + (fontScale - 1f).coerceAtLeast(0f) * 105).dp
                 val side = if (wide) minOf(maxHeight - 88.dp, maxWidth * .43f).coerceAtLeast(100.dp)
                     else minOf(maxWidth - 56.dp, 444.dp, (maxHeight - reserve).coerceAtLeast(160.dp))
-                val canPlayVideo = track.provider != "Device" && track.availability == Availability.Stream
+                val canPlayVideo = state.queueMode != QueueMode.Offline && track.provider != "Device" && track.availability == Availability.Stream
                 val showVideoStage = state.videoMode && canPlayVideo
                 val cover: @Composable () -> Unit = {
                     AnimatedContent(

@@ -291,6 +291,16 @@ object SideBPlanner {
         return SideBOutcome.Ready(context.finish(chosen.map { context.pool[it] }, total, usedOnlineEnrichment = false))
     }
 
+    /** Recompute explanations for the new neighbours without rescanning the library on a UI edit. */
+    fun edited(
+        plan: SideBPlan, mids: List<Track>, saved: Listening, snapshot: TasteSnapshot?, nowMs: Long,
+        genres: Map<String, Set<String>>, graph: Map<String, Set<String>>, similar: Map<String, Set<String>>,
+    ): SideBPlan {
+        val context = prepare(plan.opener, plan.closer, emptyList(), saved.copy(playlists = emptyList()), snapshot, nowMs,
+            genres, graph, similar, plan.targetSize) ?: return plan
+        return context.finish(mids, 0.0, plan.usedOnlineEnrichment, saved)
+    }
+
     /**
      * Replaces exactly one intermediate track at [intermediateIndex] with the best valid candidate
      * that fits both neighbours. Never modifies global preferences or dislikes.
@@ -407,6 +417,7 @@ object SideBPlanner {
         var replacedAny = false
         for (idx in mids.indices) {
             if (idx in lockedIntermediateIndices) continue
+            val original = DiscoveryRotation.recording(mids[idx])
             val left = if (idx == 0) plan.opener else result[idx - 1]
             val nextLockedIdx = ((idx + 1) until mids.size).firstOrNull { it in lockedIntermediateIndices }
             val rightAnchor = if (nextLockedIdx != null) mids[nextLockedIdx] else plan.closer
@@ -415,7 +426,9 @@ object SideBPlanner {
             var bestScore = Double.NEGATIVE_INFINITY
             for (cand in context.pool) {
                 val rec = DiscoveryRotation.recording(cand)
-                if (rec in usedRecs || rec in excludedRecordings) continue
+                // Reserve each untouched slot's original so a sparse refresh cannot duplicate it.
+                if (rec in usedRecs || rec in excludedRecordings ||
+                    (rec in previousUnlocked && rec != original)) continue
                 val candArtist = context.artistOf(cand)
                 val gain = context.stepScore(left, cand, progress, usedArtists, candArtist) +
                     context.pairEdge(cand, rightAnchor) * 0.55 -
@@ -737,6 +750,23 @@ object SideBPlanner {
             if (!seenIds.add(idKey) || !seen.add(recKey)) continue
             pool += track
         }
+        // Bound the beam expansion even when a listener has thousands of saved songs.
+        // Preserve a mix of endpoint-related candidates and the supplied discovery order.
+        val boundedPool = if (pool.size <= 240) pool else {
+            val anchorArtists = setOf(opener, closer).map { RecommendationEngine.primaryArtistKey(it.artist.name) }
+            val anchors = listOf(opener, closer)
+            val anchorGenres = anchors.flatMap { TasteTagger.tagsFor(it, artistGenres).genres }.toSet() - MusicGenre.World
+            val linked = anchors.flatMap { graphEdges[RecommendationEngine.trackKey(it)].orEmpty() }.toSet()
+            val closest = pool.map { track ->
+                track to run {
+                    val artist = RecommendationEngine.primaryArtistKey(track.artist.name)
+                    (if (RecommendationEngine.trackKey(track) in linked) 4 else 0) +
+                        (if (artist in anchorArtists) 2 else 0) +
+                        TasteTagger.tagsFor(track, artistGenres).genres.count { it in anchorGenres }
+                }
+            }.sortedByDescending { it.second }.take(160).map { it.first }
+            (closest + pool).distinctBy(RecommendationEngine::trackKey).take(240)
+        }
         val playlistArtistKeys = listening.playlists.asSequence()
             .flatMap { it.tracks.asSequence() }
             .map { RecommendationEngine.primaryArtistKey(it.artist.name) }
@@ -745,7 +775,7 @@ object SideBPlanner {
         return Context(
             opener = opener,
             closer = closer,
-            pool = pool,
+            pool = boundedPool,
             target = targetSize.coerceAtLeast(2),
             pausedHistory = paused,
             snapshot = if (paused) null else snapshot,

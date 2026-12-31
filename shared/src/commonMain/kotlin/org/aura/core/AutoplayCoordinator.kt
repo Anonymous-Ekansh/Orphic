@@ -20,7 +20,8 @@ class AutoplayCoordinator(
         val expectedQueueKeys: List<String>,
     ) {
         fun matches(playback: Playback): Boolean =
-            queueGeneration == playback.queueGeneration && expectedQueueKeys.size == playback.queue.size &&
+            playback.queueMode == QueueMode.Standard && queueGeneration == playback.queueGeneration &&
+                expectedQueueKeys.size == playback.queue.size &&
                 expectedQueueKeys.indices.all { expectedQueueKeys[it] == RecommendationEngine.trackKey(playback.queue[it]) }
     }
 
@@ -29,29 +30,11 @@ class AutoplayCoordinator(
     private var attempted: Request? = null
     private var lastQueue: List<Track>? = null
     private val continuations = HashMap<String, String>()
-    private var pinnedQueueKeys: List<String>? = null
-
-    /** Suppresses automatic radio appending for an explicit queue without altering global autoplay. */
-    fun pinQueue(tracks: List<Track>) {
-        inFlight = null
-        attempted = null
-        lastQueue = null
-        pinnedQueueKeys = tracks.takeIf { it.isNotEmpty() }?.map(RecommendationEngine::trackKey)
-    }
 
     /** AndroidEngine reuses an immutable queue between edits. Never rescan it on position ticks. */
     fun maybeRequest(playback: Playback, listening: Listening): Request? {
         val queue = playback.queue
-        val pinned = pinnedQueueKeys
-        if (pinned != null && queue.isNotEmpty()) {
-            if (lastQueue === queue || (pinned.size == queue.size && pinned.indices.all {
-                    pinned[it] == RecommendationEngine.trackKey(queue[it])
-                })) {
-                lastQueue = queue
-                return null
-            }
-            pinnedQueueKeys = null
-        }
+        if (playback.queueMode != QueueMode.Standard) return null
         if (!listening.autoplayEnabled || playback.repeat != Repeat.Off || playback.shuffle) return null
         val seed = playback.current ?: return null
         if (queue.lastIndex - playback.index > triggerRemaining || !seed.hasPlaybackSource()) return null
@@ -171,7 +154,6 @@ class AutoplayCoordinator(
         lastQueue = null
         continuations.clear()
         recentSuggestions.clear()
-        pinnedQueueKeys = null
     }
 
     companion object {

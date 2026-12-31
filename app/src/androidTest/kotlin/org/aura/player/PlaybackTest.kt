@@ -307,12 +307,17 @@ class PlaybackTest {
                 await("automatic duplicate transition") {
                     state.value.run { index == 1 && current?.sameAs(local) == true && playing && elapsed > 300 }
                 }
-                main { engine.play(Playlist("Offline", listOf(offline)), offline) }
+                main { engine.playQueue(Playlist("Offline", listOf(offline)), offline, 0, QueueMode.Offline) }
                 await("download playback") {
                     state.value.run { current?.sameAs(offline) == true && playing && signal.localCopy && elapsed > 500 }
                 }
                 check(requests.get() == countBeforeLocal) { "Local playback fetched audio from the server" }
                 main { engine.toggle() }
+                check(state.value.queueMode == QueueMode.Offline)
+                check(file.delete())
+                main { engine.playQueue(Playlist("Missing", listOf(offline)), offline, 0, QueueMode.Offline) }
+                await("removed offline file fails locally") { state.value.error != null }
+                check(requests.get() == countBeforeLocal) { "An unavailable offline file fell back to streaming" }
             } finally {
                 file.delete()
             }

@@ -181,7 +181,9 @@ internal fun OfflineReadinessSheet(
                         Box(
                             Modifier
                                 .weight(1f)
-                                .pressScale(enabled = canDownload, target = 0.97f) { onDownloadMissing(playlist) }
+                                .pressScale(enabled = canDownload, target = 0.97f) {
+                                    onDownloadMissing(playlist.copy(tracks = report.downloadableUnique))
+                                }
                                 .surfacePanel(SegmentPos.Single, shape = EdgePill, fill = p.raised)
                                 .padding(vertical = 12.dp),
                             contentAlignment = Alignment.Center,

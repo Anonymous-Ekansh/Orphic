@@ -184,8 +184,10 @@ class SideBPlannerTest {
 
         val listening = Listening(autoplayEnabled = true)
         val coordinator = AutoplayCoordinator()
-        coordinator.pinQueue(plan.tracks)
-        assertNull(coordinator.maybeRequest(Playback(queue = plan.tracks, index = 2), listening))
+        val playback = Playback(queue = plan.tracks, index = 2, queueMode = QueueMode.SideB)
+        assertNull(coordinator.maybeRequest(playback, listening))
+        assertNull(coordinator.maybeRequest(playback.copy(queueMode = QueueMode.Offline), listening))
+        assertNotNull(coordinator.maybeRequest(playback.copy(queueMode = QueueMode.Standard), listening))
         assertTrue(listening.autoplayEnabled, "Global autoplay setting must remain untouched")
         val otherQueue = listOf(song("9", "Z", "Other"))
         assertNotNull(coordinator.maybeRequest(Playback(queue = otherQueue, index = 0), listening))

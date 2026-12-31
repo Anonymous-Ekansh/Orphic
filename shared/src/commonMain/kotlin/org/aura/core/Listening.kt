@@ -205,15 +205,15 @@ data class Listening(
     /** Returns a playlist name that does not collide case-insensitively with existing playlists. */
     fun uniquePlaylistName(base: String, maxLen: Int = 60): String {
         val clean = base.trim().ifBlank { "Side B" }.take(maxLen).trim()
-        if (playlists.none { it.name.equals(clean, ignoreCase = true) }) return clean
+        val names = playlists.mapTo(hashSetOf()) { it.name.lowercase() }
+        if (clean.lowercase() !in names) return clean
         var index = 2
-        while (index < 1000) {
+        while (true) {
             val suffix = " ($index)"
             val candidate = clean.take((maxLen - suffix.length).coerceAtLeast(1)).trimEnd() + suffix
-            if (playlists.none { it.name.equals(candidate, ignoreCase = true) }) return candidate
+            if (candidate.lowercase() !in names) return candidate
             index++
         }
-        return clean.take((maxLen - 7).coerceAtLeast(1)).trimEnd() + " (copy)"
     }
 
     fun saveQueueAsPlaylist(name: String, tracks: List<Track>): Listening {

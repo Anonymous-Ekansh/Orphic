@@ -153,6 +153,10 @@ data class AudioSignal(
     }
 }
 
+/** Intent of an explicit queue, independent of global playback preferences. */
+@kotlinx.serialization.Serializable
+enum class QueueMode { Standard, SideB, Offline }
+
 data class Playback(
     val queue: List<Track> = emptyList(),
     val index: Int = 0,
@@ -171,6 +175,7 @@ data class Playback(
     val videoAspectRatio: Float = 4f / 3f,
     val order: List<Int> = emptyList(),
     val queueGeneration: Long = 0L,
+    val queueMode: QueueMode = QueueMode.Standard,
 ) {
     val current get() = queue.getOrNull(index)
     val hasNext get() = (order.lastOrNull() ?: queue.lastIndex) != index || repeat == Repeat.All
