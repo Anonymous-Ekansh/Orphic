@@ -38,6 +38,7 @@ internal fun lyricsTranslationStatus(
     translation is LyricsTranslationResult.SameLanguage ->
         "Lyrics are already in " +
             (LyricsTranslationLanguages.find(translation.language)?.name ?: translation.language) + "."
+    translation is LyricsTranslationResult.RateLimited -> "Translation is paused briefly after a rate limit. Tap Retry shortly."
     translation is LyricsTranslationResult.Unavailable -> "Translation unavailable. Check your connection."
     else -> null
 }

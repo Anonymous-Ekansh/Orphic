@@ -1188,6 +1188,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val lyricsTranslation = MutableStateFlow<LyricsTranslationResult?>(null)
     val lyricsTranslating = MutableStateFlow(false)
     private val lyricsTranslationAttempt = MutableStateFlow(0)
+    @Volatile private var forcedTranslationRetry = false
     private val translationForeground = MutableStateFlow(false)
     private val translationVisible = MutableStateFlow(false)
     // Consent is local to this installation. A restored language alone never enables uploads.
@@ -2798,6 +2799,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun retryLyricsTranslation() {
+        forcedTranslationRetry = true
         lyricsTranslationAttempt.value++
     }
 
@@ -2823,11 +2825,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     return@collectLatest
                 }
                 val lineTexts = currentLyrics.lines.map { it.text }
+                val force = forcedTranslationRetry
+                forcedTranslationRetry = false
                 lyricsTranslation.value = null
                 lyricsTranslating.value = true
                 try {
                     val result = withContext(Dispatchers.IO) {
-                        lyricsTranslator.translate(lineTexts, language)
+                        lyricsTranslator.translate(lineTexts, language, force = force)
                     }
                     lyricsTranslation.value = result
                 } catch (cancel: CancellationException) {

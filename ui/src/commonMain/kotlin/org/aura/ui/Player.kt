@@ -1402,7 +1402,8 @@ private fun LyricsPanel(
                     ) {
                         LyricsTranslationStatus(
                             statusText,
-                            translation is LyricsTranslationResult.Unavailable,
+                            translation is LyricsTranslationResult.Unavailable ||
+                                translation is LyricsTranslationResult.RateLimited,
                             onRetryTranslation,
                         )
                         Row(
@@ -1483,7 +1484,8 @@ private fun LyricsPanel(
                 ) {
                     LyricsTranslationStatus(
                         statusText,
-                        translation is LyricsTranslationResult.Unavailable,
+                        translation is LyricsTranslationResult.Unavailable ||
+                            translation is LyricsTranslationResult.RateLimited,
                         onRetryTranslation,
                     )
                     LyricsTranslateChip(translationLanguage, translating) { onChooseTranslation() }
