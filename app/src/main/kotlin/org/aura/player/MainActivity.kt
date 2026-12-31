@@ -140,7 +140,8 @@ class MainActivity : ComponentActivity() {
             val lbError by model.listenBrainzError.collectAsStateWithLifecycle()
             val lastFmConnected by model.lastFmConnected.collectAsStateWithLifecycle()
             val lastFmError by model.lastFmError.collectAsStateWithLifecycle()
-            val canHarmonicSort = remember(playback.queue, playback.index) {
+            val analysisRevision by (application as AuraApp).acoustics.revision.collectAsStateWithLifecycle()
+            val canHarmonicSort = remember(playback.queue, playback.index, analysisRevision) {
                 model.canHarmonicSortQueue(playback)
             }
             val update by model.update.collectAsStateWithLifecycle()
@@ -925,25 +926,16 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         HarmonicQueue.countMeasuredUpcoming(state.queue, applicationState.acoustics.cachedMap(), state.index) >= 2
 
     fun harmonicSortQueue(state: Playback) {
-        val desired = HarmonicQueue.order(state.queue, applicationState.acoustics.cachedMap(), state.index)
-        if (desired == state.queue) return
-        val working = state.queue.toMutableList()
-        for (targetIdx in (state.index + 1) until desired.size) {
-            val want = desired[targetIdx]
-            var foundIdx = -1
-            for (j in targetIdx until working.size) {
-                if (working[j].sameAs(want)) {
-                    foundIdx = j
-                    break
-                }
+        viewModelScope.launch {
+            val desired = withContext(Dispatchers.Default) {
+                HarmonicQueue.order(state.queue, applicationState.acoustics.cachedMap(), state.index)
             }
-            if (foundIdx > targetIdx) {
-                engine.move(foundIdx, targetIdx)
-                val moved = working.removeAt(foundIdx)
-                working.add(targetIdx, moved)
+            message.value = when {
+                desired == state.queue -> "Upcoming songs are already in order."
+                engine.replaceUpcoming(state, desired) -> "Upcoming queue sorted by key and tempo."
+                else -> "Queue changed or shuffle is on. Check the queue and retry."
             }
         }
-        message.value = "Upcoming queue sorted by key and tempo."
     }
 
     fun dismissUpdate() {
@@ -2139,7 +2131,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         sideBSearchJob = viewModelScope.launch {
             delay(250)
             val feed = try {
-                withTimeoutOrNull(6_000L) { catalogue.load(trimmed.trim()) }
+                if (listening.value.offlineMode || sideB.value.options.availability == SideBAvailability.DownloadedOnly)
+                    withContext(Dispatchers.IO) {
+                        Feed(trimmed, tracks = local.library.indexedTracks().page(trimmed, 0, 80).tracks.filter(::readableOffline))
+                    }
+                else withTimeoutOrNull(6_000L) { catalogue.load(trimmed.trim()) }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -2178,6 +2174,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             val saved = listening.value
             val nowMs = System.currentTimeMillis()
             val hour = currentHour()
+            val options = if (saved.offlineMode) sideB.value.options.copy(availability = SideBAvailability.DownloadedOnly)
+                else sideB.value.options
+            val offline = options.availability == SideBAvailability.DownloadedOnly
+            if (offline && !withContext(Dispatchers.IO) { readableOffline(opener) && readableOffline(closer) }) {
+                sideB.update { it.copy(planning = false, error = "Save both the opening and closing songs before building an offline mix.") }
+                return@launch
+            }
+            val devices = if (offline) withContext(Dispatchers.IO) { local.library.indexedTracks() } else library.value.tracks
             val baseCandidates = buildList {
                 if (!saved.pauseHistory) {
                     addAll(related.value)
@@ -2186,7 +2190,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
                 addAll(saved.favourites)
                 saved.playlists.forEach { addAll(it.tracks) }
-                addAll(library.value.tracks)
+                addAll(devices)
                 if (!saved.pauseHistory) addAll(saved.recent)
                 addAll(discovery.feed.value.tracks)
             }
@@ -2234,10 +2238,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             sideBGraphEdges = emptyMap()
             sideBSimilarEdges = cachedSimilar
 
-            val options = sideB.value.options
             val acousticMap = withContext(Dispatchers.IO) { applicationState.acoustics.cachedMap() }
             val offlineCheck: (Track) -> Boolean = { track ->
-                track.availability == Availability.Local || downloader.isDownloaded(track)
+                readableOffline(track)
             }
             val firstOutcome = withContext(Dispatchers.Default) {
                 SideBPlanner.plan(
@@ -2277,7 +2280,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 initialPlan.connection == SideBConnection.Insufficient
             val enrichOpener = opener.provider == youtube.name && opener.availability == Availability.Stream
             val enrichCloser = closer.provider == youtube.name && closer.availability == Availability.Stream
-            if (saved.pauseHistory || !needsEnrichment || (!enrichOpener && !enrichCloser)) return@launch
+            if (offline || saved.pauseHistory || !needsEnrichment || (!enrichOpener && !enrichCloser)) return@launch
 
             sideB.update { if (it.revision != expectedRevision) it else it.copy(enriching = true) }
             val (openerRelated, closerRelated) = try {
@@ -2408,7 +2411,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         sideBRefreshJob = viewModelScope.launch {
             val acousticMap = withContext(Dispatchers.IO) { applicationState.acoustics.cachedMap() }
             val offlineCheck: (Track) -> Boolean = { track ->
-                track.availability == Availability.Local || downloader.isDownloaded(track)
+                readableOffline(track)
             }
             val result = withContext(Dispatchers.Default) {
                 SideBPlanner.swapOne(
@@ -2543,7 +2546,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     excludedRecordings = excludedSnapshot,
                     acoustic = applicationState.acoustics.cachedMap(),
                     isOfflineAvailable = { track ->
-                        track.availability == Availability.Local || downloader.isDownloaded(track)
+                        readableOffline(track)
                     },
                 )
             }
@@ -2593,8 +2596,18 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (plan.tracks.isEmpty()) return
         val name = plan.defaultPlaylistName()
         autoplayJob?.cancel()
-        engine.playQueue(Playlist(name, plan.tracks), plan.tracks.first(), 0, QueueMode.SideB)
-        closeSideB()
+        viewModelScope.launch {
+            val offline = listening.value.offlineMode || plan.options.availability == SideBAvailability.DownloadedOnly
+            val missing = if (offline) withContext(Dispatchers.IO) { plan.tracks.firstOrNull { !readableOffline(it) } } else null
+            if (sideB.value.plan !== plan) return@launch
+            if (missing != null) {
+                sideB.update { it.copy(notice = "Save “${missing.title}” or replace it before playing offline.") }
+                return@launch
+            }
+            val mode = if (offline) QueueMode.Offline else QueueMode.SideB
+            engine.playQueue(Playlist(name, plan.tracks), plan.tracks.first(), 0, mode)
+            closeSideB()
+        }
     }
 
     private var searchQueueJob: Job? = null
@@ -2602,6 +2615,17 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     /** Plays a search result with a queue of related songs, not other versions of the same song. */
     fun playSearchTrack(feed: Feed, track: Track) {
         val name = feed.heading ?: "Search"
+        if (listening.value.offlineMode) {
+            searchQueueJob?.cancel()
+            searchQueueJob = viewModelScope.launch {
+                val radio = withContext(Dispatchers.IO) {
+                    OfflineRadio.build(track, local.library.indexedTracks().filter(::readableOffline), listening.value)
+                }
+                if (listening.value.offlineMode) engine.playQueue(Playlist("Offline radio", listOf(track) + radio),
+                    track, 0, QueueMode.Offline)
+            }
+            return
+        }
         val initial = SimilarQueueBuilder.build(track, emptyList(), feed.tracks.filterNot(listening.value::isHidden))
         engine.play(Playlist(name, initial), track)
         searchQueueJob?.cancel()
@@ -3601,6 +3625,22 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 viewModelScope.launch {
                     downloader.reconcile()
                     resumeBatches()
+                    // Backfill a bounded number of existing app-owned files per launch, only when charging.
+                    withContext(Dispatchers.IO) {
+                        val battery = applicationState.getSystemService(android.os.BatteryManager::class.java)
+                        val power = applicationState.getSystemService(PowerManager::class.java)
+                        if (battery?.isCharging != true || power?.isPowerSaveMode == true) return@withContext
+                        val analyzer = applicationState.acoustics
+                        val root = applicationState.filesDir.resolve("downloads")
+                        local.library.indexedTracks().asSequence().filter { it.isDownloadedLocal() && analyzer.getCached(it) == null }
+                            .take(4).forEach { track ->
+                                ensureActive()
+                                if (battery.isCharging && !engine.state.value.playing) {
+                                    val file = java.io.File(Uri.parse(track.id).path.orEmpty())
+                                    if (isOwnedFile(root, file)) analyzer.analyzeFile(track, file)
+                                }
+                            }
+                    }
                 }
             }
             countVisit()

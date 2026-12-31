@@ -233,7 +233,13 @@ object SideBPlanner {
         acoustic: Map<String, AcousticProfile> = emptyMap(),
         isOfflineAvailable: (Track) -> Boolean = { true },
     ): SideBOutcome {
-        val effectiveTarget = options.targetTrackCount(targetSize)
+        val goal = options.duration?.minutes?.times(60_000L)
+        val lengths = if (goal == null) emptyList() else candidates.map { it.durationMs }.filter { it > 0 }.sorted()
+        val typical = lengths.getOrNull(lengths.size / 2)?.coerceIn(60_000L, 600_000L) ?: 210_000L
+        fun length(t: Track) = t.durationMs.takeIf { it > 0 } ?: typical
+        val ends = length(opener) + length(closer)
+        val effectiveTarget = if (goal == null) targetSize
+            else 2 + ((goal - ends + typical / 2) / typical).coerceIn(0L, 58L).toInt()
         val context = prepare(
             opener, closer, candidates, listening, snapshot, nowMs,
             artistGenres, graphEdges, similarArtistEdges, effectiveTarget,
@@ -250,12 +256,16 @@ object SideBPlanner {
             val path: List<Int>,
             val usedArtists: Map<String, Int>,
             val score: Double,
+            val elapsed: Long = ends,
         )
 
         var beams = listOf(Beam(emptyList(), mapOf(context.openerArtist to 1), 0.0))
         var bestComplete: Beam = Beam(emptyList(), mapOf(context.openerArtist to 1), context.pairEdge(context.opener, context.closer))
 
-        for (step in 0 until steps) {
+        var nearest = bestComplete
+        var distance = kotlin.math.abs((goal ?: ends) - ends)
+        val searchSteps = if (goal == null) steps else (steps + 5).coerceAtMost(58)
+        for (step in 0 until searchSteps) {
             val progress = (step + 1.0) / (steps + 1.0)
             val expanded = ArrayList<Beam>(beams.size * minOf(context.pool.size, 24))
             for (beam in beams) {
@@ -265,10 +275,23 @@ object SideBPlanner {
                     if (i in usedSet) continue
                     val next = context.pool[i]
                     val nextArtist = context.artistOf(next)
-                    val gain = context.stepScore(lastTrack, next, progress, beam.usedArtists, nextArtist)
+                    val elapsed = beam.elapsed + length(next)
+                    val position = if (goal == null) progress else
+                        ((elapsed - length(closer)).toDouble() / goal).coerceIn(0.0, 1.0)
+                    val gain = context.stepScore(lastTrack, next, position, beam.usedArtists, nextArtist)
                     val updatedArtists = beam.usedArtists.toMutableMap()
                     if (nextArtist.isNotEmpty()) updatedArtists[nextArtist] = (updatedArtists[nextArtist] ?: 0) + 1
-                    expanded += Beam(beam.path + i, updatedArtists, beam.score + gain)
+                    val nextBeam = Beam(beam.path + i, updatedArtists, beam.score + gain, elapsed)
+                    if (goal != null) {
+                        val delta = kotlin.math.abs(goal - elapsed)
+                        val score = nextBeam.score + context.closingBridgeBonus(next, updatedArtists, context.closerArtist)
+                        if (delta < distance || (delta == distance && score > nearest.score)) {
+                            distance = delta
+                            nearest = nextBeam.copy(score = score)
+                        }
+                        if (elapsed >= goal) continue
+                    }
+                    expanded += nextBeam
                 }
             }
             if (expanded.isEmpty()) break
@@ -299,7 +322,7 @@ object SideBPlanner {
         }
 
         // Choose the highest-scoring beam of maximum achieved length (preferring targetSize).
-        val chosen = beams.maxByOrNull { b ->
+        val chosen = if (goal != null) nearest else beams.maxByOrNull { b ->
             val tail = context.pool[b.path.last()]
             b.score + context.closingBridgeBonus(tail, b.usedArtists, context.closerArtist)
         }?.let { b ->
