@@ -319,6 +319,38 @@ class HistoryStore(private val db: AuraDatabase) {
         }
     }
 
+    /** Atomically imports historical records, skipping duplicates matching (provider, track_id, played_at_ms). */
+    fun importRecords(records: List<PlayRecord>): Int {
+        if (records.isEmpty()) return 0
+        var inserted = 0
+        db.transaction {
+            for (record in records) {
+                if (record.outcome != ListenOutcome.InstantSkip && record.playTimeMs < MIN_RECORDED_PLAY_MS) continue
+                val exists = queries.hasEventAt(record.track.provider, record.track.id, record.playedAtMs)
+                    .executeAsOneOrNull() != null
+                if (exists) continue
+                queries.recordPlay(
+                    provider = record.track.provider,
+                    track_id = record.track.id,
+                    title = record.track.title,
+                    artist = record.track.artist.name,
+                    album = record.track.album?.title,
+                    duration_ms = record.track.durationMs,
+                    artwork = record.track.artwork,
+                    played_at_ms = record.playedAtMs,
+                    play_time_ms = record.playTimeMs.coerceAtLeast(0L),
+                    hour_of_day = record.hourOfDay.toLong(),
+                    day_of_week = record.dayOfWeek.toLong(),
+                    session_id = record.sessionId,
+                    outcome = record.outcome.dbValue,
+                    is_replay = if (record.isReplay) 1L else 0L,
+                )
+                inserted++
+            }
+        }
+        return inserted
+    }
+
     fun clear() {
         queries.clearPlayEvents()
     }

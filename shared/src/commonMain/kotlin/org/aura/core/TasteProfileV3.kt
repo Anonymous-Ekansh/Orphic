@@ -20,6 +20,8 @@ data class SessionContext(
     val recentArtists: Set<String> = emptySet(),
     val sessionSkipGenres: Map<String, Int> = emptyMap(),
     val dayPeriod: DayPeriod = DayPeriod.Afternoon,
+    val temporaryMoodTags: Set<String> = emptySet(),
+    val isTemporaryMoodShift: Boolean = false,
 ) {
     val hasMomentum: Boolean get() = recentArtists.isNotEmpty() || recentGenres.isNotEmpty()
 }
@@ -225,6 +227,7 @@ object TasteProfileV3 {
         listening: Listening,
         nowMs: Long,
         currentHour: Int,
+        longTermGenres: Map<String, Double> = emptyMap(),
     ): SessionContext {
         val period = dayPeriodForHour(currentHour)
         if (listening.pauseHistory || recentEvents.isEmpty()) {
@@ -264,12 +267,19 @@ object TasteProfileV3 {
             }
         }
 
+        val moodTags = if (positives.size >= 3) {
+            normGenres.entries.filter { it.value >= 0.45 && (longTermGenres[it.key] ?: 0.0) < 0.15 }
+                .mapTo(LinkedHashSet()) { it.key }
+        } else emptySet()
+
         return SessionContext(
             sessionId = latestSessionId,
             recentGenres = normGenres,
             recentArtists = recentArtists,
             sessionSkipGenres = skipGenres,
             dayPeriod = period,
+            temporaryMoodTags = moodTags,
+            isTemporaryMoodShift = moodTags.isNotEmpty(),
         )
     }
 

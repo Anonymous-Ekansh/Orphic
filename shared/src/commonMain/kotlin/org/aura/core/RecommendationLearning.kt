@@ -402,3 +402,96 @@ object RecommendationFeedback {
         )
     }
 }
+
+/** Internal, privacy-safe discovery evaluation metrics (never sent to any server). */
+@Serializable
+data class DiscoveryMetricsReport(
+    val firstSessionAcceptanceRate: Double = 0.0,
+    val shortSkipRate30s: Double = 0.0,
+    val savesPer100Recommendations: Double = 0.0,
+    val newArtistReplay7dRate: Double = 0.0,
+    val repetition30dRate: Double = 0.0,
+    val longTermArtistDiversity: Double = 0.0,
+    val evaluatedPlays: Int = 0,
+    val evaluatedImpressions: Int = 0,
+) {
+    fun exportJson(): String = kotlinx.serialization.json.Json.encodeToString(serializer(), this)
+}
+
+object DiscoveryMetrics {
+    private const val SEVEN_DAYS_MS = 7L * 24L * 60L * 60L * 1000L
+    private const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L
+
+    fun compute(
+        events: List<PlayRecord>,
+        memory: List<DiscoveryMemoryEntry>,
+        quality: RecommendationQuality,
+        nowMs: Long,
+        paused: Boolean = false,
+    ): DiscoveryMetricsReport {
+        if (paused) return DiscoveryMetricsReport()
+        val ordered = events.sortedBy { it.playedAtMs }
+        val totalPlays = ordered.size
+        val firstSessionId = ordered.firstOrNull { it.sessionId > 0L }?.sessionId
+        val firstSession = when {
+            firstSessionId != null -> ordered.filter { it.sessionId == firstSessionId }
+            ordered.isNotEmpty() -> {
+                val start = ordered.first().playedAtMs
+                ordered.filter { it.playedAtMs - start <= 60L * 60L * 1000L }
+            }
+            else -> emptyList()
+        }
+        val firstAccept = if (firstSession.isEmpty()) 0.0 else {
+            val savedKeys = memory.filter { it.saved }.mapTo(HashSet()) { it.recordingKey }
+            val accepted = firstSession.count {
+                it.outcome == ListenOutcome.Complete || it.outcome == ListenOutcome.Substantial ||
+                    DiscoveryVariant.recordingKey(it.track) in savedKeys
+            }
+            accepted.toDouble() / firstSession.size.toDouble()
+        }
+        val shortSkips = if (totalPlays == 0) 0.0 else {
+            ordered.count { it.outcome.isSkip && it.playTimeMs < 30_000L }.toDouble() / totalPlays.toDouble()
+        }
+        val impressions = quality.overall.impressions
+        val savesPer100 = if (impressions <= 0) 0.0 else (quality.overall.saves * 100.0) / impressions.toDouble()
+
+        val artistFirstPlay = HashMap<String, Long>()
+        val artistReplayed7d = HashSet<String>()
+        for (ev in ordered) {
+            if (ev.outcome.isSkip) continue
+            val artist = RecommendationEngine.primaryArtistKey(ev.track.artist.name)
+            if (artist.isEmpty()) continue
+            val first = artistFirstPlay[artist]
+            if (first == null) {
+                artistFirstPlay[artist] = ev.playedAtMs
+            } else if (ev.playedAtMs - first in 1L..SEVEN_DAYS_MS) {
+                artistReplayed7d += artist
+            }
+        }
+        val newArtistReplay7d = if (artistFirstPlay.isEmpty()) 0.0 else {
+            artistReplayed7d.size.toDouble() / artistFirstPlay.size.toDouble()
+        }
+
+        val recent30 = ordered.filter { !it.outcome.isSkip && it.playedAtMs in (nowMs - THIRTY_DAYS_MS)..nowMs }
+        val unique30 = recent30.map { DiscoveryVariant.recordingKey(it.track) }.toSet().size
+        val repetition30 = if (recent30.isEmpty()) 0.0 else {
+            (recent30.size - unique30).coerceAtLeast(0).toDouble() / recent30.size.toDouble()
+        }
+
+        val positives = ordered.filter { !it.outcome.isSkip }
+        val uniqueArtists = positives.map { RecommendationEngine.primaryArtistKey(it.track.artist.name) }
+            .filter(String::isNotEmpty).toSet().size
+        val diversity = if (positives.isEmpty()) 0.0 else uniqueArtists.toDouble() / positives.size.toDouble()
+
+        return DiscoveryMetricsReport(
+            firstSessionAcceptanceRate = firstAccept,
+            shortSkipRate30s = shortSkips,
+            savesPer100Recommendations = savesPer100,
+            newArtistReplay7dRate = newArtistReplay7d,
+            repetition30dRate = repetition30,
+            longTermArtistDiversity = diversity,
+            evaluatedPlays = totalPlays,
+            evaluatedImpressions = impressions,
+        )
+    }
+}

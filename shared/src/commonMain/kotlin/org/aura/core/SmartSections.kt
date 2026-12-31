@@ -106,6 +106,7 @@ object SmartSectionPlanner {
         maxPerArtist: Int = 2,
         quality: RecommendationQuality = RecommendationQuality(),
         relatedKeys: Set<String> = emptySet(),
+        memoryKeys: Set<String> = emptySet(),
     ): List<RecommendationCard> {
         val kind = request.kind
         val adventure = listening.adventure
@@ -140,6 +141,11 @@ object SmartSectionPlanner {
             .filter { it.hasPlaybackSource() && !snapshot.coolingDown(it) }
             .filter { if (request.localOnly) true else it.availability == Availability.Stream }
             .filter { !listening.isHidden(it) }
+            .filter { track ->
+                if (!listening.strictDiscoveryMode || memoryKeys.isEmpty() ||
+                    kind !in setOf(SmartSection.DiscoverWeekly, SmartSection.FreshReleases)
+                ) true else DiscoveryVariant.recordingKey(track) !in memoryKeys
+            }
             .filter { isHistorySection || !LOW_QUALITY_TAGS.containsMatchIn(it.title) }
             .filter { if (kind == SmartSection.BecauseYouPlayed && seedKey != null) DiscoveryRotation.recording(it) != seedKey else true }
             .filter { if (kind == SmartSection.ContinueTheVibe) DiscoveryRotation.recording(it) !in sessionKeys else true }

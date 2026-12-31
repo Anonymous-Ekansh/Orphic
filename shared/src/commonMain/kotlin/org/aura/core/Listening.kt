@@ -136,6 +136,7 @@ data class Listening(
     val autoplayEnabled: Boolean = true,
     val listenBrainzEnabled: Boolean = false,
     val pauseHistory: Boolean = false,
+    val strictDiscoveryMode: Boolean = false,
     // Missing on legacy profiles. Only a new store explicitly opts into first-run setup.
     val setupComplete: Boolean = true,
     val discoveryStyle: String? = null,

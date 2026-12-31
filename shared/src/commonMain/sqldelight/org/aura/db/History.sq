@@ -111,5 +111,10 @@ HAVING old_ms >= :minOldMs AND (0.2 * old_ms) > new_ms
 ORDER BY old_ms DESC
 LIMIT :limit;
 
+hasEventAt:
+SELECT 1 FROM play_event
+WHERE provider = :provider AND track_id = :trackId AND played_at_ms = :playedAtMs
+LIMIT 1;
+
 clearPlayEvents:
 DELETE FROM play_event;

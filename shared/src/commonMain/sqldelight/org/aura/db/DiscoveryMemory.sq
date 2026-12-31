@@ -1,0 +1,38 @@
+CREATE TABLE IF NOT EXISTS discovery_memory (
+    recording_key TEXT PRIMARY KEY NOT NULL,
+    base_key TEXT NOT NULL,
+    variant_kind TEXT NOT NULL DEFAULT 'original',
+    last_title TEXT NOT NULL,
+    last_artist TEXT NOT NULL,
+    plays INTEGER NOT NULL DEFAULT 0,
+    skips INTEGER NOT NULL DEFAULT 0,
+    impressions INTEGER NOT NULL DEFAULT 0,
+    saved INTEGER NOT NULL DEFAULT 0,
+    first_seen_ms INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL,
+    last_played_ms INTEGER NOT NULL DEFAULT 0,
+    last_skipped_ms INTEGER NOT NULL DEFAULT 0,
+    provider_ids TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_discovery_memory_base ON discovery_memory(base_key);
+
+findByKey:
+SELECT * FROM discovery_memory WHERE recording_key = ?;
+
+findByBase:
+SELECT * FROM discovery_memory WHERE base_key = ?;
+
+allEntries:
+SELECT * FROM discovery_memory ORDER BY last_seen_ms DESC;
+
+upsert:
+INSERT OR REPLACE INTO discovery_memory(
+    recording_key, base_key, variant_kind, last_title, last_artist,
+    plays, skips, impressions, saved,
+    first_seen_ms, last_seen_ms, last_played_ms, last_skipped_ms, provider_ids
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+clearAll:
+DELETE FROM discovery_memory;

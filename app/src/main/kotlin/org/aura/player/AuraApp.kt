@@ -111,6 +111,7 @@ class AuraApp : Application() {
             modules(module {
                 single { AuraDatabase(AndroidSqliteDriver(AuraDatabase.Schema, app, "aura.db")) }
                 single { HistoryStore(get()) }
+                single { DiscoveryMemoryStore(get()) }
                 single { LocalAudio(app, get()) }
                 single { OfflineDownloads(app, streamHttpClient, provider, spotifyProvider, get(), artworkLoader, diagnostics) }
                 single { http }

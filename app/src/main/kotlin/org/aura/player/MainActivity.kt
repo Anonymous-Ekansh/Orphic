@@ -94,6 +94,12 @@ class MainActivity : ComponentActivity() {
             val logExporter = rememberLauncherForActivityResult(CreateDocument("text/plain")) { uri ->
                 if (uri != null) model.exportDiagnostics(uri)
             }
+            val historyImporter = rememberLauncherForActivityResult(OpenDocument()) { uri ->
+                if (uri != null) model.importHistory(uri)
+            }
+            val metricsExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
+                if (uri != null) model.exportDiscoveryMetrics(uri)
+            }
             val notificationPrompt = rememberLauncherForActivityResult(RequestPermission()) { _ ->
                 model.refreshPermissions()
             }
@@ -251,6 +257,8 @@ class MainActivity : ComponentActivity() {
                 onConfirmBackup = { pending?.let { model.confirmRestoreBackup(it, listening) } },
                 onDismissBackup = model::dismissRestoreBackup,
                 exportDiagnostics = { logExporter.launch("orphic-diagnostics.txt") },
+                importHistory = { historyImporter.launch(arrayOf("application/json", "text/csv", "text/*", "application/octet-stream")) },
+                exportDiscoveryMetrics = { metricsExporter.launch("orphic-discovery-metrics.json") },
                 clearLyricsCache = model::clearLyricsCache,
                 shareText = { text ->
                     val intent = Intent(Intent.ACTION_SEND).apply {
@@ -457,6 +465,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     private val spotify by inject<SpotifyProvider>()
     private val homeCache by inject<HomeFeedCache>()
     private val historyStore by inject<HistoryStore>()
+    private val discoveryMemory by inject<DiscoveryMemoryStore>()
     private val recommendationStore by inject<RecommendationTasteStore>()
     private val forYouCache by inject<ForYouCache>()
     private val authStore by inject<AuthStore>()
@@ -948,6 +957,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         updateSession(null)
         viewModelScope.launch(Dispatchers.IO) {
             historyStore.clear()
+            discoveryMemory.clear()
             forYouCache.clear()
             recWrites.withLock {
                 recommendationQuality.value = recommendationStore.clear().quality
@@ -1503,6 +1513,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             recWrites.withLock {
                 if (generation != rotationGeneration || listening.value.pauseHistory) return@withLock
                 withContext(Dispatchers.IO) {
+                    if (!queued) runCatching { discoveryMemory.recordImpressions(tracks, now) }
                     recommendationStore.update { state ->
                         state.copy(rotation = state.rotation.remember(tracks, now, queued))
                     }
@@ -1829,6 +1840,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             feed.notice?.let { if (notice == null) notice = it }
             feed.tracks.forEach { candidates.putIfAbsent("${it.provider}:${it.id}", it) }
         }
+        val memoryKeys = if (listeningNow.strictDiscoveryMode) {
+            withContext(Dispatchers.IO) { runCatching { discoveryMemory.familiarRecordingKeys() }.getOrDefault(emptySet()) }
+        } else emptySet()
         val ranked = SmartSectionPlanner.rank(
             request = request,
             candidates = candidates.values.toList(),
@@ -1840,6 +1854,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             limit = 16, // Four reserves for cross-shelf deduplication.
             quality = quality,
             relatedKeys = relatedKeys,
+            memoryKeys = memoryKeys,
         )
         return result(ranked, if (ranked.isEmpty()) notice else null)
     }
@@ -3043,9 +3058,17 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (updated.adventure != previous.adventure ||
             updated.preferredLanguages != previous.preferredLanguages ||
             updated.preferredGenres != previous.preferredGenres ||
-            updated.pauseHistory != previous.pauseHistory
+            updated.pauseHistory != previous.pauseHistory ||
+            updated.strictDiscoveryMode != previous.strictDiscoveryMode
         ) {
             if (forYouSections.value.isNotEmpty() || updated.pauseHistory) refreshForYou()
+        }
+        if (!updated.pauseHistory && updated.favourites != previous.favourites) {
+            val added = updated.favourites.filter { f -> previous.favourites.none { it.sameAs(f) } }
+            if (added.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                viewModelScope.launch(Dispatchers.IO) { runCatching { discoveryMemory.recordSaved(added, now) } }
+            }
         }
         if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
         if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
@@ -3179,6 +3202,64 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
+    fun importHistory(uri: Uri) {
+        if (listening.value.pauseHistory) {
+            message.value = "Turn off Pause history before importing listening history."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val app = getApplication<AuraApp>()
+                val bytes = app.contentResolver.openInputStream(uri)?.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > HistoryImport.MAX_IMPORT_BYTES) error("File exceeds 20 MB import limit.")
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                } ?: error("Unable to open history file.")
+                val parsed = HistoryImport.parse(bytes.toString(Charsets.UTF_8), uri.lastPathSegment.orEmpty()).getOrThrow()
+                val inserted = historyStore.importRecords(parsed.records)
+                for (rec in parsed.records) discoveryMemory.recordPlay(rec.track, rec.playedAtMs, rec.outcome)
+                parsed.format.label to inserted
+            }
+            result.onSuccess { (label, inserted) ->
+                invalidateTaste()
+                refreshStats()
+                refreshForYou()
+                message.value = "Imported $inserted plays from $label."
+            }.onFailure { err ->
+                message.value = err.message ?: "Couldn’t import listening history."
+            }
+        }
+    }
+
+    fun exportDiscoveryMetrics(uri: Uri) {
+        if (listening.value.pauseHistory) {
+            message.value = "Pause history is on — discovery metrics aren’t collected."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val app = getApplication<AuraApp>()
+                val now = System.currentTimeMillis()
+                val events = historyStore.recentEvents(2_000L)
+                val memory = discoveryMemory.all()
+                val quality = recommendationStore.load().quality
+                val report = DiscoveryMetrics.compute(events, memory, quality, now, paused = false)
+                app.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(report.exportJson().toByteArray(Charsets.UTF_8))
+                } ?: error("Unable to open metrics destination")
+            }
+            message.value = if (result.isSuccess) "Discovery metrics exported." else "Couldn’t export discovery metrics."
+        }
+    }
+
     init {
         checkUpdates(automatic = true)
         viewModelScope.launch {
@@ -3272,7 +3353,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     when (action) {
                         is PlayAction.MarkHeard -> change { it.heard(action.track) }
                         is PlayAction.InsertEvent -> {
-                            withContext(Dispatchers.IO) { historyStore.recordEvent(action.record) }
+                            withContext(Dispatchers.IO) {
+                                historyStore.recordEvent(action.record)
+                                val isPending = action.record.outcome.isSkip &&
+                                    action.record.playTimeMs >= PlayTracker.ENGAGED_THRESHOLD_MS &&
+                                    action.record.track.sameAs(track)
+                                if (!isPending) runCatching {
+                                    discoveryMemory.recordPlay(action.record.track, action.record.playedAtMs, action.record.outcome)
+                                }
+                            }
                             if (listening.value.pauseHistory) break
                             val event = action.record
                             val pending = event.outcome.isSkip && event.playTimeMs >= PlayTracker.ENGAGED_THRESHOLD_MS &&
@@ -3305,6 +3394,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                     outcome = action.outcome,
                                     isReplay = action.isReplay,
                                 )
+                                runCatching { discoveryMemory.recordPlay(action.track, action.playedAtMs, action.outcome) }
                             }
                             if (listening.value.pauseHistory) break
                             if (pendingPlay?.playedAtMs == action.playedAtMs) pendingPlay = null

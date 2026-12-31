@@ -68,6 +68,8 @@ internal class Actions(
     val chooseTranslation: (String?, TranslationOptions, String) -> Unit = { _, _, _ -> },
     val showTranslation: (Boolean) -> Unit = {},
     val startSideB: (Track) -> Unit = {},
+    val importHistory: () -> Unit = {},
+    val exportDiscoveryMetrics: () -> Unit = {},
     val options: (Track, Pair<Playlist, Int>?) -> Unit,
 )
 
@@ -128,6 +130,8 @@ fun Orphic(
     onConfirmBackup: () -> Unit = {},
     onDismissBackup: () -> Unit = {},
     exportDiagnostics: () -> Unit = {},
+    importHistory: () -> Unit = {},
+    exportDiscoveryMetrics: () -> Unit = {},
     clearLyricsCache: () -> Unit = {},
     shareText: (String) -> Unit = {},
     shareLyricCard: (Track, String) -> Unit = { track, line ->
@@ -248,13 +252,14 @@ fun Orphic(
     val focus = LocalFocusManager.current
     val ime = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val actions = remember(
-        listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics,
+        listening, engine, sleepTimer, openSystemEq, exportBackup, importBackup, exportDiagnostics, importHistory, exportDiscoveryMetrics,
         clearLyricsCache, shareText, shareLyricCard, downloadStates, playlistDownloads, onDownloadTrack,
         onDownloadPlaylist, onDownloadCollection, onCancelPlaylistDownload, onRemoveDownload, defaultLyricsLanguage, translationOptions, chooseTranslation, showTranslation,
     ) {
         Actions(
             listening, change, engine, sleepTimer, setSleepTimer,
             openSystemEq, exportBackup, importBackup, exportDiagnostics, clearLyricsCache, shareText, shareLyricCard,
+            importHistory = importHistory, exportDiscoveryMetrics = exportDiscoveryMetrics,
             downloadState = { track ->
                 downloadStates[downloadKey(track)] ?: if (isTrackDownloaded(track)) DownloadState.Completed else DownloadState.Idle
             },

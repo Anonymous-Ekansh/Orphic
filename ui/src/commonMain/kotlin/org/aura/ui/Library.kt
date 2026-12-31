@@ -1823,6 +1823,14 @@ private class QueuePreview(tracks: List<Track>) {
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(pauseHistory = v) } },
                     )
+                    SettingsSwitchRow(
+                        icon = Glyph.Spark,
+                        title = "Strict discovery mode",
+                        subtitle = "Hide previously heard tracks and alternate uploads from Discover Weekly and Fresh Releases.",
+                        checked = s.strictDiscoveryMode,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(strictDiscoveryMode = v) } },
+                    )
                     val hiddenTracks = s.hiddenTrackKeys.size
                     val hiddenArtists = s.hiddenArtists.size
                     val hasHidden = hiddenTracks > 0 || hiddenArtists > 0
@@ -1868,6 +1876,20 @@ private class QueuePreview(tracks: List<Track>) {
                         subtitle = "Load a previously exported Orphic JSON file.",
                         pos = SegmentPos.Middle,
                         onClick = a.importBackup,
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.Add,
+                        title = "Import listening history",
+                        subtitle = "Spotify Extended, YouTube Takeout, Last.fm or ListenBrainz.",
+                        pos = SegmentPos.Middle,
+                        onClick = a.importHistory,
+                    )
+                    SettingsValueRow(
+                        icon = Glyph.CardView,
+                        title = "Export discovery metrics",
+                        subtitle = "Local evaluation summary JSON (respects Pause history).",
+                        pos = SegmentPos.Middle,
+                        onClick = a.exportDiscoveryMetrics,
                     )
                     SettingsValueRow(
                         icon = Glyph.CardView,

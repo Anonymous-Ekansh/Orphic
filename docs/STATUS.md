@@ -11,6 +11,8 @@ Only exact provider IDs can use completed downloads. Provider playback and disk 
 
 Live video metadata checks use a duration-compatible official recording. A separate regression rejects an unlinked 18-second edit even with identical title and artist.
 
+- **Discovery 2.0 (Phase 2):** Added non-destructive `aura.db` v4 migration (`discovery_memory`) tracking lifetime plays, skips, impressions, saves, alternate upload IDs and distinct version kinds (`original`/`remix`/`live`/`acoustic`/`instrumental`/`demo`/`extended`). Added `Strict discovery mode` (hiding previously heard recordings and alternate uploads from Discover Weekly and Fresh Releases), `DeepCuts` helper for unplayed album cuts from loved artists, local listening-history imports (Spotify Extended, YouTube Music Takeout, Last.fm JSON/CSV, ListenBrainz JSON/JSONL, deduplicated in one transaction), temporary session mood-shift detection in `SessionContext`, and internal exportable `DiscoveryMetrics` JSON (respecting Pause history, with no UI stats box re-added).
+
 The release targets for startup time, playback success, crash rate and background requests still require device testing.
 
 On Android 14 or later a matching USB mixer preference is requested only with flat processing and a compatible output format. This does not certify end-to-end fidelity. Sound settings follow the Android output. Profiles remain local to the installation and are separate from library backups.
