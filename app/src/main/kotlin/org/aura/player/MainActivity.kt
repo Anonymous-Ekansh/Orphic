@@ -575,6 +575,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun clearDownloadError(key: String) = downloader.clearFailed(key)
 
     private fun checkDownloadBudget(): Boolean {
+        if (clearingDownloads) {
+            message.value = "Wait for download cleanup to finish."
+            return false
+        }
         val reason = downloader.blockedReason() ?: return true
         message.value = reason
         return false
@@ -667,7 +671,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
-    fun downloadPlaylist(playlist: Playlist) = downloadBatch(playlist.name) { playlist }
+    fun downloadPlaylist(playlist: Playlist) = downloadBatch(playlist.name, confirmed = playlist) { playlist }
 
     fun downloadCollection(collection: MusicCollection) {
         val provider = catalogue.providers.firstOrNull { it.name == collection.provider }
@@ -687,12 +691,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     // Keep one transfer per playlist and serialize batches so overlapping mixes reuse completed files.
     private val playlistTransfer = Mutex()
-    private fun downloadBatch(title: String, saveList: Boolean = false, load: suspend () -> Playlist) {
+    private fun downloadBatch(
+        title: String, saveList: Boolean = false, confirmed: Playlist? = null, load: suspend () -> Playlist,
+    ) {
         if (!checkDownloadBudget()) return
         var key = title
         var index = 1
         while (playlistDownloadJobs.containsKey(key)) key = "$title (${++index})"
-        var snapshot: Playlist? = null
+        // Stopping a restored batch must also remove its snapshot while it waits for a transfer slot.
+        var snapshot: Playlist? = confirmed
         var finished = false
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             playlistDownloads.update { it + (key to PlaylistDownloadProgress(total = 0)) }
@@ -794,6 +801,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 }
                 playlistDownloadJobs.remove(key)
                 playlistDownloads.update { it - key }
+                if (playlistDownloadJobs.isEmpty() && resumeWhenIdle) {
+                    resumeWhenIdle = false
+                    resumeBatches()
+                }
             }
         }
         playlistDownloadJobs[key] = job
@@ -823,12 +834,21 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         watchingTransfers = false
     }
 
+    private var resumeWhenIdle = false
+    private var pendingScan: Job? = null
+    private var clearingDownloads = false
+
     private fun resumeBatches() {
-        if (!foreground || listening.value.offlineMode || playlistDownloadJobs.isNotEmpty()) return
-        viewModelScope.launch {
+        if (!foreground || listening.value.offlineMode || clearingDownloads) return
+        if (playlistDownloadJobs.isNotEmpty()) {
+            resumeWhenIdle = true
+            return
+        }
+        if (pendingScan?.isActive == true) return
+        pendingScan = viewModelScope.launch {
             val pending = withContext(Dispatchers.IO) { transfers.pending() }
-            if (foreground && playlistDownloadJobs.isEmpty() && downloader.blockedReason() == null)
-                pending.forEach { downloadPlaylist(it) }
+            if (!foreground || clearingDownloads || downloader.blockedReason() != null) return@launch
+            if (playlistDownloadJobs.isEmpty()) pending.forEach(::downloadPlaylist) else resumeWhenIdle = true
         }
     }
 
@@ -842,15 +862,23 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun clearDownloads() {
+        if (clearingDownloads) return
+        clearingDownloads = true
+        resumeWhenIdle = false
         viewModelScope.launch {
-            val batches = playlistDownloadJobs.values.toList()
-            batches.forEach { it.cancel() }
-            batches.joinAll()
-            withContext(Dispatchers.IO) { transfers.clear() }
-            val removed = downloader.clearAll()
-            refresh()
-            refreshDownloadsLabel()
-            message.value = if (removed > 0) "Cleared $removed offline download(s)." else "No offline downloads to clear."
+            try {
+                pendingScan?.cancelAndJoin()
+                val batches = playlistDownloadJobs.values.toList()
+                batches.forEach { it.cancel() }
+                batches.joinAll()
+                withContext(Dispatchers.IO) { transfers.clear() }
+                val removed = downloader.clearAll()
+                refresh()
+                refreshDownloadsLabel()
+                message.value = if (removed > 0) "Cleared $removed offline download(s)." else "No offline downloads to clear."
+            } finally {
+                clearingDownloads = false
+            }
         }
     }
 
