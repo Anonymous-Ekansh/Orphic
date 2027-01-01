@@ -268,22 +268,34 @@ class PlaybackTest {
             check(requests.get() == before + 5)
             main { engine.toggle() }
 
-            // Exercise actual dual-decoder handoff on synthetic content. A normal
-            // single-player transition would keep the original audio session.
+            // Verify the device's actual policy. Battery Saver requires the same decoder,
+            // while a normal crossfade must transfer to a second audio session.
+            val saver = requireNotNull(app.getSystemService(android.os.PowerManager::class.java)).isPowerSaveMode
             val previousSound = model.sound.state.value.profile
             try {
                 main {
                     model.sound.update(previousSound.withPreset(EqPreset.Bass).copy(fadeSeconds = 3, mono = true))
                     engine.play(Playlist("Fade", tracks), tracks.first())
                 }
-                await("first decoder") { state.value.run { playing && index == 0 && seekable && elapsed > 500 } }
+                await("first decoder") {
+                    state.value.run { playing && index == 0 && seekable && elapsed > 500 && signal.audioSessionId > 0 }
+                }
                 val session = state.value.signal.audioSessionId
                 main { engine.seek(7000) }
-                await("crossfade handoff") {
-                    state.value.run { playing && index == 1 && elapsed > 300 && signal.audioSessionId != session }
+                if (saver) {
+                    await("single-session transition under Battery Saver") {
+                        state.value.run { playing && index == 1 && elapsed > 300 && signal.audioSessionId == session }
+                    }
+                } else {
+                    await("crossfade handoff") {
+                        state.value.run {
+                            playing && index == 1 && elapsed > 300 && signal.audioSessionId > 0 &&
+                                signal.audioSessionId != session
+                        }
+                    }
                 }
                 main { engine.toggle() }
-                await("pause during fade") { !state.value.playing }
+                await("pause after transition") { !state.value.playing }
             } finally {
                 main { model.sound.update(previousSound) }
             }
