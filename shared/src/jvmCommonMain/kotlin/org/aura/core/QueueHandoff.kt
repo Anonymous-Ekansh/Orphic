@@ -21,7 +21,11 @@ class QueueHandoff private constructor(
         private val video = Regex("[a-zA-Z0-9_-]{11}")
         private val spotify = Regex("[a-zA-Z0-9]{22}")
 
+        private fun positionLimit(track: Track): Long =
+            if (track.durationMs > 0) track.durationMs - 1 else 86_400_000L
+
         private fun clean(t: Track): Track? {
+            if (!t.hasPlaybackSource() || t.availability == Availability.Local) return null
             if (!when (t.provider) {
                     "YouTube" -> video.matches(t.id)
                     "Spotify" -> spotify.matches(t.id) && t.durationMs > 0
@@ -39,14 +43,14 @@ class QueueHandoff private constructor(
             val entries = state.queue.mapNotNull(::clean)
             require(entries.size <= 10_000) { "Transfer up to 10,000 songs at once." }
             return QueueHandoff(FORMAT, entries, state.queue.take(state.index).count { clean(it) != null },
-                state.elapsed.coerceIn(0L, 86_400_000L))
+                state.elapsed.coerceIn(0L, positionLimit(state.queue[state.index])))
         }
 
         fun decode(raw: String): QueueHandoff {
             require(raw.encodeToByteArray().size <= MAX_BYTES)
             val value = Json.decodeFromString(serializer(), raw)
             require(value.format == FORMAT && value.tracks.size in 1..10_000 && value.index in value.tracks.indices)
-            require(value.elapsed in 0..86_400_000L && value.tracks.all { clean(it) == it })
+            require(value.elapsed in 0L..positionLimit(value.tracks[value.index]) && value.tracks.all { clean(it) == it })
             return value
         }
     }

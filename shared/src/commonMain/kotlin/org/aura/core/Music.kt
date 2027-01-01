@@ -82,7 +82,7 @@ fun List<Track>.page(query: String, offset: Int, limit: Int = 24): Page {
 data class PlayQueue(val items: List<Track>, val startIndex: Int)
 
 fun Track.isPlayableWith(providers: Map<String, MusicProvider>): Boolean =
-    (availability != Availability.MetadataOnly || provider == "Spotify") &&
+    hasPlaybackSource() &&
         Capability.Playback in (providers[provider]?.capabilities ?: emptySet())
 
 /** Queue building never resolves streams. Resolution happens on demand for the exact track. */

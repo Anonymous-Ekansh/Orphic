@@ -1030,7 +1030,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     while (true) {
                         val n = input.read(part)
                         if (n < 0) break
-                        require(out.size() + n <= QueueHandoff.MAX_BYTES)
+                        require(n > 0 && out.size() + n <= QueueHandoff.MAX_BYTES)
                         out.write(part, 0, n)
                     }
                     out.toByteArray().decodeToString(throwOnInvalidSequence = true)
@@ -1045,8 +1045,13 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         transfer.value = null
         viewModelScope.launch {
             val offline = listening.value.offlineMode
+            val generation = engine.state.value.queueGeneration
             if (offline && !withContext(Dispatchers.IO) { data.tracks.all(::readableOffline) }) {
                 message.value = "Some songs need a connection. Playback unchanged."
+                return@launch
+            }
+            if (listening.value.offlineMode != offline || generation != engine.state.value.queueGeneration) {
+                message.value = "Playback changed. Import the queue again to replace it."
                 return@launch
             }
             engine.playQueue(Playlist("Transferred queue", data.tracks), data.tracks[data.index], data.index,
@@ -1060,12 +1065,18 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             message.value = "Turn off offline mode to host a remote."
             return
         }
-        val session = ListeningRemote(applicationState)
+        if (!foreground) return
+        val session = runCatching { ListeningRemote(applicationState) }.getOrElse {
+            message.value = "Wi-Fi controls aren’t available on this device."
+            return
+        }
         remote = session
         remoteJob = viewModelScope.launch {
             try {
+                val pairing = withContext(Dispatchers.IO) { session.open() }
+                if (remote !== session || !foreground || listening.value.offlineMode) return@launch
+                remoteInfo.value = pairing
                 withContext(Dispatchers.IO) {
-                    remoteInfo.value = session.open()
                     session.serve { command ->
                         viewModelScope.launch control@{
                             if (session !== remote || !foreground || listening.value.offlineMode) return@control
@@ -1083,8 +1094,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             } catch (_: Exception) {
                 if (session === remote) message.value = "Connect to private Wi-Fi and try again."
             } finally {
-                session.close()
-                if (session === remote) stopRemote()
+                if (session === remote) stopRemote() else runCatching { session.close() }
             }
         }
     }
@@ -1103,7 +1113,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun respond(track: Track?) {
-        if (track != null && suggestionMatches.value?.contains(track) == true) {
+        if (track != null && remote != null && foreground && !listening.value.offlineMode &&
+            suggestionMatches.value?.contains(track) == true) {
             if (engine.state.value.queueMode == QueueMode.Offline) message.value = "End the offline queue to add online requests."
             else engine.append(track)
         }
@@ -1113,8 +1124,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     private fun stopRemote() {
-        remote?.close()
+        val previous = remote
         remote = null
+        runCatching { previous?.close() }
         remoteJob?.cancel()
         remoteInfo.value = null
         respond(null)
