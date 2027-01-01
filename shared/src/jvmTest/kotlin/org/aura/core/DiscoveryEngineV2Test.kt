@@ -196,6 +196,9 @@ not-json-line"""
         assertEquals(2, memory.familiarRecordingKeys().size)
         assertEquals(1L, memory.entry(spRes.records[1].track)?.skips)
 
+        val oldHistory = HistoryStore(freshDb())
+        oldHistory.importRecords(spRes.records.map { it.copy(track = it.track.copy(provider = "Spotify")) })
+        assertTrue(oldHistory.importRecords(spRes.records).isEmpty())
         val upgradeDb = freshDb()
         val upgradeHistory = HistoryStore(upgradeDb)
         upgradeHistory.importRecords(listOf(spRes.records.first()))
