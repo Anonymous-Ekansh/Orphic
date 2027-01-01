@@ -58,6 +58,8 @@ data class SoundProfile(
     val vocalReduction: Boolean = false,
     val vocalReductionPercent: Int = 80,
 ) {
+    val vocalReductionActive: Boolean get() = vocalReduction && !mono && vocalReductionPercent > 0
+
     val effectiveTransitionMode: TransitionMode
         get() = if (transitionMode == TransitionMode.Gapless && fadeSeconds > 0) TransitionMode.Crossfade else transitionMode
 

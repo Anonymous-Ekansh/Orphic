@@ -344,6 +344,7 @@ class OfflineDownloads(
                                         currentCoroutineContext().ensureActive()
                                         val read = input.read(buf)
                                         if (read < 0) break
+                                        if (chunkRead + read > rangeEnd - offset + 1L) throw IOException("Oversized audio range")
                                         checkBytes(raf.filePointer + read)
                                         raf.write(buf, 0, read)
                                         chunkRead += read
@@ -380,7 +381,8 @@ class OfflineDownloads(
                                 offset = readTotal
                                 true
                             }
-                            416 -> throw IOException("Incomplete offline transfer")
+                            401, 403, 404, 410, 451 -> error("This recording is unavailable for download.")
+                            416 -> error("Incomplete offline transfer")
                             else -> throw IOException("Download failed (HTTP ${res.code}).")
                         }
                     }
