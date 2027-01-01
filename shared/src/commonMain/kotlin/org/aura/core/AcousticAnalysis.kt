@@ -29,6 +29,9 @@ data class AcousticProfile(
     val outroMeasured: Boolean = false,
     val durationMs: Long = 0L,
     val analyzedAtMs: Long = 0L,
+    val beatOffsetMs: Long? = null,
+    val endBeatOffsetMs: Long? = null,
+    val endBpm: Double? = null,
 ) {
     val hasVerifiedBpm: Boolean get() = bpm in 50.0..210.0 && beatConfidence >= 0.30
     val hasVerifiedKey: Boolean get() = camelotNumber in 1..12 && keyConfidence >= 0.40
@@ -116,9 +119,9 @@ object AcousticAnalyzer {
         val introFrames = rms.indexOfFirst { it >= thresh }.takeIf { it >= 0 } ?: 0
         val lastActive = rms.indexOfLast { it >= thresh }.takeIf { it >= 0 } ?: (frameCount - 1)
         val outroFrames = (frameCount - 1 - lastActive).coerceAtLeast(0)
-        val frameMs = (hop * 1000L) / sampleRateHz
-        val introMs = introFrames * frameMs
-        val outroMs = outroFrames * frameMs
+        val frameMs = (hop * 1000.0) / sampleRateHz
+        val introMs = (introFrames * frameMs).toLong()
+        val outroMs = (outroFrames * frameMs).toLong()
 
         // Onset-strength envelope for BPM estimation (60..190 BPM).
         val onset = DoubleArray(frameCount - 1) { i -> max(0.0, rms[i + 1] - rms[i]) }
@@ -165,10 +168,19 @@ object AcousticAnalyzer {
         val (camelot, major, keyConf) = estimateKey(chroma)
 
         val analyzedDurationMs = samples.size * 1000L / sampleRateHz
-        val outroMeasured = fullDurationMs <= 0L || analyzedDurationMs >= fullDurationMs - 2_000L
+        val outroMeasured = fullDurationMs > 0 && abs(analyzedDurationMs - fullDurationMs) <= 500L
+        val beatOffset = if (bestLag > 0 && beatConfidence >= 0.55 && onset.size >= bestLag * 6) {
+            val phases = DoubleArray(bestLag)
+            for (i in onset.indices) phases[(i + 1) % bestLag] += onset[i]
+            val strongest = phases.indices.maxByOrNull { phases[it] } ?: 0
+            if (phases[strongest] >= phases.average() * 1.8) (strongest * frameMs).toLong() else null
+        } else null
 
         return AcousticProfile(
             bpm = bpm,
+            beatOffsetMs = beatOffset,
+            endBeatOffsetMs = if (outroMeasured) beatOffset else null,
+            endBpm = if (outroMeasured) bpm else null,
             beatConfidence = beatConfidence,
             camelotNumber = camelot,
             camelotMajor = major,
@@ -223,7 +235,18 @@ object AcousticAnalyzer {
         val safeOutro = if (a.outroMeasured) a.outroMs.coerceAtLeast(2_000L) else 3_500L
         val naturalWindow = min(safeOutro, b.introMs.coerceAtLeast(2_000L))
         val overlap = (naturalWindow - vocalPenalty).coerceIn(1_500L, 8_000L)
-        return AcousticTransition(normalized, bpmOk, keyOk, loudDelta, overlap)
+        // Align the incoming onset to a measured outgoing beat. Do not guess a phase from BPM alone.
+        val endPhase = a.endBeatOffsetMs
+        val startPhase = b.beatOffsetMs
+        val tempo = a.endBpm
+        val aligned = if (a.outroMeasured && tempo != null && tempo in 60.0..190.0 &&
+            abs(tempo - b.bpm) <= 1.5 && endPhase != null && startPhase != null) {
+            val period = 60_000.0 / tempo
+            val phase = a.durationMs + startPhase - endPhase
+            val beats = kotlin.math.round((phase - overlap) / period)
+            (phase - beats * period).toLong().takeIf { it in 1_500L..8_000L }
+        } else null
+        return AcousticTransition(normalized, bpmOk, keyOk, loudDelta, aligned ?: overlap)
     }
 
     fun camelotDistance(numA: Int, majorA: Boolean, numB: Int, majorB: Boolean): Int {

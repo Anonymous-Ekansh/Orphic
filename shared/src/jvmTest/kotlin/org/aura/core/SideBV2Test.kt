@@ -38,6 +38,18 @@ class SideBV2Test {
         assertEquals(1, AcousticAnalyzer.camelotDistance(12, true, 1, true))
     }
 
+    @Test fun durationUsesActualShortTracksRatherThanAThreeMinuteAverage() {
+        val tracks = (0..20).map { song("t$it", "Artist $it", "Track $it", durationMs = 90_000L) }
+        val plan = assertIs<SideBOutcome.Ready>(SideBPlanner.plan(
+            tracks.first(), tracks.last(), tracks.drop(1).dropLast(1), Listening(),
+            options = SideBOptions(duration = SideBDuration.M15),
+        )).plan
+        assertEquals(900_000L, plan.totalDurationMs)
+        val a = AcousticProfile(durationMs = 10_000, endBeatOffsetMs = 100, endBpm = 120.0, outroMeasured = true)
+        val b = AcousticProfile(bpm = 120.0, beatOffsetMs = 0)
+        assertEquals(1900L, AcousticAnalyzer.transition(a, b).recommendedOverlapMs)
+    }
+
     @Test fun optionsFilterOfflineOnlyFollowEnergyCurveAndAvoidFakeAcousticClaims() {
         val opener = song("op", "Start", "Opening", durationMs = 200_000L)
         val closer = song("cl", "End", "Closing", durationMs = 200_000L)

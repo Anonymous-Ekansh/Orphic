@@ -93,7 +93,7 @@ internal class Crossfade(
         )
         if (plannedOverlapMs <= 0L) return
         val speed = from.playbackParameters.speed.toDouble()
-        val windowMs = min(plannedOverlapMs, (from.duration / (2 * speed)).toLong())
+        val windowMs = min(if (mode == TransitionMode.SmartMix) (plannedOverlapMs / speed).toLong() else plannedOverlapMs, (from.duration / (2 * speed)).toLong())
         fun remaining() = ((from.duration - from.currentPosition) / speed).toLong()
         task = scope.launch {
             // Avoid the second decoder and network request until close to the boundary.

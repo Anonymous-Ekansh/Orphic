@@ -233,29 +233,43 @@ object SideBPlanner {
         acoustic: Map<String, AcousticProfile> = emptyMap(),
         isOfflineAvailable: (Track) -> Boolean = { true },
     ): SideBOutcome {
-        val effectiveTarget = options.targetTrackCount(targetSize)
+        val goal = options.duration?.minutes?.times(60_000L)
         val context = prepare(
             opener, closer, candidates, listening, snapshot, nowMs,
-            artistGenres, graphEdges, similarArtistEdges, effectiveTarget,
+            artistGenres, graphEdges, similarArtistEdges, targetSize,
             options, acoustic, isOfflineAvailable,
         ) ?: return rejectReason(opener, closer)
         if (context.error != null) return SideBOutcome.Rejected(context.error)
 
-        val steps = (context.target - 2).coerceAtLeast(0)
+        // Estimate only from the bounded, playable pool. Online or excluded tracks must
+        // not determine the search depth of a downloaded-only mix.
+        val lengths = if (goal == null) emptyList() else context.pool.map { it.durationMs }.filter { it > 0 }.sorted()
+        val typical = lengths.getOrNull(lengths.size / 2)?.coerceIn(60_000L, 600_000L) ?: 210_000L
+        fun length(t: Track) = t.durationMs.takeIf { it > 0 } ?: typical
+        val ends = length(opener) + length(closer)
+        val steps = when {
+            goal == null -> context.target - 2
+            goal <= ends -> 0
+            else -> ((goal - ends + typical / 2) / typical).coerceIn(1L, 58L).toInt()
+        }
         if (steps == 0 || context.pool.isEmpty()) {
-            return SideBOutcome.Ready(context.finish(emptyList(), 0.0, usedOnlineEnrichment))
+            return SideBOutcome.Ready(context.finish(emptyList(), 0.0, usedOnlineEnrichment, plannedCount = steps + 2))
         }
 
         data class Beam(
             val path: List<Int>,
             val usedArtists: Map<String, Int>,
             val score: Double,
+            val elapsed: Long = ends,
         )
 
         var beams = listOf(Beam(emptyList(), mapOf(context.openerArtist to 1), 0.0))
         var bestComplete: Beam = Beam(emptyList(), mapOf(context.openerArtist to 1), context.pairEdge(context.opener, context.closer))
 
-        for (step in 0 until steps) {
+        var nearest = bestComplete
+        var distance = kotlin.math.abs((goal ?: ends) - ends)
+        val searchSteps = if (goal == null) steps else (steps + 5).coerceAtMost(58)
+        for (step in 0 until searchSteps) {
             val progress = (step + 1.0) / (steps + 1.0)
             val expanded = ArrayList<Beam>(beams.size * minOf(context.pool.size, 24))
             for (beam in beams) {
@@ -265,10 +279,23 @@ object SideBPlanner {
                     if (i in usedSet) continue
                     val next = context.pool[i]
                     val nextArtist = context.artistOf(next)
-                    val gain = context.stepScore(lastTrack, next, progress, beam.usedArtists, nextArtist)
+                    val elapsed = beam.elapsed + length(next)
+                    val position = if (goal == null) progress else
+                        ((elapsed - length(closer)).toDouble() / goal).coerceIn(0.0, 1.0)
+                    val gain = context.stepScore(lastTrack, next, position, beam.usedArtists, nextArtist)
                     val updatedArtists = beam.usedArtists.toMutableMap()
                     if (nextArtist.isNotEmpty()) updatedArtists[nextArtist] = (updatedArtists[nextArtist] ?: 0) + 1
-                    expanded += Beam(beam.path + i, updatedArtists, beam.score + gain)
+                    val nextBeam = Beam(beam.path + i, updatedArtists, beam.score + gain, elapsed)
+                    if (goal != null) {
+                        val delta = kotlin.math.abs(goal - elapsed)
+                        val score = nextBeam.score + context.closingBridgeBonus(next, updatedArtists, context.closerArtist)
+                        if (delta < distance || (delta == distance && score > nearest.score)) {
+                            distance = delta
+                            nearest = nextBeam.copy(score = score)
+                        }
+                        if (elapsed >= goal) continue
+                    }
+                    expanded += nextBeam
                 }
             }
             if (expanded.isEmpty()) break
@@ -299,7 +326,7 @@ object SideBPlanner {
         }
 
         // Choose the highest-scoring beam of maximum achieved length (preferring targetSize).
-        val chosen = beams.maxByOrNull { b ->
+        val chosen = if (goal != null) nearest else beams.maxByOrNull { b ->
             val tail = context.pool[b.path.last()]
             b.score + context.closingBridgeBonus(tail, b.usedArtists, context.closerArtist)
         }?.let { b ->
@@ -308,7 +335,7 @@ object SideBPlanner {
         } ?: bestComplete
 
         val intermediates = chosen.path.map { context.pool[it] }
-        return SideBOutcome.Ready(context.finish(intermediates, chosen.score, usedOnlineEnrichment))
+        return SideBOutcome.Ready(context.finish(intermediates, chosen.score, usedOnlineEnrichment, plannedCount = steps + 2))
     }
 
     /** Simple single-step greedy baseline used in tests to compare against bounded beam search. */
@@ -776,6 +803,7 @@ object SideBPlanner {
             pathScore: Double,
             usedOnlineEnrichment: Boolean,
             listening: Listening? = null,
+            plannedCount: Int = target,
         ): SideBPlan {
             val tracks = listOf(opener) + intermediates + listOf(closer)
             val (durationMs, unknownDuration) = SideBPlan.computeDuration(tracks)
@@ -799,7 +827,7 @@ object SideBPlanner {
                     SideBConnection.Partial to "No intermediate tracks were available, so only your two chosen songs are included."
                 sharedEdges == 0 ->
                     SideBConnection.Weak to "No strong metadata or graph connection found between these songs. Review the order or pick another ending track."
-                tracks.size < target && ratio >= 0.5 ->
+                tracks.size < plannedCount && ratio >= 0.5 ->
                     SideBConnection.Partial to "Built a shorter ${tracks.size}-track mix from available songs using shared artists, tags, or graph links."
                 ratio >= 0.65 ->
                     SideBConnection.Strong to if (pausedHistory) {
@@ -820,7 +848,7 @@ object SideBPlanner {
                 note = note,
                 pathScore = pathScore,
                 sharedEdgeCount = sharedEdges,
-                targetSize = target,
+                targetSize = plannedCount,
                 totalDurationMs = durationMs,
                 hasUnknownDuration = unknownDuration,
                 pausedHistory = pausedHistory,

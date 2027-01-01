@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Caches measured profiles locally and never touches the network.
  */
 internal class LocalAcousticAnalyzer(private val cacheFile: File) {
+    val revision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     private val cache = ConcurrentHashMap<String, AcousticProfile>()
 
     init {
@@ -32,13 +33,23 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
 
     fun cachedMap(): Map<String, AcousticProfile> = HashMap(cache)
 
+    @Synchronized
     fun analyzeFile(track: Track, file: File): AcousticProfile? {
         if (!file.isFile || file.length() < 4_096L) return null
         val trackKey = downloadKey(track)
         val existing = cache[trackKey]
         if (existing != null && existing.analyzedAtMs >= file.lastModified()) return existing
-        val measured = runCatching { decodeAndAnalyze(file, track.durationMs) }.getOrNull() ?: return null
+        val head = runCatching { decodeAndAnalyze(file, track.durationMs) }.getOrNull() ?: return null
+        val tail = if (!head.outroMeasured && head.durationMs > 60_000L)
+            runCatching { decodeAndAnalyze(file, head.durationMs, tail = true) }.getOrNull() else null
+        val measured = if (tail?.outroMeasured == true) head.copy(
+            outroMeasured = true, outroMs = tail.outroMs, endBpm = tail.endBpm, endBeatOffsetMs = tail.endBeatOffsetMs,
+        ) else head
         cache[trackKey] = measured
+        cache["Device:${android.net.Uri.fromFile(file)}"] = measured
+        if (cache.size > MAX_CACHE_ENTRIES) cache.entries.sortedBy { it.value.analyzedAtMs }
+            .take(cache.size - MAX_CACHE_ENTRIES).forEach { cache.remove(it.key) }
+        revision.value++
         persist()
         return measured
     }
@@ -74,7 +85,7 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
         else -> 2
     }
 
-    private fun decodeAndAnalyze(file: File, fullDurationMs: Long): AcousticProfile? {
+    private fun decodeAndAnalyze(file: File, fullDurationMs: Long, tail: Boolean = false): AcousticProfile? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         return try {
@@ -84,6 +95,10 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
             } ?: return null
             extractor.selectTrack(audioIndex)
             val format = extractor.getTrackFormat(audioIndex)
+            val duration = if (format.containsKey(MediaFormat.KEY_DURATION))
+                format.getLong(MediaFormat.KEY_DURATION) / 1000L else fullDurationMs
+            if (tail) extractor.seekTo((duration - 14_000L).coerceAtLeast(0L) * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val offset = if (tail) extractor.sampleTime.coerceAtLeast(0L) / 1000L else 0L
             val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
             val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
             val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
@@ -102,7 +117,9 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
             }
             val info = MediaCodec.BufferInfo()
             var inputDone = false
+            val deadline = android.os.SystemClock.elapsedRealtime() + 12_000L
             while (outCount < maxSamples) {
+                if (android.os.SystemClock.elapsedRealtime() > deadline) return null
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(10_000L)
                     if (inIdx >= 0) {
@@ -150,12 +167,13 @@ internal class LocalAcousticAnalyzer(private val cacheFile: File) {
                 }
             }
             if (outCount < outRate * 2) return null
-            AcousticAnalyzer.analyzePcm(
+            val excerpt = AcousticAnalyzer.analyzePcm(
                 samples = if (outCount == samples.size) samples else samples.copyOf(outCount),
                 sampleRateHz = outRate,
-                fullDurationMs = fullDurationMs,
+                fullDurationMs = (duration - offset).coerceAtLeast(0L),
                 analyzedAtMs = System.currentTimeMillis(),
-            )
+            ) ?: return null
+            excerpt.copy(durationMs = duration, endBeatOffsetMs = excerpt.endBeatOffsetMs?.plus(offset))
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }

@@ -269,6 +269,19 @@ class AndroidEngine(
         player?.apply { if (index in 0 until mediaItemCount) removeMediaItem(index) }
     }
 
+    fun replaceUpcoming(snapshot: Playback, ordered: List<Track>): Boolean {
+        val controller = player ?: return false
+        val start = snapshot.index + 1
+        if (snapshot.queueGeneration != queueGeneration || controller.currentMediaItemIndex != snapshot.index ||
+            controller.mediaItemCount != ordered.size || start !in 0 until ordered.size ||
+            controller.shuffleModeEnabled || ordered.take(start) != snapshot.queue.take(start)) return false
+        val byKey = (start until ordered.size).map { controller.getMediaItemAt(it) }
+            .groupBy { it.mediaId }.mapValues { ArrayDeque(it.value) }
+        val items = ordered.drop(start).map { byKey[downloadKey(it)]?.removeFirstOrNull() ?: return false }
+        controller.replaceMediaItems(start, ordered.size, items)
+        return true
+    }
+
     override fun move(from: Int, to: Int) {
         player?.apply {
             if (from in 0 until mediaItemCount && to in 0 until mediaItemCount && from != to) {
