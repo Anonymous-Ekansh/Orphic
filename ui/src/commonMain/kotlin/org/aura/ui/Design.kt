@@ -493,7 +493,7 @@ internal fun plural(count: Int, singular: String, pluralForm: String = "${singul
 internal enum class Glyph {
     Play, Pause, Previous, Next, Add, Remove, Library, Queue, Down, Up, Search,
     Home, Gear, Heart, Saved, More, Back, Right, Repeat, Shuffle, Lyrics, Bars, Folder,
-    Check, History, Sun, Moon, Spark, Timer, Speed, Fullscreen, CardView, Volume, VolumeMute,
+    Check, History, Sun, Moon, Spark, Timer, Speed, Fullscreen, CardView, Volume,
     Edit, Drag, Trash, Tune, Share, Mail, Download
 }
 
@@ -676,11 +676,6 @@ internal enum class Glyph {
                     path(3.5f, 9.5f, 7.5f, 9.5f, 12f, 5.5f, 12f, 18.5f, 7.5f, 14.5f, 3.5f, 14.5f, close = true)
                     drawArc(tint, -45f, 90f, false, Offset(11.5f, 8.5f), Size(6f, 7f), style = stroke)
                     drawArc(tint, -50f, 100f, false, Offset(13.5f, 6f), Size(7f, 12f), style = stroke)
-                }
-                Glyph.VolumeMute -> {
-                    path(3.5f, 9.5f, 7.5f, 9.5f, 12f, 5.5f, 12f, 18.5f, 7.5f, 14.5f, 3.5f, 14.5f, close = true)
-                    path(15.5f, 9f, 21f, 15f)
-                    path(21f, 9f, 15.5f, 15f)
                 }
                 Glyph.Tune -> {
                     path(3f, 7f, 6f, 7f)

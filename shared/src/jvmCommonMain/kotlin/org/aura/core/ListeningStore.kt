@@ -115,7 +115,6 @@ class ListeningStore(private val file: File) {
     private fun validateLibrary(lib: Listening): String? {
         if (lib.playbackSpeed !in 0.5f..2.5f) return "Backup contains an invalid playback speed."
         if (lib.playbackPitch !in 0.5f..2.0f) return "Backup contains an invalid playback pitch."
-        if (!lib.appVolume.isFinite() || lib.appVolume !in 0f..1f) return "Backup contains an invalid app volume."
         if (lib.bassBoost !in 0..1000) return "Backup contains an invalid bass boost value."
         if (lib.eqBands.size != 5 || lib.eqBands.any { it !in -1000..1000 }) {
             return "Backup contains invalid equalizer settings."
@@ -173,7 +172,7 @@ class ListeningStore(private val file: File) {
         private val writeLock = Any()
         private val backupJson = Json { encodeDefaults = true }
         private val OPTIONAL_FIELDS = setOf(
-            "adventure", "preferredLanguages", "preferredGenres", "lyricsTranslationLanguage", "appVolume",
+            "adventure", "preferredLanguages", "preferredGenres", "lyricsTranslationLanguage",
         )
         private val legacyKeys by lazy {
             backupJson.encodeToJsonElement(Listening.serializer(), Listening()).let {

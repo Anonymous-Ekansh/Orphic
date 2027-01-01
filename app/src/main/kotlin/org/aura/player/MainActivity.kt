@@ -3580,7 +3580,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         if (updated.playbackSpeed != previous.playbackSpeed) engine.setSpeed(updated.playbackSpeed)
         if (updated.playbackPitch != previous.playbackPitch) engine.setPitch(updated.playbackPitch)
-        if (updated.appVolume != previous.appVolume) engine.setVolume(updated.appVolume)
         if (updated.audioQuality != previous.audioQuality || updated.mobileAudioQuality != previous.mobileAudioQuality) {
             applicationState.setAudioQuality(updated.audioQuality, updated.mobileAudioQuality)
         }
@@ -3803,7 +3802,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     refreshMixes()
                     engine.setSpeed(loaded.playbackSpeed)
                     engine.setPitch(loaded.playbackPitch)
-                    engine.setVolume(loaded.appVolume)
                     applicationState.setAudioQuality(loaded.audioQuality, loaded.mobileAudioQuality)
                     engine.setSkipSilence(loaded.skipSilence)
                     engine.setLoudnessNormalization(loaded.loudnessNormalization)

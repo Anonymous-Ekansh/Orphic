@@ -24,17 +24,10 @@ import java.util.concurrent.TimeUnit
 class AuraApp : Application() {
     // The service may start before the activity. Read the persisted policy on first IO access.
     @Volatile private var policy: Listening? = null
-    internal val appVolume = kotlinx.coroutines.flow.MutableStateFlow(1f)
-    internal fun setAppVolume(value: Float) {
-        appVolume.value = if (value.isFinite()) value.coerceIn(0f, 1f) else 1f
-    }
     internal val preferences: Listening
         get() = policy ?: synchronized(this) {
             policy ?: runCatching { ListeningStore(filesDir.resolve("listening.json")).read() }
-                .getOrElse { Listening(offlineMode = true) }.also {
-                    policy = it
-                    setAppVolume(it.appVolume)
-                }
+                .getOrElse { Listening(offlineMode = true) }.also { policy = it }
         }
     @Volatile internal var playingTrack: Track? = null
 
@@ -42,7 +35,6 @@ class AuraApp : Application() {
     internal fun publishPreferences(value: Listening) {
         val previous = policy
         policy = value
-        setAppVolume(value.appVolume)
         if (value.offlineMode && previous?.offlineMode != true) streamHttpClient.dispatcher.cancelAll()
     }
 

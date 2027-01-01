@@ -127,7 +127,6 @@ data class Listening(
     val loudnessNormalization: Boolean = false,
     val playbackSpeed: Float = 1.0f,
     val playbackPitch: Float = 1.0f,
-    val appVolume: Float = 1.0f,
     val audioQuality: AudioQuality = AudioQuality.High,
     val mobileAudioQuality: AudioQuality? = null,
     val eqEnabled: Boolean = false,

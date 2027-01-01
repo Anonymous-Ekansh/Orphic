@@ -197,8 +197,7 @@ class PlaybackService : MediaLibraryService() {
         fun gain(exo: ExoPlayer): Float {
             if (::bluetooth.isInitialized && bluetooth.muted) return 0f
             val db = exo.currentMediaItem?.mediaId?.let(::getStreamMeta)?.loudnessDb
-            val base = levels[exo]?.configure(exo.audioFormat, db, normalizeLoudness) ?: 1f
-            return (base * app.appVolume.value).coerceIn(0f, 1f)
+            return levels[exo]?.configure(exo.audioFormat, db, normalizeLoudness) ?: 1f
         }
         fun publishSignal(exo: ExoPlayer) {
             fade.applyVolume(exo)
@@ -398,12 +397,6 @@ class PlaybackService : MediaLibraryService() {
         app.sound.onRouteChanged = { publishSignal(player) }
         serviceScope.launch {
             app.sound.state.collectLatest { publishSignal(player) }
-        }
-        serviceScope.launch {
-            app.appVolume.collectLatest {
-                fade.applyVolume(player)
-                publishSignal(player)
-            }
         }
         serviceScope.launch {
             app.sleepTimer.collectLatest { timer ->

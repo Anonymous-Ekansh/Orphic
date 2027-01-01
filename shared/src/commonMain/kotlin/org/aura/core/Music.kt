@@ -245,7 +245,6 @@ interface AudioEngine {
     fun pause() {}
     fun setSpeed(rate: Float) {}
     fun setPitch(pitch: Float) {}
-    fun setVolume(volume: Float) {}
     fun setSkipSilence(enabled: Boolean) {}
     fun setLoudnessNormalization(enabled: Boolean) {}
     fun setVideoMode(enabled: Boolean) {}
