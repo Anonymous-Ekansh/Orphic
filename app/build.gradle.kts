@@ -13,6 +13,11 @@ val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.isFile) keystorePropertiesFile.inputStream().use(::load)
 }
 
+val checkoutRevision = if (!rootProject.file(".git").exists()) providers.provider { "local" } else providers.exec {
+    commandLine("git", "rev-parse", "--short=12", "HEAD")
+    isIgnoreExitValue = true
+}.standardOutput.asText.map { it.trim().takeIf { hash -> hash.matches(Regex("[a-f0-9]{7,40}")) } ?: "local" }
+
 android {
     namespace = "org.aura.player"
     compileSdk = 35
@@ -20,6 +25,7 @@ android {
         applicationId = "org.aura.player"
         minSdk = 26
         targetSdk = 35
+        buildConfigField("String", "REVISION", "\"${checkoutRevision.get()}\"")
         versionCode = 7
         versionName = "0.7.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -77,6 +83,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:1.7.1")
     implementation("androidx.media3:media3-session:1.7.1")
     implementation("io.insert-koin:koin-core:4.0.4")
+    implementation("io.coil-kt.coil3:coil:3.2.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.2.0")
     implementation("io.ktor:ktor-client-okhttp:3.1.3")
 }

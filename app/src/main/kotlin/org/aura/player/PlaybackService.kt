@@ -106,7 +106,7 @@ class PlaybackService : MediaLibraryService() {
                         return@resolve spec.withUri(Uri.fromFile(file))
                     }
                     // A file can disappear after a successful scan or before a restored queue plays.
-                    if (uri.host == "offline") throw java.io.FileNotFoundException("Offline copy unavailable")
+                    if (app.preferences.offlineMode || uri.host == "offline") throw java.io.FileNotFoundException("Offline copy unavailable")
                     val stream = runBlocking(Dispatchers.IO) { youtube.resolveStream(id) }
                     if (stream == null) {
                         throw StreamException(youtube.failure(id) ?: StreamFailure.Missing)
@@ -136,7 +136,7 @@ class PlaybackService : MediaLibraryService() {
                         if (previous != null && spec.position != 0L) throw RenditionChanged()
                         return@resolve spec.withUri(Uri.fromFile(file))
                     }
-                    if (uri.getQueryParameter("offline") == "1") {
+                    if (app.preferences.offlineMode || uri.getQueryParameter("offline") == "1") {
                         throw java.io.FileNotFoundException("Offline copy unavailable")
                     }
                     val track = Track(
@@ -317,6 +317,7 @@ class PlaybackService : MediaLibraryService() {
                 publishWidget(player)
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                app.playingTrack = mediaItem?.asTrack()
                 playingItem.value = mediaItem.takeIf { player.isPlaying }
                 publishSignal(player)
                 publishWidget(player)
@@ -512,6 +513,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        (application as AuraApp).playingTrack = null
         widgetTick?.let { widgetHandler.removeCallbacks(it) }
         widgetTick = null
         screenReceiver?.let { unregisterReceiver(it) }

@@ -19,6 +19,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.drop
+import org.aura.core.Track
+import org.aura.core.downloadKey
 import org.aura.core.CarCatalogue
 import org.aura.core.ListeningStore
 import org.koin.core.component.KoinComponent
@@ -51,7 +53,15 @@ internal open class CarLibrary(
         cached?.takeIf { version == revision }?.let { return it }
         val saved = store.read()
         val files = local.library.indexedTracks()
-        return CarCatalogue(saved, files, listOf(local.library, app.youtube)).also {
+        fun available(track: Track) = if (track.provider == local.library.name) local.isReadable(track.id)
+            else OfflineDownloads.existingAudio(downloads, downloadKey(track)) != null
+        val visible = if (!saved.offlineMode) saved else saved.copy(
+            favourites = saved.favourites.filter(::available),
+            recent = saved.recent.filter(::available),
+            playlists = saved.playlists.map { it.copy(tracks = it.tracks.filter(::available)) },
+        )
+        return CarCatalogue(visible, if (saved.offlineMode) files.filter(::available) else files,
+            listOf(local.library, app.youtube, app.spotify)).also {
             cached = it
             revision = version
         }

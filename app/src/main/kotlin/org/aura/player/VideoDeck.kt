@@ -21,7 +21,7 @@ import okhttp3.OkHttpClient
 import org.aura.core.*
 import kotlin.math.abs
 
-internal data class AudioClock(val position: Long, val playing: Boolean, val speed: Float, val ready: Boolean)
+internal data class AudioClock(val position: Long, val playing: Boolean, val speed: Float, val ready: Boolean, val generation: Long)
 
 internal data class VideoDeckState(
     val activeTrackKey: String? = null,
@@ -36,6 +36,7 @@ internal class VideoDeck(
     private val scope: CoroutineScope,
     private val httpClient: OkHttpClient,
     private val youtube: YouTubeProvider,
+    private val spotify: SpotifyProvider,
     private val clock: (String) -> AudioClock?,
     private val diagnostics: (String) -> Unit,
 ) : SurfaceHolder.Callback {
@@ -50,6 +51,8 @@ internal class VideoDeck(
     private var loaded: MusicVideo? = null
     @Volatile private var lastFrame = 0L
     private var lastSeek = 0L
+    private var syncedGeneration = -1L
+    private var attemptedRecovery = false
     private var renderedKey: String? = null
     private var unload: Job? = null
 
@@ -90,6 +93,7 @@ internal class VideoDeck(
         if (selected == track) return
         suspendOutput()
         selected = track
+        attemptedRecovery = false
         val key = track?.let { "${it.provider}:${it.id}" }
         if (key != null && player?.currentMediaItem?.mediaId != key) {
             // Leave the paused decoder available for Media3 to reuse when replacing the source.
@@ -138,6 +142,7 @@ internal class VideoDeck(
         player?.clearVideoSurface(output)
         output = null
         renderedKey = null
+        status.value = status.value.copy(firstFrameRendered = false)
     }
 
     private fun suspendOutput() {
@@ -170,32 +175,35 @@ internal class VideoDeck(
     private fun start() {
         val track = selected ?: return
         val key = status.value.activeTrackKey ?: return
-        if (!foreground || view == null || job?.isActive == true || status.value.error != null) return
+        if (!foreground || output?.isValid != true || job?.isActive == true || status.value.error != null) return
         unload?.cancel()
         job = scope.launch {
             try {
                 val ready = withTimeoutOrNull(15_000) {
-                    while (output == null || clock(key)?.ready != true) delay(50)
+                    while (clock(key)?.ready != true) delay(50)
                     if ((loaded?.stream?.expiresAtMs ?: 0L) <= System.currentTimeMillis()) {
                         val video = withContext(Dispatchers.IO) {
                             when (track.provider) {
                                 YouTubeProvider.NAME -> youtube.resolveMusicVideo(track, ::canDecodeVideo)
+                                SpotifyProvider.NAME -> spotify.resolveMusicVideo(track, ::canDecodeVideo)
                                 else -> null
                             }
                         } ?: return@withTimeoutOrNull false
                         val audio = clock(key) ?: return@withTimeoutOrNull false
                         val exo = player()
                         exo.setVideoSurface(requireNotNull(output))
+                        renderedKey = null
+                        status.value = status.value.copy(firstFrameRendered = false)
                         loaded = video
+                        syncedGeneration = audio.generation
                         exo.setMediaSource(video.stream.videoSource(httpClient, key), video.positionMs(audio.position))
                         exo.setPlaybackSpeed(audio.speed)
                         exo.playWhenReady = audio.playing
                         exo.prepare()
                         diagnostics("stage=video_prepare itag=${video.stream.itag}")
-                    } else if (renderedKey == null) {
-                        // A new surface while paused needs a fresh frame even at the same position.
-                        val audio = clock(key) ?: return@withTimeoutOrNull false
-                        if (!audio.playing) player?.seekTo(requireNotNull(loaded).positionMs(audio.position))
+                    } else {
+                        // Audio can move while the screen or surface is detached.
+                        syncedGeneration = -1L
                     }
                     true
                 }
@@ -223,21 +231,48 @@ internal class VideoDeck(
         val video = loaded ?: return
         val audio = clock(key)
         val now = SystemClock.elapsedRealtime()
-        val playing = audio?.playing == true
+        val playing = audio?.playing == true && audio.ready
         if (exo.playWhenReady != playing) exo.playWhenReady = playing
-        if (!playing && state.value.firstFrameRendered) lastFrame = now
-        if (now - lastFrame > 10_000) {
-            fail("Video stalled")
+        if (audio == null || !audio.ready) {
+            lastFrame = now
             return
         }
-        if (audio == null || !audio.ready || exo.playbackState == Player.STATE_BUFFERING) return
         val target = video.positionMs(audio.position)
         if (exo.duration > 0 && target >= exo.duration) {
             fail("Video has ended")
             return
         }
-        if (exo.playbackState != Player.STATE_READY && exo.playbackState != Player.STATE_ENDED) return
         val drift = target - exo.currentPosition
+        // An explicit seek takes priority over drift correction, even during buffering.
+        // Consume each discontinuity once so we cannot keep flushing the decoder.
+        if (syncedGeneration != audio.generation) {
+            syncedGeneration = audio.generation
+            if (abs(drift) > 45L || renderedKey == null || exo.playbackState == Player.STATE_ENDED) {
+                lastSeek = now
+                lastFrame = now
+                exo.setPlaybackSpeed(audio.speed)
+                exo.seekTo(target)
+                return
+            }
+        }
+        if (!playing && state.value.firstFrameRendered) lastFrame = now
+        if (now - lastFrame > 10_000) {
+            if (attemptedRecovery) {
+                fail("Video stalled")
+                return
+            }
+            // Retry the same selected source once. Never restart or seek the audio deck.
+            attemptedRecovery = true
+            lastFrame = now
+            renderedKey = null
+            status.value = status.value.copy(firstFrameRendered = false)
+            diagnostics("stage=video_reprepare")
+            exo.stop()
+            exo.seekTo(target)
+            exo.prepare()
+            return
+        }
+        if (exo.playbackState != Player.STATE_READY && exo.playbackState != Player.STATE_ENDED) return
         // Avoid buffering/READY seek loops. Correct smaller offsets gradually while frames advance.
         if (abs(drift) > (if (playing) 850L else 80L) && now - lastSeek >= 2_000) {
             lastSeek = now

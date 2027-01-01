@@ -508,6 +508,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         scope = viewModelScope,
         httpClient = (app as AuraApp).streamHttpClient,
         youtube = youtube,
+        spotify = spotify,
         diagnostics = { msg -> (app as AuraApp).recordDiagnostic(msg) },
         clock = engine::audioClock,
     )
@@ -524,6 +525,8 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     val downloadsLabel = MutableStateFlow("")
     val downloadStates get() = downloader.states
     val playlistDownloads = MutableStateFlow<Map<String, PlaylistDownloadProgress>>(emptyMap())
+    private val transfers = PendingDownloads(app.noBackupFilesDir.resolve("pending-downloads"))
+    private val stoppingBatches = mutableSetOf<String>()
     private val playlistDownloadJobs = mutableMapOf<String, Job>()
     val offlineReadiness = MutableStateFlow(OfflineReadinessState())
     private var offlineScanJob: Job? = null
@@ -571,28 +574,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun clearDownloadError(key: String) = downloader.clearFailed(key)
 
-    private fun isNetworkMetered(): Boolean = runCatching {
-        getApplication<AuraApp>().getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
-    }.getOrDefault(false)
-
     private fun checkDownloadBudget(): Boolean {
-        val s = listening.value
-        val check = OfflineStoragePlanner.canStartDownload(
-            offlineMode = s.offlineMode,
-            wifiOnly = s.wifiOnlyDownloads,
-            metered = isNetworkMetered(),
-            currentBytes = downloader.storageBytes(),
-            limitMb = s.downloadStorageLimitMb,
-        )
-        if (!check.allowed) message.value = check.reason
-        return check.allowed
-    }
-
-    private fun maybeRunSmartCleanup() {
-        val s = listening.value
-        if (!s.smartOfflineCleanup || s.downloadStorageLimitMb <= 0) return
-        val protected = s.favourites + s.playlists.flatMap { it.tracks }
-        downloader.cleanupWithinBudget(protected, s.downloadStorageLimitMb)
+        if (clearingDownloads) {
+            message.value = "Wait for download cleanup to finish."
+            return false
+        }
+        val reason = downloader.blockedReason() ?: return true
+        message.value = reason
+        return false
     }
 
     fun downloadTrack(track: Track) {
@@ -601,7 +590,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         viewModelScope.launch {
             val result = downloader.download(track)
             result.onSuccess {
-                withContext(Dispatchers.IO) { maybeRunSmartCleanup() }
                 refresh()
                 refreshDownloadsLabel()
                 message.value = "Saved “${track.title}” to On device."
@@ -683,7 +671,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
     }
 
-    fun downloadPlaylist(playlist: Playlist) = downloadBatch(playlist.name) { playlist }
+    fun downloadPlaylist(playlist: Playlist) = downloadBatch(playlist.name, confirmed = playlist) { playlist }
 
     fun downloadCollection(collection: MusicCollection) {
         val provider = catalogue.providers.firstOrNull { it.name == collection.provider }
@@ -693,27 +681,33 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         downloadBatch(collection.title, saveList = true) {
             val tracks = PlaylistImportMerger.loadPages(provider, collection)
-            Playlist(collection.title, tracks)
+            Playlist(collection.title, tracks, source = collection.provider, sourceId = collection.id)
         }
     }
 
     fun cancelPlaylistDownload(name: String) {
-        playlistDownloadJobs[name]?.cancel()
+        playlistDownloadJobs[name]?.let { stoppingBatches.add(name); it.cancel() }
     }
 
     // Keep one transfer per playlist and serialize batches so overlapping mixes reuse completed files.
     private val playlistTransfer = Mutex()
-    private fun downloadBatch(key: String, saveList: Boolean = false, load: suspend () -> Playlist) {
+    private fun downloadBatch(
+        title: String, saveList: Boolean = false, confirmed: Playlist? = null, load: suspend () -> Playlist,
+    ) {
         if (!checkDownloadBudget()) return
-        if (playlistDownloadJobs.containsKey(key)) {
-            message.value = "A download named “$key” is already in progress."
-            return
-        }
+        var key = title
+        var index = 1
+        while (playlistDownloadJobs.containsKey(key)) key = "$title (${++index})"
+        // Stopping a restored batch must also remove its snapshot while it waits for a transfer slot.
+        var snapshot: Playlist? = confirmed
+        var finished = false
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             playlistDownloads.update { it + (key to PlaylistDownloadProgress(total = 0)) }
             try {
                 playlistTransfer.withLock {
+                    if (!checkDownloadBudget()) return@withLock
                     val playlist = withContext(Dispatchers.IO) { load() }
+                    snapshot = playlist
                     if (playlist.tracks.isEmpty()) {
                         message.value = "No tracks were returned for “$key”."
                         return@withLock
@@ -735,6 +729,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         }
                     }
                     if (plan.candidates.isEmpty()) {
+                        finished = true
                         message.value = when {
                             plan.unavailable == 0 && plan.alreadyOffline > 0 ->
                                 "All tracks in “${playlist.name}” are already available offline."
@@ -745,6 +740,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                             else -> "No tracks in “${playlist.name}” can be downloaded."
                         }
                         return@withLock
+                    }
+                    val reserved = withContext(Dispatchers.IO) {
+                        transfers.remember(playlist)
+                        downloader.reservedFiles(playlist)
                     }
                     val total = plan.candidates.size
                     playlistDownloads.update { it + (key to PlaylistDownloadProgress(total = total)) }
@@ -761,9 +760,22 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                                 currentTitle = track.title,
                             ))
                         }
+                        if (!checkDownloadBudget()) return@withLock
                         val alreadySaved = withContext(Dispatchers.IO) { downloader.isDownloaded(track) }
-                        if (alreadySaved || downloader.download(track).isSuccess) completed++ else failed++
+                        if (alreadySaved) completed++ else {
+                            val result = downloader.download(track, reserved)
+                            if (result.isSuccess) completed++ else {
+                                if (!checkDownloadBudget()) return@withLock
+                                val reason = result.exceptionOrNull()?.message
+                                if (reason?.contains("budget", ignoreCase = true) == true) {
+                                    message.value = reason
+                                    return@withLock
+                                }
+                                failed++
+                            }
+                        }
                     }
+                    finished = true
                     refresh()
                     refreshDownloadsLabel()
                     message.value = buildString {
@@ -783,12 +795,61 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             } catch (_: Exception) {
                 message.value = "Couldn’t finish the playlist download. Already saved tracks are still available."
             } finally {
+                val stopped = stoppingBatches.remove(key)
+                if (finished || stopped) withContext(NonCancellable + Dispatchers.IO) {
+                    snapshot?.let(transfers::finish)
+                }
                 playlistDownloadJobs.remove(key)
                 playlistDownloads.update { it - key }
+                if (playlistDownloadJobs.isEmpty() && resumeWhenIdle) {
+                    resumeWhenIdle = false
+                    resumeBatches()
+                }
             }
         }
         playlistDownloadJobs[key] = job
         job.start()
+    }
+
+    private val transferNetwork = app.getSystemService(android.net.ConnectivityManager::class.java)
+    private var watchingTransfers = false
+    private val transferCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        private var usable: android.net.Network? = null
+        override fun onLost(network: android.net.Network) {
+            if (usable == network) usable = null
+        }
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+            val canResume = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                (!applicationState.preferences.wifiOnlyDownloads ||
+                    caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+            if (canResume && usable != network) viewModelScope.launch {
+                if (foreground && profileReady.value) resumeBatches()
+            }
+            usable = network.takeIf { canResume }
+        }
+    }
+
+    private fun stopWatchingTransfers() {
+        if (watchingTransfers) runCatching { transferNetwork?.unregisterNetworkCallback(transferCallback) }
+        watchingTransfers = false
+    }
+
+    private var resumeWhenIdle = false
+    private var pendingScan: Job? = null
+    private var clearingDownloads = false
+
+    private fun resumeBatches() {
+        if (!foreground || listening.value.offlineMode || clearingDownloads) return
+        if (playlistDownloadJobs.isNotEmpty()) {
+            resumeWhenIdle = true
+            return
+        }
+        if (pendingScan?.isActive == true) return
+        pendingScan = viewModelScope.launch {
+            val pending = withContext(Dispatchers.IO) { transfers.pending() }
+            if (!foreground || clearingDownloads || downloader.blockedReason() != null) return@launch
+            if (playlistDownloadJobs.isEmpty()) pending.forEach(::downloadPlaylist) else resumeWhenIdle = true
+        }
     }
 
     fun removeDownload(track: Track) {
@@ -801,11 +862,23 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun clearDownloads() {
+        if (clearingDownloads) return
+        clearingDownloads = true
+        resumeWhenIdle = false
         viewModelScope.launch {
-            val removed = downloader.clearAll()
-            refresh()
-            refreshDownloadsLabel()
-            message.value = if (removed > 0) "Cleared $removed offline download(s)." else "No offline downloads to clear."
+            try {
+                pendingScan?.cancelAndJoin()
+                val batches = playlistDownloadJobs.values.toList()
+                batches.forEach { it.cancel() }
+                batches.joinAll()
+                withContext(Dispatchers.IO) { transfers.clear() }
+                val removed = downloader.clearAll()
+                refresh()
+                refreshDownloadsLabel()
+                message.value = if (removed > 0) "Cleared $removed offline download(s)." else "No offline downloads to clear."
+            } finally {
+                clearingDownloads = false
+            }
         }
     }
 
@@ -837,6 +910,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         message.value = "Disconnected ListenBrainz."
     }
 
+    private var lastFmConnection: Job? = null
+    private val credentialLock = Mutex()
+
     fun connectLastFm(apiKey: String, apiSecret: String, sessionKey: String) {
         val creds = LastFmCredentials(apiKey.trim(), apiSecret.trim(), sessionKey.trim())
         if (!creds.isValid) {
@@ -844,15 +920,29 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             return
         }
         lastFmError.value = null
-        activeLastFmCreds = creds
-        lastFmConnected.value = true
-        viewModelScope.launch(Dispatchers.IO) { lastFmAuthStore.save(creds) }
-        change { it.copy(lastFmEnabled = true) }
-        message.value = "Last.fm scrobbling enabled."
+        lastFmConnection?.cancel()
+        lastFmConnection = viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                credentialLock.withLock {
+                    !listening.value.offlineMode && lastFm.validate(creds) &&
+                        runCatching { lastFmAuthStore.save(creds) }.isSuccess
+                }
+            }
+            if (!ok) {
+                lastFmError.value = "Couldn’t verify Last.fm. Check your connection and session credentials."
+                message.value = lastFmError.value
+                return@launch
+            }
+            activeLastFmCreds = creds
+            lastFmConnected.value = true
+            change { it.copy(lastFmEnabled = true) }
+            message.value = "Last.fm scrobbling enabled."
+        }
     }
 
     fun disconnectLastFm() {
-        viewModelScope.launch(Dispatchers.IO) { lastFmAuthStore.clear() }
+        lastFmConnection?.cancel()
+        viewModelScope.launch(Dispatchers.IO) { credentialLock.withLock { lastFmAuthStore.clear() } }
         activeLastFmCreds = null
         lastFmConnected.value = false
         lastFmError.value = null
@@ -893,11 +983,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     fun enterForeground() {
         if (foreground) return
         foreground = true
+        if (!watchingTransfers && transferNetwork != null) watchingTransfers = runCatching {
+            transferNetwork.registerDefaultNetworkCallback(transferCallback)
+        }.isSuccess
         translationForeground.value = true
         if (sessionSeed != null) updateSession()
         if (profileReady.value) {
             countVisit()
             checkUpdates(automatic = true)
+            resumeBatches()
             if (RecommendationEngine.needsTasteRefresh(picksRefreshedAtMs, System.currentTimeMillis(), completedSincePicksRefresh)) {
                 refreshPicks()
             }
@@ -906,6 +1000,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     fun leaveForeground() {
         foreground = false
+        stopWatchingTransfers()
         translationForeground.value = false
         sessionJob?.cancel()
     }
@@ -947,7 +1042,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     private fun countVisit() {
         val profile = listener.value ?: return
-        if (!foreground || !profile.countEnabled || !countAvailable || countJob?.isActive == true) return
+        if (listening.value.offlineMode || !foreground || !profile.countEnabled || !countAvailable || countJob?.isActive == true) return
         countJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 withTimeoutOrNull(30_000) { firebaseListeners.opened(profile, version) }
@@ -961,7 +1056,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun checkUpdates(automatic: Boolean = false) {
-        if (automatic && listening.value.offlineMode) return
+        if (automatic && (!profileReady.value || listening.value.offlineMode)) return
         if (!automatic) manualCheck = true
         if (checking) return
         checking = true
@@ -1434,23 +1529,15 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     // The primary catalogue starts in discovery until the first explicit search.
     val feed get() = if (results.started) results.feed else discovery.feed
+    private fun loadHome(saved: Listening) {
+        if (saved.offlineMode) discovery.localSearch("") else discovery.search("")
+    }
+
+    private fun readableOffline(track: Track): Boolean =
+        if (track.provider == local.library.name) local.isReadable(track.id) else downloader.isDownloaded(track)
+
     fun search(query: String) {
-        if (listening.value.offlineMode) {
-            val s = listening.value
-            val pool = s.favourites + s.playlists.flatMap { it.tracks } + s.recent + library.value.tracks
-            val page = OfflineLibrarySearch.search(query, pool, s.playlists)
-            results.showLocal(
-                Feed(
-                    query = query,
-                    source = "Device",
-                    tracks = page.tracks,
-                    collections = page.collections,
-                    notice = if (page.tracks.isEmpty()) "Offline mode: no matching saved songs." else "Offline mode: showing saved music.",
-                ),
-            )
-            return
-        }
-        results.search(query)
+        if (listening.value.offlineMode) results.localSearch(query) else results.search(query)
     }
     val library = MutableStateFlow(Page(emptyList()))
     val message = MutableStateFlow<String?>(null)
@@ -3146,8 +3233,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         withContext(NonCancellable) {
                             if (!withContext(Dispatchers.IO) { store.compareAndWrite(previous, updated) }) {
                                 listening.value = withContext(Dispatchers.IO) { store.read() }
+                                applicationState.publishPreferences(listening.value)
                                 throw StaleLibrary()
                             }
+                            applicationState.publishPreferences(updated)
                             listening.value = updated
                             if (previous.playlists !== updated.playlists || previous.favourites !== updated.favourites ||
                                 previous.recent !== updated.recent || previous.pauseHistory != updated.pauseHistory) {
@@ -3186,6 +3275,24 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     private fun applySettings(previous: Listening, updated: Listening) {
+        if (updated.offlineMode != previous.offlineMode || updated.wifiOnlyDownloads != previous.wifiOnlyDownloads ||
+            updated.downloadStorageLimitMb != previous.downloadStorageLimitMb) resumeBatches()
+        if (updated.offlineMode != previous.offlineMode) {
+            applicationState.libraryRevision.value++
+            if (updated.offlineMode) {
+                engine.setVideoMode(false)
+                autoplayJob?.cancel()
+                countJob?.cancel()
+                relatedJob?.cancel()
+                lyricJob?.cancel()
+                warmGraphJob?.cancel()
+                closeSideB()
+            }
+            loadHome(updated)
+            if (results.started) search(results.feed.value.query)
+            refreshPicks()
+            refreshForYou()
+        }
         if (updated.favourites !== previous.favourites || updated.playlists !== previous.playlists ||
             updated.hiddenTrackKeys != previous.hiddenTrackKeys || updated.hiddenArtists != previous.hiddenArtists ||
             updated.pauseHistory != previous.pauseHistory || updated.preferredGenres != previous.preferredGenres ||
@@ -3347,6 +3454,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         val restored = preview.library.copy(listenBrainzEnabled = expected.listenBrainzEnabled,
             lastFmEnabled = expected.lastFmEnabled,
             sponsorBlockEnabled = expected.sponsorBlockEnabled,
+            offlineMode = expected.offlineMode,
+            smartOfflineCleanup = expected.smartOfflineCleanup,
+            downloadStorageLimitMb = expected.downloadStorageLimitMb,
+            wifiOnlyDownloads = expected.wifiOnlyDownloads,
             cachePermissionConfirmed = expected.cachePermissionConfirmed)
         change(
             edit = { if (it == expected) restored else throw StaleLibrary() },
@@ -3432,7 +3543,6 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     init {
-        checkUpdates(automatic = true)
         viewModelScope.launch {
             engine.state.map { if (it.videoMode && it.queueMode != QueueMode.Offline) it.current else null }
                 .distinctUntilChanged()
@@ -3442,6 +3552,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             writes.withLock {
                 try {
                     val loaded = ready.await()
+                    applicationState.publishPreferences(loaded)
                     listening.value = loaded
                     if (!loaded.pauseHistory) updateSession(loaded.recent.firstOrNull() ?: loaded.favourites.firstOrNull())
                     applicationState.pauseHistory.value = loaded.pauseHistory
@@ -3474,6 +3585,14 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 runCatching { listenerStore.load() }.getOrNull()
             }
             profileReady.value = true
+            if (ready.isCompleted && !ready.isCancelled) {
+                checkUpdates(automatic = true)
+                loadHome(listening.value)
+                viewModelScope.launch {
+                    downloader.reconcile()
+                    resumeBatches()
+                }
+            }
             countVisit()
             refreshStats()
             refreshCacheSize()
@@ -3603,17 +3722,21 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                         }
                         is PlayAction.NotifyScrobble -> {
                             val token = activeScrobbleToken
-                            val lfm = activeLastFmCreds
-                            if (state.queueMode != QueueMode.Offline && !listening.value.offlineMode) {
-                                if (!token.isNullOrBlank() && listening.value.listenBrainzEnabled) {
-                                    viewModelScope.launch(Dispatchers.IO) {
-                                        if (listening.value.canScrobble()) listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
-                                    }
+                            if (state.queueMode != QueueMode.Offline && !token.isNullOrBlank() && listening.value.canScrobble()) {
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    if (!listening.value.offlineMode && listening.value.canScrobble())
+                                        listenBrainz.submitListen(token, action.track, action.listenedAtEpochSec)
                                 }
-                                if (lfm != null && listening.value.lastFmEnabled) {
-                                    viewModelScope.launch(Dispatchers.IO) {
-                                        if (listening.value.canScrobbleLastFm()) lastFm.scrobble(lfm, action.track, action.listenedAtEpochSec)
-                                    }
+                            }
+                        }
+                        is PlayAction.LastFmListen -> {
+                            val creds = activeLastFmCreds
+                            if (creds != null && state.queueMode != QueueMode.Offline && listening.value.canScrobbleLastFm()) {
+                                viewModelScope.launch {
+                                    if (listening.value.offlineMode || !listening.value.canScrobbleLastFm()) return@launch
+                                    val accepted = lastFm.scrobble(creds, action.track, action.startedSec)
+                                    if (creds == activeLastFmCreds) lastFmError.value =
+                                        if (accepted) null else "Last.fm didn’t accept this listen. Check your session."
                                 }
                             }
                         }
@@ -3645,11 +3768,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
         viewModelScope.launch(Dispatchers.IO) {
             val cached = homeCache.load()
-            if (cached != null && discovery.feed.value.tracks.isEmpty()) {
+            if (cached != null && !listening.value.offlineMode && discovery.feed.value.tracks.isEmpty()) {
                 discovery.feed.value = cached
             }
         }
-        discovery.search("")
         observeNowPlaying()
         observeLyricsTranslation()
         observeAutoplay()
@@ -3661,6 +3783,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             engine.state.collect { state ->
                 if (!profileReady.value || !state.playing || state.buffering || state.error != null) return@collect
                 if (state.queueMode != QueueMode.Standard) return@collect
+                if (listening.value.offlineMode) return@collect
                 if (listening.value.pauseHistory && state.current?.provider != youtube.name) return@collect
                 val req = autoplay.maybeRequest(state, listening.value) ?: return@collect
                 autoplayJob?.cancel()
@@ -3804,7 +3927,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     related.value = emptyList()
                     lyricsLoading.value = false
                     val track = engine.state.value.current ?: return@collect
-                    if (engine.state.value.queueMode == QueueMode.Offline) return@collect
+                    if (listening.value.offlineMode || engine.state.value.queueMode == QueueMode.Offline) return@collect
                     val target = if (track.durationMs > 0) track else {
                         track.copy(durationMs = engine.state.value.duration)
                     }
@@ -3896,6 +4019,23 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         private var albumLookup: Track? = null
         private val collectionParents = ArrayDeque<Feed>()
         private val opened get() = feed.value.collection
+
+        fun localSearch(query: String) {
+            showLocal(Feed(query, source = "Device", loading = true))
+            val saved = listening.value
+            searching = viewModelScope.launch {
+                val page = withContext(Dispatchers.IO) {
+                    val checked = HashMap<String, Boolean>()
+                    fun available(track: Track): Boolean = checked.getOrPut(downloadKey(track)) { readableOffline(track) }
+                    val lists = saved.playlists.map { it.copy(tracks = it.tracks.filter(::available)) }
+                        .filter { it.tracks.isNotEmpty() }
+                    val pool = local.library.indexedTracks() + saved.favourites + saved.recent + lists.flatMap { it.tracks }
+                    OfflineLibrarySearch.search(query, pool.filter(::available), lists)
+                }
+                if (listening.value.offlineMode) feed.value = Feed(query, source = "Device", tracks = page.tracks,
+                    collections = page.collections, notice = if (page.tracks.isEmpty()) "No saved audio found." else "Offline")
+            }
+        }
 
         fun showLocal(value: Feed) {
             searching?.cancel()
@@ -4058,6 +4198,17 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
 
         fun openCollection(item: MusicCollection) {
+            if (listening.value.offlineMode) {
+                val list = listening.value.playlists.firstOrNull { item.provider == "Device" && it.name == item.id }
+                if (list == null) { message.value = "This collection needs a connection."; return }
+                collectionParents.addLast(feed.value)
+                showLocal(Feed(feed.value.query, heading = list.name, collection = item, loading = true))
+                searching = viewModelScope.launch {
+                    val playable = withContext(Dispatchers.IO) { list.tracks.filter(::readableOffline) }
+                    feed.value = feed.value.copy(tracks = playable, loading = false)
+                }
+                return
+            }
             searching?.cancel()
             val current = feed.value
             if (current.collection != item) collectionParents.addLast(current)
@@ -4083,6 +4234,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         }
 
         private fun find(query: String, previous: Feed?, source: String?, filter: SearchFilter) {
+            if (listening.value.offlineMode) return localSearch(query)
             started = true
             collectionParents.clear()
             searching?.cancel()
@@ -4111,7 +4263,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         load(0)
         val current = results.feed.value
         if (current.heading == null && (current.source == local.library.name || (current.source == null && current.query.isNotBlank()))) {
-            results.search(current.query)
+            search(current.query)
         }
     }
 
@@ -4143,6 +4295,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     override fun onCleared() {
+        stopWatchingTransfers()
         moodJob?.cancel()
         mixesJob?.cancel()
         warmGraphJob?.cancel()

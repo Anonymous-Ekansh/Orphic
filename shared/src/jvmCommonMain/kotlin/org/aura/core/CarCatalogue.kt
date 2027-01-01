@@ -23,6 +23,7 @@ class CarCatalogue(saved: Listening, files: List<Track>, providers: List<MusicPr
                 if (!track.isPlayableWith(sources)) return@mapNotNull null
                 when (track.provider) {
                     "Device" -> devices[track.id]
+                    SpotifyProvider.NAME -> track.takeIf { it.id.isNotBlank() }
                     YouTubeProvider.NAME -> track.takeIf { it.availability == Availability.Stream && VIDEO_ID.matches(it.id) }
                     else -> null
                 }

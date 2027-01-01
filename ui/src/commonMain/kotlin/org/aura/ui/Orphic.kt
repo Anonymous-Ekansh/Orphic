@@ -27,9 +27,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import org.aura.core.*
-import coil3.ImageLoader
-import coil3.compose.setSingletonImageLoaderFactory
-import coil3.memory.MemoryCache
 
 private enum class Tab(val icon: Glyph, val label: String) {
     Home(Glyph.Home, "Home"),
@@ -342,11 +339,6 @@ fun Orphic(
         }
         LaunchedEffect(visibleTabs) {
             if (tab !in visibleTabs) tab = visibleTabs.first()
-        }
-        setSingletonImageLoaderFactory { context ->
-            ImageLoader.Builder(context)
-                .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.12).build() }
-                .build()
         }
         CompositionLocalProvider(
             LocalActions provides actions,

@@ -93,9 +93,12 @@ class PlaybackTest {
                     frame()?.let { it != before } == true
             }
         }
+        main { engine.pause() }
+        await("hold first occurrence") { !engine.state.value.playing && engine.state.value.index == 0 }
         click("Expand player")
         main { engine.seek(0) }
         click("Video")
+        main { if (!engine.state.value.playing) engine.toggle() }
         moving(0)
         click("Fullscreen video")
         click("Next")
@@ -237,7 +240,19 @@ class PlaybackTest {
             val state = engine.state
             main { engine.play(Playlist("Tones", tracks), tracks.first()) }
             await("decoding") { state.value.run { playing && seekable && elapsed > 500 && duration == 12000L } }
-            checkVideo(screen, model, tracks)
+            // Frame comparisons need a visible surface. Keep only this test window awake
+            // and restore it before exercising background playback.
+            val keepScreenOn = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            var alreadyAwake = false
+            main {
+                alreadyAwake = (screen.window.attributes.flags and keepScreenOn) != 0
+                if (!alreadyAwake) screen.window.addFlags(keepScreenOn)
+            }
+            try {
+                checkVideo(screen, model, tracks)
+            } finally {
+                if (!alreadyAwake) main { screen.window.clearFlags(keepScreenOn) }
+            }
             main { engine.seek(6000) }
             await("seek") { state.value.elapsed in 6000..8500 }
             main { check(screen.moveTaskToBack(true)) }
@@ -265,22 +280,34 @@ class PlaybackTest {
             check(requests.get() == before + 5)
             main { engine.toggle() }
 
-            // Exercise actual dual-decoder handoff on synthetic content. A normal
-            // single-player transition would keep the original audio session.
+            // Verify the device's actual policy. Battery Saver requires the same decoder,
+            // while a normal crossfade must transfer to a second audio session.
+            val saver = requireNotNull(app.getSystemService(android.os.PowerManager::class.java)).isPowerSaveMode
             val previousSound = model.sound.state.value.profile
             try {
                 main {
                     model.sound.update(previousSound.withPreset(EqPreset.Bass).copy(fadeSeconds = 3, mono = true))
                     engine.play(Playlist("Fade", tracks), tracks.first())
                 }
-                await("first decoder") { state.value.run { playing && index == 0 && seekable && elapsed > 500 } }
+                await("first decoder") {
+                    state.value.run { playing && index == 0 && seekable && elapsed > 500 && signal.audioSessionId > 0 }
+                }
                 val session = state.value.signal.audioSessionId
                 main { engine.seek(7000) }
-                await("crossfade handoff") {
-                    state.value.run { playing && index == 1 && elapsed > 300 && signal.audioSessionId != session }
+                if (saver) {
+                    await("single-session transition under Battery Saver") {
+                        state.value.run { playing && index == 1 && elapsed > 300 && signal.audioSessionId == session }
+                    }
+                } else {
+                    await("crossfade handoff") {
+                        state.value.run {
+                            playing && index == 1 && elapsed > 300 && signal.audioSessionId > 0 &&
+                                signal.audioSessionId != session
+                        }
+                    }
                 }
                 main { engine.toggle() }
-                await("pause during fade") { !state.value.playing }
+                await("pause after transition") { !state.value.playing }
             } finally {
                 main { model.sound.update(previousSound) }
             }

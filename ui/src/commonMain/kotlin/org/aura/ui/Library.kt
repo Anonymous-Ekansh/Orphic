@@ -571,6 +571,14 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
         mutableStateOf(if (a.saved.playlists.isEmpty() && a.saved.recent.isNotEmpty()) "Recent" else "Playlists")
     }
     var shortcut by rememberSaveable { mutableStateOf<String?>(null) }
+    val prefs = a.saved
+    val roadMix by produceState<Playlist?>(null, prefs.predictiveOfflineMixes, prefs.pauseHistory,
+        prefs.favourites, prefs.playlists, prefs.recent, prefs.hiddenTrackKeys, prefs.hiddenArtists) {
+        value = null
+        if (prefs.predictiveOfflineMixes) value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            prefs.offlineMixSuggestion()
+        }
+    }
     val section = shortcut ?: category
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     val list = a.saved.playlists.find { it.name == opened }
@@ -786,6 +794,17 @@ private fun Modifier.libraryPaging(current: String, select: (String) -> Unit): M
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             LibraryShortcut("Favourites", a.saved.favourites.size, false, Mark.Heart) { shortcut = "Favourites" }
                             LibraryShortcut("On device", page.tracks.size, page.next != null, Mark.Folder) { shortcut = "Local" }
+                        }
+                    }
+                    if (prefs.predictiveOfflineMixes) roadMix?.let { mix ->
+                        item(key = "roadMix") {
+                            SettingsValueRow(
+                                icon = Glyph.Download,
+                                title = mix.name,
+                                subtitle = "Review ${mix.tracks.size} suggestions and play saved tracks.",
+                                pos = SegmentPos.Single,
+                                onClick = { a.checkOfflineReadiness(mix) },
+                            )
                         }
                     }
                     stickyHeader(key = "categories") {
@@ -1807,7 +1826,7 @@ private class QueuePreview(tracks: List<Track>) {
                         SettingsSwitchRow(
                             icon = Glyph.History,
                             title = "Include me in listener counts",
-                            subtitle = "Send an anonymous ID, app version and last visit to Firebase.",
+                            subtitle = "Send an ID, app version and last visit to Firebase even with Pause history on. Check profile sharing below.",
                             checked = listener.countEnabled,
                             pos = SegmentPos.Middle,
                             onChange = { onCountChange(it, listener.shareProfile) },
@@ -1869,6 +1888,14 @@ private class QueuePreview(tracks: List<Track>) {
                     )
                     SettingsSwitchRow(
                         icon = Glyph.Download,
+                        title = "For the road",
+                        subtitle = "Suggest a mix in Library from favourites, playlists and recent artists. You choose what to download.",
+                        checked = s.predictiveOfflineMixes,
+                        pos = SegmentPos.Middle,
+                        onChange = { v -> a.change { it.copy(predictiveOfflineMixes = v) } },
+                    )
+                    SettingsSwitchRow(
+                        icon = Glyph.Download,
                         title = "Wi-Fi only downloads",
                         subtitle = "Block new downloads on metered connections.",
                         checked = s.wifiOnlyDownloads,
@@ -1898,7 +1925,7 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsSwitchRow(
                         icon = Glyph.History,
                         title = "Pause history",
-                        subtitle = "Pause plays, searches, scrobbling and artist graph lookups.",
+                        subtitle = "Pause play and search history, scrobbling and artist lookups. Listener count settings are separate.",
                         checked = s.pauseHistory,
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(pauseHistory = v) } },

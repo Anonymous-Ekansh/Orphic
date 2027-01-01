@@ -29,6 +29,16 @@ class OfflineExperienceTest {
         assertEquals(listOf("temp", "old", "new"), evict.map { it.key })
     }
 
+    @Test fun roadMixIsOptInAndRespectsHiddenArtistsAndPausedHistory() {
+        val recent = song("1", "Nova", "Starlight")
+        val saved = song("2", "Echo", "Noise")
+        val prefs = Listening(recent = listOf(recent), favourites = listOf(saved))
+        assertNull(prefs.offlineMixSuggestion())
+        val enabled = prefs.copy(predictiveOfflineMixes = true)
+        assertEquals(listOf(saved), enabled.copy(pauseHistory = true).offlineMixSuggestion()?.tracks)
+        assertEquals(listOf(recent), enabled.hideArtist("Echo").offlineMixSuggestion()?.tracks)
+    }
+
     @Test fun offlineSearchAndOfflineRadioWorkWithoutNetwork() {
         val t1 = song("1", "Nova", "Starlight", "LP One")
         val t2 = song("2", "Nova", "Dawn", "LP One")
