@@ -4,6 +4,26 @@ import java.nio.file.Files
 import kotlin.test.*
 
 class ListeningTest {
+    @Test fun appVolumeDefaultsPersistsAndValidatesBackups() {
+        val folder = Files.createTempDirectory("appvol").toFile()
+        try {
+            val store = ListeningStore(folder.resolve("profile.json"))
+            assertEquals(1f, store.read().appVolume)
+            val saved = Listening(appVolume = 0.42f)
+            store.write(saved)
+            assertEquals(0.42f, store.read().appVolume)
+
+            val encoded = store.encodeBackup(saved, exportedAtMs = 1_700_000_000_000L)
+            assertEquals(0.42f, store.decodeBackup(encoded).getOrThrow().library.appVolume)
+
+            val bad = store.encodeBackup(Listening(appVolume = 0.5f), exportedAtMs = 1_700_000_000_000L)
+                .replace("\"appVolume\":0.5", "\"appVolume\":1.5")
+            assertTrue(store.decodeBackup(bad).isFailure)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun setupIsOnlyForNewProfilesAndOnlyKnownStylesCanBeSent() {
         val folder = Files.createTempDirectory("setup").toFile()
         try {

@@ -363,6 +363,10 @@ class AndroidEngine(
         player?.playbackParameters = PlaybackParameters(desiredSpeed, desiredPitch)
     }
 
+    override fun setVolume(volume: Float) {
+        app.setAppVolume(volume)
+    }
+
     override fun setSkipSilence(enabled: Boolean) {
         desiredSkipSilence = enabled
         player?.let { applySkipSilence(it, enabled) }

@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import org.aura.core.*
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 // Advance at the selected speed only up to the next expected engine sample.
 // Discontinuities and direct manipulation snap to the observed position.
@@ -955,6 +956,11 @@ private fun TwinHarmonicBar(
                                     }
                                 }
                             }
+                            var showVolume by rememberSaveable { mutableStateOf(false) }
+                            var draggingVolume by remember { mutableStateOf<Float?>(null) }
+                            var lastNonZeroVolume by remember { mutableFloatStateOf(if (s.appVolume > 0.05f) s.appVolume else 1f) }
+                            val appVol = (draggingVolume ?: s.appVolume).coerceIn(0f, 1f)
+                            val volMuted = appVol <= 0.001f
                             Row(Modifier.padding(top = if (s.inlineLyrics) 4.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TrackChange(track, state.index, Modifier.weight(1f).padding(end = 6.dp)) { item ->
                                     Column(Modifier.fillMaxWidth()) {
@@ -979,7 +985,75 @@ private fun TwinHarmonicBar(
                                         item.album?.let { Label(it.title, p.sub.copy(alpha = 0.8f), Modifier.padding(top = 1.dp)) }
                                     }
                                 }
+                                Tool(
+                                    if (volMuted) Glyph.VolumeMute else Glyph.Volume,
+                                    if (showVolume) "Hide app volume" else "App volume ${(appVol * 100).roundToInt()}%",
+                                    if (showVolume || appVol < 0.995f) p.limeInk else p.sub,
+                                    20.dp,
+                                ) { showVolume = !showVolume }
                                 Favourite(track)
+                            }
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showVolume,
+                                enter = if (motion) fadeIn(tween(150)) + expandVertically(tween(200)) else EnterTransition.None,
+                                exit = if (motion) fadeOut(tween(120)) + shrinkVertically(tween(160)) else ExitTransition.None,
+                            ) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 8.dp)
+                                        .background(p.panelFill, EdgePill)
+                                        .padding(start = 4.dp, end = 14.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Tool(
+                                        if (volMuted) Glyph.VolumeMute else Glyph.Volume,
+                                        if (volMuted) "Unmute app volume" else "Mute app volume",
+                                        if (volMuted) p.limeInk else p.ink,
+                                        19.dp,
+                                    ) {
+                                        val next = if (volMuted) lastNonZeroVolume.coerceIn(0.05f, 1f) else {
+                                            lastNonZeroVolume = appVol
+                                            0f
+                                        }
+                                        draggingVolume = null
+                                        engine.setVolume(next)
+                                        actions.change { it.copy(appVolume = next) }
+                                    }
+                                    Slider(
+                                        value = appVol,
+                                        onValueChange = { value ->
+                                            val clamped = value.coerceIn(0f, 1f)
+                                            draggingVolume = clamped
+                                            if (clamped > 0.05f) lastNonZeroVolume = clamped
+                                            engine.setVolume(clamped)
+                                        },
+                                        onValueChangeFinished = {
+                                            draggingVolume?.let { committed ->
+                                                actions.change { it.copy(appVolume = committed.coerceIn(0f, 1f)) }
+                                            }
+                                            draggingVolume = null
+                                        },
+                                        valueRange = 0f..1f,
+                                        modifier = Modifier.weight(1f).semantics {
+                                            contentDescription = "Orphic app volume"
+                                        },
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = p.lime,
+                                            activeTrackColor = p.lime,
+                                            inactiveTrackColor = p.ink.copy(alpha = 0.16f),
+                                        ),
+                                    )
+                                    Text(
+                                        if (volMuted) "Muted" else "${(appVol * 100).roundToInt()}%",
+                                        color = if (appVol < 0.995f) p.limeInk else p.sub,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                                        modifier = Modifier.widthIn(min = 42.dp),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                    )
+                                }
                             }
                             Spacer(Modifier.height(6.dp))
                             OrphicSeekBar(
@@ -1078,6 +1152,7 @@ private fun TwinHarmonicBar(
 
                             val activeTools = listOfNotNull(
                                 if (s.playbackSpeed != 1f) "${s.playbackSpeed}×" else null,
+                                if (appVol < 0.995f) (if (volMuted) "Muted" else "Vol ${(appVol * 100).roundToInt()}%") else null,
                                 actions.sleepTimer.takeUnless { it == SleepTimer.Off }?.label,
                                 state.signal.badge(),
                             )

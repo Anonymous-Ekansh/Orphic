@@ -348,7 +348,7 @@ fun Orphic(
             LocalActions provides actions,
             LocalBottomPadding provides bottomClearance,
         ) {
-            if (listener == null) {
+            if (listener == null || listener.name.equals("Listener", ignoreCase = true)) {
                 ListenerWelcome(countAvailable, savingListener, listenerError, saveListener)
                 return@CompositionLocalProvider
             }

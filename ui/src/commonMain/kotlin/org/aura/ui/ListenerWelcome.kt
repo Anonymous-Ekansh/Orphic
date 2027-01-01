@@ -24,7 +24,7 @@ import org.aura.core.ListenerProfile
 
 /**
  * First-launch listener profile screen.
- * Saves the name (and optional nickname/handle) locally on this device with guest access.
+ * Requires a display name before entering Orphic.
  */
 @Composable
 internal fun ListenerWelcome(
@@ -34,21 +34,17 @@ internal fun ListenerWelcome(
     onSave: (String, String?, Boolean, Boolean) -> Unit,
 ) {
     val p = O
-    var countEnabled by rememberSaveable { mutableStateOf(false) }
-    var shareProfile by rememberSaveable { mutableStateOf(true) }
+    var countEnabled by rememberSaveable { mutableStateOf(true) }
+    var shareProfile by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var nickname by rememberSaveable { mutableStateOf("") }
 
     val cleanName = name.trim()
     val cleanNick = nickname.trim().take(ListenerProfile.MAX_LENGTH).ifEmpty { null }
-    val valid = ListenerProfile.validName(cleanName) && !saving
+    val valid = ListenerProfile.validName(cleanName) && !cleanName.equals("Listener", ignoreCase = true) && !saving
 
     fun submit() {
         if (valid) onSave(cleanName, cleanNick, countEnabled, shareProfile)
-    }
-
-    fun continueAsGuest() {
-        if (!saving) onSave("Listener", null, countEnabled, shareProfile)
     }
 
     Box(
@@ -144,8 +140,11 @@ internal fun ListenerWelcome(
                 )
             }
             Text(
-                if (countAvailable && countEnabled && shareProfile) "Firebase will receive your profile when you continue. Guests appear as Listener."
-                else "Your name and nickname stay on this device.",
+                when {
+                    countAvailable && countEnabled && shareProfile -> "Firebase will receive an anonymous ID, your name, app version and last visit."
+                    countAvailable && countEnabled -> "Firebase will receive an anonymous ID, app version and last visit. Your name stays on this device."
+                    else -> "Your name and nickname stay on this device."
+                },
                 color = p.sub,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -181,19 +180,6 @@ internal fun ListenerWelcome(
                     if (saving) "Saving…" else "Continue to Orphic",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                )
-            }
-
-            TextButton(
-                onClick = ::continueAsGuest,
-                enabled = !saving,
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-            ) {
-                Text(
-                    "Continue as guest",
-                    color = p.sub,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
                 )
             }
         }
