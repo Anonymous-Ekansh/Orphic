@@ -172,7 +172,13 @@ class ListeningStore(private val file: File) {
         private val writeLock = Any()
         private val backupJson = Json { encodeDefaults = true }
         private val OPTIONAL_FIELDS = setOf(
-            "adventure", "preferredLanguages", "preferredGenres", "lyricsTranslationLanguage",
+            "customAccentHex", "dynamicColors", "hapticsEnabled", "hiddenNavTabs",
+            "lyricsTranslationLanguage", "mobileAudioQuality", "cachePermissionConfirmed",
+            "sponsorBlockEnabled", "autoplayEnabled", "lastFmEnabled",
+            "strictDiscoveryMode", "offlineMode", "wifiOnlyDownloads",
+            "downloadStorageLimitMb", "smartOfflineCleanup", "predictiveOfflineMixes",
+            "lockScreenLyrics", "animatedArtwork",
+            "adventure", "preferredLanguages", "preferredGenres",
         )
         private val legacyKeys by lazy {
             backupJson.encodeToJsonElement(Listening.serializer(), Listening()).let {

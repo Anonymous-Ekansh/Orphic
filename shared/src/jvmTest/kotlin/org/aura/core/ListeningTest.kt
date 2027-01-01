@@ -240,6 +240,35 @@ class ListeningTest {
         }
     }
 
+    @Test fun v070BackupWithoutNewFieldsStillRestores() {
+        val folder = Files.createTempDirectory("orphic-v070-backup").toFile()
+        try {
+            val store = ListeningStore(folder.resolve("user.json"))
+            val song = Track("abc12345678", "YouTube", "Legacy Song", Artist("Artist"), durationMs = 180_000L, availability = Availability.Stream)
+            val full = Listening(favourites = listOf(song))
+            val raw = store.encodeBackup(full, exportedAtMs = 1_700_000_000L)
+            val root = kotlinx.serialization.json.Json.parseToJsonElement(raw) as kotlinx.serialization.json.JsonObject
+            val lib = root["library"] as kotlinx.serialization.json.JsonObject
+            val dropped = setOf(
+                "customAccentHex", "dynamicColors", "hapticsEnabled", "hiddenNavTabs",
+                "lyricsTranslationLanguage", "mobileAudioQuality", "cachePermissionConfirmed",
+                "sponsorBlockEnabled", "autoplayEnabled", "lastFmEnabled",
+                "strictDiscoveryMode", "offlineMode", "wifiOnlyDownloads",
+                "downloadStorageLimitMb", "smartOfflineCleanup", "predictiveOfflineMixes",
+                "lockScreenLyrics", "animatedArtwork",
+                "adventure", "preferredLanguages", "preferredGenres",
+            )
+            val v070Lib = kotlinx.serialization.json.JsonObject(lib.filterKeys { it !in dropped })
+            val v070 = kotlinx.serialization.json.JsonObject(root + ("library" to v070Lib)).toString()
+            val restored = store.decodeBackup(v070).getOrThrow()
+            assertEquals(listOf(song), restored.library.favourites)
+            assertTrue(restored.library.autoplayEnabled)
+            assertFalse(restored.library.offlineMode)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun lyricsTranslationLanguageRoundTripsAndOldBackupsStayCompatible() {
         val folder = Files.createTempDirectory("orphic-lyrics-backup").toFile()
         try {
