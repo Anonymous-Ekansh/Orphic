@@ -189,10 +189,10 @@ class AndroidEngine(
     override fun play(playlist: Playlist, start: Track, position: Int) =
         playQueue(playlist, start, position, QueueMode.Standard)
 
-    fun playQueue(playlist: Playlist, start: Track, position: Int, mode: QueueMode) {
+    fun playQueue(playlist: Playlist, start: Track, position: Int, mode: QueueMode, startMs: Long = 0L) {
         if (player == null) {
             pending.clear()
-            pending.addLast { playQueue(playlist, start, position, mode) }
+            pending.addLast { playQueue(playlist, start, position, mode, startMs) }
             connect()
             return
         }
@@ -201,7 +201,7 @@ class AndroidEngine(
             // An identical playlist replacement need not notify a controller of a timeline change.
             queueGeneration++
             if (mode == QueueMode.Offline) setVideoMode(false)
-            setMediaItems(queue.items.map { item(it, null, mode) }, queue.startIndex, 0)
+            setMediaItems(queue.items.map { item(it, null, mode) }, queue.startIndex, startMs)
             prepare()
             play()
             if (playback.value.queueGeneration != queueGeneration) sync()

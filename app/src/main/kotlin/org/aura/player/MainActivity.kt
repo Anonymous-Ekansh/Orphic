@@ -81,6 +81,13 @@ class MainActivity : ComponentActivity() {
         if (freshLaunch) handleVoiceRequest(intent)
         setContent {
             val picker = rememberLauncherForActivityResult(OpenMultipleDocuments(), model::add)
+            val queueExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) {
+                if (it != null) model.sendQueue(it)
+            }
+            val queueImporter = rememberLauncherForActivityResult(OpenDocument()) {
+                if (it != null) model.receiveQueue(it)
+            }
+            val transfer by model.transfer.collectAsStateWithLifecycle()
             val playlistExporter = rememberLauncherForActivityResult(CreateDocument("audio/x-mpegurl"), model::finishPlaylistExport)
             val backupExporter = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri ->
                 if (uri != null) model.exportBackup(uri)
@@ -263,6 +270,28 @@ class MainActivity : ComponentActivity() {
                 },
                 onConfirmBackup = { pending?.let { model.confirmRestoreBackup(it, listening) } },
                 onDismissBackup = model::dismissRestoreBackup,
+                devices = org.aura.ui.DeviceActions(
+                    session = model.remoteInfo.collectAsStateWithLifecycle().value,
+                    suggestion = model.suggestion.collectAsStateWithLifecycle().value,
+                    matches = model.suggestionMatches.collectAsStateWithLifecycle().value,
+                    pending = transfer?.let { "${it.tracks.size} tracks · ${it.tracks[it.index].title} · ${it.elapsed / 1000}s" },
+                    output = {
+                        val shown = Build.VERSION.SDK_INT >= 34 && runCatching {
+                            android.media.MediaRouter2.getInstance(this).showSystemOutputSwitcher()
+                        }.getOrDefault(false)
+                        if (!shown) runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                            .onFailure { model.message.value = "Output settings unavailable." }
+                    },
+                    cast = { runCatching { startActivity(Intent(Settings.ACTION_CAST_SETTINGS)) }
+                        .onFailure { model.message.value = "Android Cast settings unavailable." } },
+                    send = { queueExporter.launch("orphic-queue.json") },
+                    receive = { queueImporter.launch(arrayOf("application/json", "text/plain")) },
+                    accept = model::acceptQueue,
+                    dismiss = { model.transfer.value = null },
+                    remote = model::toggleRemote,
+                    search = model::searchSuggestion,
+                    respond = model::respond,
+                ),
                 exportDiagnostics = { logExporter.launch("orphic-diagnostics.txt") },
                 importHistory = { historyImporter.launch(arrayOf("application/json", "text/csv", "text/*", "application/octet-stream")) },
                 exportDiscoveryMetrics = { metricsExporter.launch("orphic-discovery-metrics.json") },
@@ -972,6 +1001,137 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         update.value = null
     }
 
+    val transfer = MutableStateFlow<QueueHandoff?>(null)
+    val remoteInfo = MutableStateFlow<String?>(null)
+    val suggestion = MutableStateFlow<String?>(null)
+    val suggestionMatches = MutableStateFlow<List<Track>?>(null)
+    private var remote: ListeningRemote? = null
+    private var remoteJob: Job? = null
+    private var suggestionJob: Job? = null
+
+    fun sendQueue(uri: Uri) {
+        val state = engine.state.value
+        viewModelScope.launch(Dispatchers.IO) {
+            message.value = runCatching {
+                val data = QueueHandoff.snapshot(state)
+                val json = data.encode()
+                checkNotNull(applicationState.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(json) }
+                "Exported ${data.tracks.size} songs. Skipped ${state.queue.size - data.tracks.size} local or unavailable songs."
+            }.getOrElse { "Couldn’t export. Select a catalogue song and check file access." }
+        }
+    }
+
+    fun receiveQueue(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val text = checkNotNull(applicationState.contentResolver.openInputStream(uri)).use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val part = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(part)
+                        if (n < 0) break
+                        require(n > 0 && out.size() + n <= QueueHandoff.MAX_BYTES)
+                        out.write(part, 0, n)
+                    }
+                    out.toByteArray().decodeToString(throwOnInvalidSequence = true)
+                }
+                transfer.value = QueueHandoff.decode(text)
+            }.onFailure { message.value = "Invalid or unreadable Orphic queue. Playback unchanged." }
+        }
+    }
+
+    fun acceptQueue() {
+        val data = transfer.value ?: return
+        transfer.value = null
+        viewModelScope.launch {
+            val offline = listening.value.offlineMode
+            val generation = engine.state.value.queueGeneration
+            if (offline && !withContext(Dispatchers.IO) { data.tracks.all(::readableOffline) }) {
+                message.value = "Some songs need a connection. Playback unchanged."
+                return@launch
+            }
+            if (listening.value.offlineMode != offline || generation != engine.state.value.queueGeneration) {
+                message.value = "Playback changed. Import the queue again to replace it."
+                return@launch
+            }
+            engine.playQueue(Playlist("Transferred queue", data.tracks), data.tracks[data.index], data.index,
+                if (offline) QueueMode.Offline else QueueMode.Standard, data.elapsed)
+        }
+    }
+
+    fun toggleRemote() {
+        if (remote != null) return stopRemote()
+        if (listening.value.offlineMode) {
+            message.value = "Turn off offline mode to host a remote."
+            return
+        }
+        if (!foreground) return
+        val session = runCatching { ListeningRemote(applicationState) }.getOrElse {
+            message.value = "Wi-Fi controls aren’t available on this device."
+            return
+        }
+        remote = session
+        remoteJob = viewModelScope.launch {
+            try {
+                val pairing = withContext(Dispatchers.IO) { session.open() }
+                if (remote !== session || !foreground || listening.value.offlineMode) return@launch
+                remoteInfo.value = pairing
+                withContext(Dispatchers.IO) {
+                    session.serve { command ->
+                        viewModelScope.launch control@{
+                            if (session !== remote || !foreground || listening.value.offlineMode) return@control
+                            when (command) {
+                                "toggle" -> engine.toggle()
+                                "next" -> engine.next()
+                                "previous" -> engine.previous()
+                                else -> if (suggestion.value == null) suggestion.value = command.removePrefix("suggest ")
+                            }
+                        }
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (session === remote) message.value = "Connect to private Wi-Fi and try again."
+            } finally {
+                if (session === remote) stopRemote() else runCatching { session.close() }
+            }
+        }
+    }
+
+    fun searchSuggestion() {
+        val query = suggestion.value ?: return
+        if (suggestionJob?.isActive == true || listening.value.offlineMode) return
+        suggestionJob = viewModelScope.launch {
+            val rows = withContext(Dispatchers.IO) {
+                runCatching { catalogue.load(query).tracks }.getOrDefault(emptyList())
+            }
+            if (suggestion.value == query) suggestionMatches.value = rows.filter {
+                it.availability == Availability.Stream && it.hasPlaybackSource() && !listening.value.isHidden(it)
+            }.take(5)
+        }
+    }
+
+    fun respond(track: Track?) {
+        if (track != null && remote != null && foreground && !listening.value.offlineMode &&
+            suggestionMatches.value?.contains(track) == true) {
+            if (engine.state.value.queueMode == QueueMode.Offline) message.value = "End the offline queue to add online requests."
+            else engine.append(track)
+        }
+        suggestionJob?.cancel()
+        suggestion.value = null
+        suggestionMatches.value = null
+    }
+
+    private fun stopRemote() {
+        val previous = remote
+        remote = null
+        runCatching { previous?.close() }
+        remoteJob?.cancel()
+        remoteInfo.value = null
+        respond(null)
+    }
+
     fun enterForeground() {
         if (foreground) return
         foreground = true
@@ -991,6 +1151,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun leaveForeground() {
+        stopRemote()
         foreground = false
         stopWatchingTransfers()
         translationForeground.value = false
@@ -3344,6 +3505,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         if (updated.offlineMode != previous.offlineMode) {
             applicationState.libraryRevision.value++
             if (updated.offlineMode) {
+                stopRemote()
                 engine.setVideoMode(false)
                 autoplayJob?.cancel()
                 countJob?.cancel()
@@ -4385,6 +4547,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
 
     override fun onCleared() {
         stopWatchingTransfers()
+        stopRemote()
         moodJob?.cancel()
         mixesJob?.cancel()
         warmGraphJob?.cancel()
