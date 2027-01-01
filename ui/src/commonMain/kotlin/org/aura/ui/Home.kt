@@ -187,6 +187,54 @@ internal fun QuickPicks(tracks: List<Track>, current: Track?, play: (Track) -> U
 }
 
 @Composable
+internal fun MixBuilderBanner(
+    mixSeed: Track,
+    onStartMix: (Track) -> Unit,
+) {
+    val p = O
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Gut)
+            .padding(top = 12.dp, bottom = 2.dp)
+            .pressScale(target = 0.98f, onClickLabel = "Start Mix Builder") { onStartMix(mixSeed) }
+            .clip(RoundedCornerShape(18.dp))
+            .background(p.lime.copy(alpha = if (p.dark) 0.14f else 0.2f))
+            .border(1.dp, p.limeInk.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(p.lime),
+            contentAlignment = Alignment.Center,
+        ) {
+            Symbol(Glyph.Spark, tint = p.onLime, size = 18.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Mix Builder",
+                color = p.limeInk,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Text(
+                "Pick two songs and we’ll bridge them",
+                color = p.sub,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Symbol(Glyph.Right, tint = p.limeInk, size = 18.dp)
+    }
+}
+
+@Composable
 internal fun SpeedDialGrid(tracks: List<Track>, current: Track?, play: (Track) -> Unit) {
     val p = O
     val items = remember(tracks) { tracks.distinctBy { it.provider to it.id }.take(6) }

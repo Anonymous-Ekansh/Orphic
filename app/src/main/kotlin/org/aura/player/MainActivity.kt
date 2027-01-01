@@ -182,6 +182,7 @@ class MainActivity : ComponentActivity() {
             val sideBActions = remember {
                 SideBActions(
                     onStart = model::startSideB,
+                    onSelectOpener = model::selectSideBOpener,
                     onSelectCloser = model::selectSideBCloser,
                     onChangeCloser = model::changeSideBCloser,
                     onSourceTab = model::setSideBSourceTab,
@@ -2293,6 +2294,26 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         sideBGraphEdges = emptyMap()
         sideBSimilarEdges = emptyMap()
         sideB.update { SideBState(revision = it.revision + 1) }
+    }
+
+    fun selectSideBOpener(opener: Track) {
+        if (!opener.hasPlaybackSource()) return
+        val closer = sideB.value.closer
+        sideBPlanJob?.cancel()
+        sideBRefreshJob?.cancel()
+        val sameAsCloser = closer != null && DiscoveryRotation.recording(closer) == DiscoveryRotation.recording(opener)
+        sideB.update {
+            it.copy(
+                opener = opener,
+                closer = if (sameAsCloser) null else it.closer,
+                plan = null, error = null, notice = null,
+                planning = false, enriching = false, refreshing = false,
+                keptKeys = emptySet(), manualKeys = emptySet(),
+                excludedRecordings = emptySet(), undo = null, expandedWhyKey = null,
+                revision = it.revision + 1,
+            )
+        }
+        if (closer != null && !sameAsCloser) selectSideBCloser(closer)
     }
 
     fun changeSideBCloser() {

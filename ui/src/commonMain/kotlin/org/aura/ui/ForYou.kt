@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.collectLatest
 // Keep ranking explanations available to the engine, but omit repetitive captions from both feeds.
 internal fun String.showRecommendationCaption(): Boolean =
     isNotBlank() && this != "New for you this week" &&
+        !equals("A late night favourite", ignoreCase = true) &&
         !startsWith("Fits your late night") && !startsWith("Fits your late-night") &&
         !startsWith("Hidden gem from ") && !startsWith("New from ")
 

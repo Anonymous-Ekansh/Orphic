@@ -120,7 +120,7 @@ data class SideBPlan(
     fun defaultPlaylistName(maxLen: Int = 60): String {
         val start = opener.title.trim().ifBlank { "Start" }.take(22).trim()
         val end = closer.title.trim().ifBlank { "End" }.take(22).trim()
-        return "Side B: $start → $end".take(maxLen).trim()
+        return "Mix: $start → $end".take(maxLen).trim()
     }
 
     companion object {
@@ -555,7 +555,7 @@ object SideBPlanner {
     private fun rejectReason(opener: Track, closer: Track): SideBOutcome.Rejected = when {
         !opener.hasPlaybackSource() -> SideBOutcome.Rejected("The opening track cannot be played directly.")
         !closer.hasPlaybackSource() -> SideBOutcome.Rejected("The closing track cannot be played directly.")
-        else -> SideBOutcome.Rejected("Choose a different closing track for Side B.")
+        else -> SideBOutcome.Rejected("Choose a different closing track for Mix Builder.")
     }
 
     private class Context(

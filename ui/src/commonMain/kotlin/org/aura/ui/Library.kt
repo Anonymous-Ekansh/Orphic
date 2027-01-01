@@ -327,7 +327,7 @@ internal fun displayLicense(raw: String?): String? {
                     if (playable) {
                         add(Triple(Glyph.Queue, "Add to queue") { a.engine.append(track); close() })
                         add(Triple(Glyph.Add, "Add to playlist") { choosing = true })
-                        add(Triple(Glyph.Spark, "Start Side B") { a.startSideB(track); close() })
+                        add(Triple(Glyph.Spark, "Start Mix Builder") { a.startSideB(track); close() })
                     }
                     if (!playable) {
                         add(Triple(Glyph.Search, "Find playable version") { close(); onFindPlayable(track) })

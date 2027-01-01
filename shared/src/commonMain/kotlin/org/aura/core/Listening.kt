@@ -221,7 +221,7 @@ data class Listening(
     }
     /** Returns a playlist name that does not collide case-insensitively with existing playlists. */
     fun uniquePlaylistName(base: String, maxLen: Int = 60): String {
-        val clean = base.trim().ifBlank { "Side B" }.take(maxLen).trim()
+        val clean = base.trim().ifBlank { "Mix" }.take(maxLen).trim()
         val names = playlists.mapTo(hashSetOf()) { it.name.lowercase() }
         if (clean.lowercase() !in names) return clean
         var index = 2
