@@ -236,7 +236,7 @@ class LyricsTranslator(
             lines.any { it.length > MAX_BATCH_CHARS || '\u0000' in it } ||
             lines.sumOf { it.length } > 64_000) return LyricsTranslationResult.Unavailable
         val before = memoryLock.withLock {
-            if (force) {
+            if (force && !cacheOnly) {
                 primaryEndpoint.wake()
                 fallbackEndpoint.wake()
             }

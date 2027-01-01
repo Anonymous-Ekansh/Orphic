@@ -223,7 +223,7 @@ class PlaybackService : MediaLibraryService() {
                     else -> null
                 },
                 floatPcm = fmt?.pcmEncoding == C.ENCODING_PCM_FLOAT,
-                eqActive = profile.enabled || profile.balance != 0 || profile.mono || profile.vocalReduction,
+                eqActive = profile.enabled || profile.balance != 0 || profile.mono || profile.vocalReductionActive,
                 codec = fmt?.codecs,
                 mimeType = fmt?.sampleMimeType,
                 bitrateKbps = bitrateKbps,

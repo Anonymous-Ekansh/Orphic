@@ -4083,9 +4083,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 lyricsTranslating.value = true
                 try {
                     val result = withContext(Dispatchers.IO) {
-                        val key = if (options.provider == TranslationProvider.DeepL) deepLKey() else null
+                        val offline = listening.value.offlineMode || engine.state.value.queueMode == QueueMode.Offline
+                        val key = if (!offline && options.provider == TranslationProvider.DeepL) deepLKey() else null
                         lyricsTranslator.translate(lineTexts, language, force = force, options = options, deepLKey = key,
-                            cacheOnly = listening.value.offlineMode || engine.state.value.queueMode == QueueMode.Offline)
+                            cacheOnly = offline)
                     }
                     lyricsTranslation.value = result
                 } catch (cancel: CancellationException) {

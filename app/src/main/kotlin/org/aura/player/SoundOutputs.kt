@@ -90,7 +90,7 @@ internal class SoundOutputs(context: Context) {
         val profile = active.value.profile
         val usb = track?.routedDevice?.takeIf { it.type in usbTypes }
         if (!eligible || track == null || usb == null || track.audioSessionId != session ||
-            profile.enabled || profile.balance != 0 || profile.mono || profile.vocalReduction || !profile.isGaplessActive) {
+            profile.enabled || profile.balance != 0 || profile.mono || profile.vocalReductionActive || !profile.isGaplessActive) {
             clearBitPerfect()
             return
         }
