@@ -1159,9 +1159,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun saveListener(name: String, nickname: String?, countEnabled: Boolean, shareProfile: Boolean) {
-        if (listener.value != null || savingListener.value || !ListenerProfile.validName(name)) return
+        val current = listener.value
+        val needsName = current == null || current.name.equals("Listener", ignoreCase = true)
+        val cleanName = name.trim()
+        if (!needsName || savingListener.value || !ListenerProfile.validName(cleanName) || cleanName.equals("Listener", ignoreCase = true)) return
         val cleanNick = nickname?.filterNot(Char::isISOControl)?.trim()?.take(ListenerProfile.MAX_LENGTH)?.ifEmpty { null }
-        persistListener(ListenerProfile(name.trim(), nickname = cleanNick,
+        persistListener(ListenerProfile(cleanName, nickname = cleanNick,
             countEnabled = countEnabled && countAvailable, shareProfile = shareProfile))
     }
 
@@ -1201,9 +1204,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 withTimeoutOrNull(30_000) { firebaseListeners.opened(profile, version) }
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // Anonymous sign-in may be offline. Try again on the next foreground visit.
-                android.util.Log.w("Orphic", "Listener count deferred")
+                android.util.Log.w("Orphic", "Listener count deferred: ${e.javaClass.simpleName}")
             }
         }
     }
