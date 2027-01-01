@@ -344,6 +344,11 @@ class HistoryStore(private val db: AuraDatabase) {
             for (record in eligible) {
                 val key = Triple(record.track.provider, record.track.id, record.playedAtMs)
                 if (!seen.add(key)) continue
+                // Older imports used the source provider even when no playable recording was known.
+                if (record.track.provider == "Import") {
+                    val legacy = if (record.track.id.startsWith("yt-")) "YouTube" else "Spotify"
+                    if (Triple(legacy, record.track.id, record.playedAtMs) in seen) continue
+                }
                 queries.recordPlay(
                     provider = record.track.provider,
                     track_id = record.track.id,
