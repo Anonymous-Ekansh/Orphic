@@ -271,12 +271,11 @@ fun Track.isDownloadedLocal(): Boolean = provider == "Device" && id.startsWith("
 
 /** Technical eligibility only. The user must separately confirm permission before starting a download. */
 fun Track.canDownloadOffline(source: MusicProvider): Boolean =
-    (availability == Availability.Stream || hasLegacySpotifySource()) &&
+    (availability == Availability.Stream || provider == "Spotify") &&
         provider == source.name && Capability.Download in source.capabilities
 
 // Allow legacy saved Spotify library entries (previously stamped MetadataOnly) to resolve via YouTube.
-private fun Track.hasLegacySpotifySource() = provider == "Spotify" && !id.startsWith("sp-")
-fun Track.hasPlaybackSource() = hasLegacySpotifySource() || availability != Availability.MetadataOnly
+fun Track.hasPlaybackSource() = provider == "Spotify" || availability != Availability.MetadataOnly
 
 /** Parses total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-524287/3456789`). */
 fun parseContentRangeTotal(header: String?): Long {
