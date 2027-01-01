@@ -20,6 +20,7 @@ import org.aura.core.*
 
 data class SideBActions(
     val onStart: (Track) -> Unit = {},
+    val onSelectOpener: (Track) -> Unit = {},
     val onSelectCloser: (Track) -> Unit = {},
     val onChangeCloser: () -> Unit = {},
     val onSourceTab: (SideBSourceTab) -> Unit = {},
@@ -57,28 +58,31 @@ internal fun SideBSheet(
     var saving by remember { mutableStateOf(false) }
     var saveName by remember { mutableStateOf("") }
     var tuningOpen by remember { mutableStateOf(false) }
+    var pickingStart by remember { mutableStateOf(false) }
 
-    val openerRec = remember(opener) { DiscoveryRotation.recording(opener) }
-    val localLibrary = remember(listening.favourites, listening.playlists, libraryTracks, openerRec) {
+    val excludedRec = remember(opener, closer, pickingStart) {
+        if (pickingStart) closer?.let(DiscoveryRotation::recording) else DiscoveryRotation.recording(opener)
+    }
+    val localLibrary = remember(listening.favourites, listening.playlists, libraryTracks, excludedRec) {
         buildList {
             addAll(listening.favourites)
             listening.playlists.forEach { addAll(it.tracks) }
             addAll(libraryTracks)
         }
-            .filter { it.hasPlaybackSource() && DiscoveryRotation.recording(it) != openerRec && !listening.isHidden(it) }
+            .filter { it.hasPlaybackSource() && (excludedRec == null || DiscoveryRotation.recording(it) != excludedRec) && !listening.isHidden(it) }
             .distinctBy { it.provider to it.id }
             .take(120)
     }
-    val recentTracks = remember(listening.recent, listening.pauseHistory, openerRec) {
+    val recentTracks = remember(listening.recent, listening.pauseHistory, excludedRec) {
         if (listening.pauseHistory) emptyList()
         else listening.recent
-            .filter { it.hasPlaybackSource() && DiscoveryRotation.recording(it) != openerRec && !listening.isHidden(it) }
+            .filter { it.hasPlaybackSource() && (excludedRec == null || DiscoveryRotation.recording(it) != excludedRec) && !listening.isHidden(it) }
             .distinctBy { it.provider to it.id }
             .take(80)
     }
-    val searchTracks = remember(state.searchResults, openerRec) {
+    val searchTracks = remember(state.searchResults, excludedRec) {
         state.searchResults
-            .filter { it.hasPlaybackSource() && DiscoveryRotation.recording(it) != openerRec }
+            .filter { it.hasPlaybackSource() && (excludedRec == null || DiscoveryRotation.recording(it) != excludedRec) }
             .distinctBy { it.provider to it.id }
     }
 
@@ -147,8 +151,11 @@ internal fun SideBSheet(
                 Column(Modifier.weight(1f)) {
                     Heading("Mix Builder", 24)
                     Text(
-                        if (closer == null) "Pick an ending song and we’ll bridge the two."
-                        else "Preview and edit before you play or save.",
+                        when {
+                            pickingStart -> "Pick a starting song for your mix."
+                            closer == null -> "Pick an ending song and we’ll bridge the two."
+                            else -> "Preview and edit before you play or save."
+                        },
                         color = p.sub,
                         fontSize = 13.sp,
                     )
@@ -158,14 +165,25 @@ internal fun SideBSheet(
 
             Spacer(Modifier.height(12.dp))
 
-            EndpointRow(label = "Start", track = opener, trailing = null)
+            EndpointRow(
+                label = "Start",
+                track = opener,
+                trailing = {
+                    TextButton(onClick = { pickingStart = !pickingStart }) {
+                        Text(if (pickingStart) "Cancel" else "Change", color = p.limeInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
             if (closer != null) {
                 Spacer(Modifier.height(6.dp))
                 EndpointRow(
                     label = "End",
                     track = closer,
                     trailing = {
-                        TextButton(onClick = actions.onChangeCloser) {
+                        TextButton(onClick = {
+                            pickingStart = false
+                            actions.onChangeCloser()
+                        }) {
                             Text("Change", color = p.limeInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     },
@@ -174,7 +192,7 @@ internal fun SideBSheet(
 
             Spacer(Modifier.height(14.dp))
 
-            if (closer == null) {
+            if (pickingStart || closer == null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SideBSourceTab.entries.forEach { tab ->
                         val active = state.sourceTab == tab
@@ -259,7 +277,12 @@ internal fun SideBSheet(
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .pressScale(target = 0.98f) { actions.onSelectCloser(track) }
+                                        .pressScale(target = 0.98f) {
+                                            if (pickingStart) {
+                                                pickingStart = false
+                                                actions.onSelectOpener(track)
+                                            } else actions.onSelectCloser(track)
+                                        }
                                         .surfacePanel(segmentPos(idx, list.size))
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
