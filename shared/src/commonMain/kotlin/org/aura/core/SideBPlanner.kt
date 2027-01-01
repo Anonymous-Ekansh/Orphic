@@ -234,22 +234,26 @@ object SideBPlanner {
         isOfflineAvailable: (Track) -> Boolean = { true },
     ): SideBOutcome {
         val goal = options.duration?.minutes?.times(60_000L)
-        val lengths = if (goal == null) emptyList() else candidates.map { it.durationMs }.filter { it > 0 }.sorted()
-        val typical = lengths.getOrNull(lengths.size / 2)?.coerceIn(60_000L, 600_000L) ?: 210_000L
-        fun length(t: Track) = t.durationMs.takeIf { it > 0 } ?: typical
-        val ends = length(opener) + length(closer)
-        val effectiveTarget = if (goal == null) targetSize
-            else 2 + ((goal - ends + typical / 2) / typical).coerceIn(0L, 58L).toInt()
         val context = prepare(
             opener, closer, candidates, listening, snapshot, nowMs,
-            artistGenres, graphEdges, similarArtistEdges, effectiveTarget,
+            artistGenres, graphEdges, similarArtistEdges, targetSize,
             options, acoustic, isOfflineAvailable,
         ) ?: return rejectReason(opener, closer)
         if (context.error != null) return SideBOutcome.Rejected(context.error)
 
-        val steps = (context.target - 2).coerceAtLeast(0)
+        // Estimate only from the bounded, playable pool. Online or excluded tracks must
+        // not determine the search depth of a downloaded-only mix.
+        val lengths = if (goal == null) emptyList() else context.pool.map { it.durationMs }.filter { it > 0 }.sorted()
+        val typical = lengths.getOrNull(lengths.size / 2)?.coerceIn(60_000L, 600_000L) ?: 210_000L
+        fun length(t: Track) = t.durationMs.takeIf { it > 0 } ?: typical
+        val ends = length(opener) + length(closer)
+        val steps = when {
+            goal == null -> context.target - 2
+            goal <= ends -> 0
+            else -> ((goal - ends + typical / 2) / typical).coerceIn(1L, 58L).toInt()
+        }
         if (steps == 0 || context.pool.isEmpty()) {
-            return SideBOutcome.Ready(context.finish(emptyList(), 0.0, usedOnlineEnrichment))
+            return SideBOutcome.Ready(context.finish(emptyList(), 0.0, usedOnlineEnrichment, plannedCount = steps + 2))
         }
 
         data class Beam(
@@ -331,7 +335,7 @@ object SideBPlanner {
         } ?: bestComplete
 
         val intermediates = chosen.path.map { context.pool[it] }
-        return SideBOutcome.Ready(context.finish(intermediates, chosen.score, usedOnlineEnrichment))
+        return SideBOutcome.Ready(context.finish(intermediates, chosen.score, usedOnlineEnrichment, plannedCount = steps + 2))
     }
 
     /** Simple single-step greedy baseline used in tests to compare against bounded beam search. */
@@ -799,6 +803,7 @@ object SideBPlanner {
             pathScore: Double,
             usedOnlineEnrichment: Boolean,
             listening: Listening? = null,
+            plannedCount: Int = target,
         ): SideBPlan {
             val tracks = listOf(opener) + intermediates + listOf(closer)
             val (durationMs, unknownDuration) = SideBPlan.computeDuration(tracks)
@@ -822,7 +827,7 @@ object SideBPlanner {
                     SideBConnection.Partial to "No intermediate tracks were available, so only your two chosen songs are included."
                 sharedEdges == 0 ->
                     SideBConnection.Weak to "No strong metadata or graph connection found between these songs. Review the order or pick another ending track."
-                tracks.size < target && ratio >= 0.5 ->
+                tracks.size < plannedCount && ratio >= 0.5 ->
                     SideBConnection.Partial to "Built a shorter ${tracks.size}-track mix from available songs using shared artists, tags, or graph links."
                 ratio >= 0.65 ->
                     SideBConnection.Strong to if (pausedHistory) {
@@ -843,7 +848,7 @@ object SideBPlanner {
                 note = note,
                 pathScore = pathScore,
                 sharedEdgeCount = sharedEdges,
-                targetSize = target,
+                targetSize = plannedCount,
                 totalDurationMs = durationMs,
                 hasUnknownDuration = unknownDuration,
                 pausedHistory = pausedHistory,

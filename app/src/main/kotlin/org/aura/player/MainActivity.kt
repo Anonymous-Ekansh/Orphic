@@ -2179,7 +2179,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     fun updateSideBOptions(options: SideBOptions) {
+        val previous = sideB.value
         sideB.update { it.copy(options = options) }
+        if (previous.options.availability != options.availability && previous.searchQuery.isNotBlank()) {
+            searchSideB(previous.searchQuery)
+        }
         val closer = sideB.value.closer
         if (sideB.value.opener != null && closer != null) selectSideBCloser(closer)
     }
