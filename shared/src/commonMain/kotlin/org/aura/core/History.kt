@@ -69,10 +69,17 @@ data class PlayRecord(
 )
 
 /** SQLDelight-backed play-event store powering Forgotten Favourites, stats, recaps, and taste seeds. */
-private fun historyAvailability(provider: String, id: String): Availability = when {
-    provider == "Device" -> Availability.Local
-    provider == "Import" || (provider == "YouTube" && id.startsWith("yt-") && id.length != 11) ||
-        (provider == "Spotify" && id.startsWith("sp-")) -> Availability.MetadataOnly
+// Only old history importers synthesized these identifiers. Keep playback eligibility
+// for saved Spotify catalogue entries independent of a history file's naming convention.
+private fun historyProvider(provider: String, id: String): String = when {
+    provider == "Spotify" && id.startsWith("sp-") -> "Import"
+    provider == "YouTube" && id.startsWith("yt-") && id.length != 11 -> "Import"
+    else -> provider
+}
+
+private fun historyAvailability(provider: String, id: String): Availability = when (historyProvider(provider, id)) {
+    "Device" -> Availability.Local
+    "Import" -> Availability.MetadataOnly
     else -> Availability.Stream
 }
 
@@ -179,7 +186,7 @@ class HistoryStore(private val db: AuraDatabase) {
     ): PlayRecord = PlayRecord(
         track = Track(
             id = trackId,
-            provider = provider,
+            provider = historyProvider(provider, trackId),
             title = title,
             artist = Artist(artist),
             album = album?.let { Album(it, artwork) },
@@ -261,7 +268,7 @@ class HistoryStore(private val db: AuraDatabase) {
     fun durableTracks(nowMs: Long): List<DurableTrack> =
         queries.durableTracks(nowMs - 365L * TasteEngine.DAY_MS, nowMs).executeAsList().map { row ->
             DurableTrack(
-                Track(row.track_id, row.provider, row.title, Artist(row.artist),
+                Track(row.track_id, historyProvider(row.provider, row.track_id), row.title, Artist(row.artist),
                     album = row.album?.let { Album(it, row.artwork) }, durationMs = row.duration_ms,
                     artwork = row.artwork,
                     availability = historyAvailability(row.provider, row.track_id)),
@@ -282,7 +289,7 @@ class HistoryStore(private val db: AuraDatabase) {
             RankedTrack(
                 track = Track(
                     id = row.track_id,
-                    provider = row.provider,
+                    provider = historyProvider(row.provider, row.track_id),
                     title = row.title,
                     artist = Artist(row.artist),
                     album = row.album?.let { Album(it, row.artwork) },
@@ -316,7 +323,7 @@ class HistoryStore(private val db: AuraDatabase) {
         ).executeAsList().map { row ->
             Track(
                 id = row.track_id,
-                provider = row.provider,
+                provider = historyProvider(row.provider, row.track_id),
                 title = row.title,
                 artist = Artist(row.artist),
                 album = row.album?.let { Album(it, row.artwork) },
