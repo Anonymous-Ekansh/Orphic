@@ -240,7 +240,19 @@ class PlaybackTest {
             val state = engine.state
             main { engine.play(Playlist("Tones", tracks), tracks.first()) }
             await("decoding") { state.value.run { playing && seekable && elapsed > 500 && duration == 12000L } }
-            checkVideo(screen, model, tracks)
+            // Frame comparisons need a visible surface. Keep only this test window awake
+            // and restore it before exercising background playback.
+            val keepScreenOn = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            var alreadyAwake = false
+            main {
+                alreadyAwake = (screen.window.attributes.flags and keepScreenOn) != 0
+                if (!alreadyAwake) screen.window.addFlags(keepScreenOn)
+            }
+            try {
+                checkVideo(screen, model, tracks)
+            } finally {
+                if (!alreadyAwake) main { screen.window.clearFlags(keepScreenOn) }
+            }
             main { engine.seek(6000) }
             await("seek") { state.value.elapsed in 6000..8500 }
             main { check(screen.moveTaskToBack(true)) }
