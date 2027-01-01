@@ -36,6 +36,9 @@ kotlin {
             implementation(project.dependencies.platform("com.google.firebase:firebase-bom:34.12.0"))
             implementation("com.google.firebase:firebase-auth")
             implementation("com.google.firebase:firebase-firestore")
+            // NewPipe uses protobuf-javalite 4.36, which owns DescriptorProtos.
+            // Firestore's older transitive 18.x packages a second copy.
+            implementation("com.google.firebase:protolite-well-known-types:19.0.0")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
         }
         jvmTest.dependencies {
