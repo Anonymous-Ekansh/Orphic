@@ -36,6 +36,7 @@ class AndroidEngine(
     private var closed = false
     private var reconnect: Job? = null
     private var queueGeneration = 0L
+    private var positionGeneration = 0L
 
     init {
         scope.launch {
@@ -121,6 +122,13 @@ class AndroidEngine(
         connection = null
     }
 
+    override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
+    ) {
+        // Also covers Bluetooth, Android Auto and notification seeks, including repeated IDs.
+        positionGeneration++
+    }
+
     override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
         if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) queueGeneration++
     }
@@ -175,7 +183,7 @@ class AndroidEngine(
         val p = player ?: return null
         if (p.currentMediaItem?.mediaId != key || p.playerError != null) return null
         return AudioClock(p.currentPosition.coerceAtLeast(0), p.isPlaying, p.playbackParameters.speed,
-            p.playbackState == Player.STATE_READY)
+            p.playbackState == Player.STATE_READY, positionGeneration)
     }
 
     override fun play(playlist: Playlist, start: Track, position: Int) =
@@ -358,7 +366,7 @@ class AndroidEngine(
     }
 
     override fun setVideoMode(enabled: Boolean) {
-        if (enabled && playback.value.queueMode == QueueMode.Offline) return
+        if (enabled && (app.preferences.offlineMode || playback.value.queueMode == QueueMode.Offline)) return
         if (desiredVideoMode == enabled) return
         desiredVideoMode = enabled
         app.videoActive.value = enabled

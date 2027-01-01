@@ -7,8 +7,6 @@ plugins {
 
 kotlin {
     jvmToolchain(17)
-    // NewPipeExtractor 0.27.2 ships Kotlin 2.5 metadata; its JVM bytecode runs on Kotlin 2.1.
-    compilerOptions { freeCompilerArgs.add("-Xskip-metadata-version-check") }
     androidTarget()
     jvm()
     @OptIn(org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi::class)
@@ -27,16 +25,15 @@ kotlin {
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1")
         }
         named("jvmCommonMain").dependencies {
-            implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2") {
-                // NPE 0.27.2 declares Kotlin 2.5 stdlib; this project compiles with Kotlin 2.1.
-                exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
-            }
+            // Last Java-only extractor before the 2.5 metadata migration in 0.27.2.
+            implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
             implementation("io.ktor:ktor-client-okhttp:3.1.3")
         }
         commonTest.dependencies { implementation(kotlin("test")) }
         androidMain.dependencies {
             api("app.cash.sqldelight:android-driver:2.1.0")
-            implementation(project.dependencies.platform("com.google.firebase:firebase-bom:35.3.0"))
+            // 34.13+ ships Auth metadata newer than this project's Kotlin/Android lint.
+            implementation(project.dependencies.platform("com.google.firebase:firebase-bom:34.12.0"))
             implementation("com.google.firebase:firebase-auth")
             implementation("com.google.firebase:firebase-firestore")
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
