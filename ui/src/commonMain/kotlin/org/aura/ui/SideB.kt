@@ -89,7 +89,7 @@ internal fun SideBSheet(
             titleContentColor = p.ink,
             textContentColor = p.sub,
             shape = RoundedCornerShape(22.dp),
-            title = { Heading("Save Side B", 22) },
+            title = { Heading("Save Mix Builder", 22) },
             text = {
                 OutlinedTextField(
                     value = saveName,
@@ -145,15 +145,15 @@ internal fun SideBSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
-                    Heading("Side B", 24)
+                    Heading("Mix Builder", 24)
                     Text(
-                        if (closer == null) "Choose the ending song to build a mix between them."
+                        if (closer == null) "Pick an ending song and we’ll bridge the two."
                         else "Preview and edit before you play or save.",
                         color = p.sub,
                         fontSize = 13.sp,
                     )
                 }
-                Tool(Glyph.Remove, "Close Side B", tint = p.sub, size = 20.dp, action = actions.onDismiss)
+                Tool(Glyph.Remove, "Close Mix Builder", tint = p.sub, size = 20.dp, action = actions.onDismiss)
             }
 
             Spacer(Modifier.height(12.dp))
@@ -265,15 +265,8 @@ internal fun SideBSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Cover(track, Modifier.size(44.dp), shape = RoundedCornerShape(10.dp))
-                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                    Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                         TrackTitle(track, false, Modifier.fillMaxWidth())
-                                        Text(
-                                            track.artist.name,
-                                            color = p.sub,
-                                            fontSize = 12.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
                                     }
                                     Text("Pick", color = p.limeInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
@@ -291,7 +284,7 @@ internal fun SideBSheet(
                     }
                 }
             } else if (state.planning && activePlan == null) {
-                Text("Planning Side B…", color = p.sub, fontSize = 13.sp, modifier = Modifier.padding(vertical = 20.dp))
+                Text("Building your mix…", color = p.sub, fontSize = 13.sp, modifier = Modifier.padding(vertical = 20.dp))
             } else if (activePlan != null) {
                 val plan = activePlan
                 val libraryActions = LocalActions.current
@@ -457,7 +450,7 @@ internal fun SideBSheet(
                 val mixName = plan.defaultPlaylistName()
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     DownloadListTool(mixName) { libraryActions.downloadPlaylist(Playlist(mixName, plan.tracks)) }
-                    Text(if (mixName in libraryActions.playlistDownloads) "Downloading Side B" else "Download Side B",
+                    Text(if (mixName in libraryActions.playlistDownloads) "Downloading mix" else "Download mix",
                         color = p.sub, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(8.dp))

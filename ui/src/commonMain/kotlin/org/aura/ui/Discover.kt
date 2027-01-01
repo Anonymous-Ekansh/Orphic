@@ -673,6 +673,14 @@ private fun SearchStart(
                             "Spotlight", cards = features.map { RecommendationCard(it, "home") }), track)
                     }, replay, preferences, feed.loading, visible, onVisibleRecommendations)
                 }
+                item(key = "mixBuilder") {
+                    val mixSeed = current?.takeIf { it.hasPlaybackSource() }
+                        ?: features.firstOrNull { it.hasPlaybackSource() }
+                        ?: trending.firstOrNull { it.hasPlaybackSource() }
+                    if (mixSeed != null) {
+                        MixBuilderBanner(mixSeed = mixSeed, onStartMix = a.startSideB)
+                    }
+                }
                 // Home tab banner: opens the personal For You screen.
                 if ("ForYou" in a.saved.hiddenNavTabs) item(key = "forYou") {
                     ForYouBanner(forYouSections, a.saved.adventure, onOpenForYou)
