@@ -126,6 +126,15 @@ private fun Float.db() = "${(this * 10).roundToInt() / 10f} dB"
                 }, -100f..100f) { update(s.copy(balance = if (abs(it) < 3) 0 else it.roundToInt())) }
                 SoundSwitch("Mono audio", s.mono) { update(s.copy(mono = it)) }
                 SoundSwitch("Karaoke vocal reduction", s.vocalReduction) { update(s.copy(vocalReduction = it)) }
+                if (s.vocalReduction) {
+                    if (s.mono) Label("Vocal reduction is paused while mono is on.", p.sub)
+                    else {
+                        SoundSlider("Center reduction", s.vocalReductionPercent.toFloat(), "${s.vocalReductionPercent}%", 0f..100f) {
+                            update(s.copy(vocalReductionPercent = it.roundToInt()))
+                        }
+                        Label("For stereo tracks. Centered instruments may also get quieter.", p.sub)
+                    }
+                }
                 SoundSwitch("Resume on Bluetooth reconnect", s.resumeBluetooth) { update(s.copy(resumeBluetooth = it)) }
                 Label("Same identifiable headset within 30 seconds", p.sub)
             }

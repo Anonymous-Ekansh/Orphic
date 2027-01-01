@@ -18,19 +18,22 @@ internal class DeepLLyrics(private val client: HttpClient, private val now: () -
     suspend fun translate(texts: List<String>, source: String, target: String, key: String?): LyricsTranslationResult {
         if (key.isNullOrBlank() || key.any { it.isWhitespace() || it.isISOControl() })
             return LyricsTranslationResult.ProviderError("Enter a DeepL API Free key in the translation menu.")
-        val output = mutableMapOf<String, String>()
+        val output = ArrayList<String>(texts.size)
         val detected = mutableMapOf<String, Int>()
-        val unique = texts.distinct()
+        // Keep repeats in their own verse context. Deduplicate only within one request.
         var start = 0
-        while (start < unique.size) {
+        while (start < texts.size) {
             if (now() < resumeAt.value) return LyricsTranslationResult.RateLimited
             var end = start
             var length = 0
-            while (end < unique.size && end - start < 40 && length + unique[end].length <= 12_000) {
-                length += unique[end++].length
+            while (end < texts.size && end - start < 24 && length + texts[end].length <= 8_000) {
+                length += texts[end++].length
             }
             if (end == start) return LyricsTranslationResult.Unavailable
-            val group = unique.subList(start, end)
+            val verse = texts.subList(start, end)
+            val group = verse.distinct()
+            val context = texts.subList((start - 2).coerceAtLeast(0), (end + 2).coerceAtMost(texts.size))
+            val answers = mutableMapOf<String, String>()
             val payload = buildJsonObject {
                 putJsonArray("text") { group.forEach { add(it) } }
                 put("target_lang", when (target.lowercase()) {
@@ -40,7 +43,7 @@ internal class DeepLLyrics(private val client: HttpClient, private val now: () -
                     else -> target.uppercase()
                 })
                 if (source != "auto") put("source_lang", source.substringBefore('-').uppercase())
-                put("context", group.joinToString("\n").take(3000))
+                put("context", context.joinToString("\n"))
                 put("split_sentences", "0")
                 put("preserve_formatting", true)
             }
@@ -74,17 +77,18 @@ internal class DeepLLyrics(private val client: HttpClient, private val now: () -
                 val text = (item["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
                 val language = (item["detected_source_language"] as? JsonPrimitive)?.contentOrNull?.lowercase()
                 if (text.isNullOrEmpty() || language.isNullOrBlank()) return LyricsTranslationResult.Unavailable
-                output[group[index]] = text
+                answers[group[index]] = text
                 detected[language] = (detected[language] ?: 0) + group[index].length
             }
+            verse.mapTo(output) { answers.getValue(it) }
             start = end
         }
         val from = detected.maxByOrNull { it.value }?.key ?: return LyricsTranslationResult.Unavailable
-        if (texts.all { it == output[it] }) {
+        if (texts == output) {
             return if (detected.size == 1 && from == target.lowercase().substringBefore('-'))
                 LyricsTranslationResult.SameLanguage(from)
             else LyricsTranslationResult.ProviderError("DeepL returned the original text. Check the source language.")
         }
-        return LyricsTranslationResult.Translated(texts.map { output.getValue(it) }, from, target)
+        return LyricsTranslationResult.Translated(output, from, target)
     }
 }

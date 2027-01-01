@@ -1347,7 +1347,8 @@ private fun RomanizeChip(active: Boolean, onClick: () -> Unit) {
             .clip(EdgePill)
             .background(if (active) p.lime.copy(alpha = if (p.dark) 0.16f else 0.24f) else p.raised)
             .border(0.8.dp, if (active) p.limeInk.copy(alpha = 0.36f) else p.hairlineStrong, EdgePill)
-            .clickable(onClickLabel = "Toggle romanized lyrics", onClick = onClick)
+            .heightIn(min = 48.dp)
+            .clickable(onClickLabel = if (active) "Hide pronunciation" else "Show pronunciation", onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1386,7 +1387,7 @@ private fun LyricsPanel(
     val translatedLines = (translation as? LyricsTranslationResult.Translated)?.lines
     val statusText = lyricsTranslationStatus(translationLanguage, translating, translation)
     val canRomanize = remember(lyrics) { lyrics != null && LyricRomanizer.hasNonLatinScript(lyrics) }
-    var romanize by remember(lyrics) { mutableStateOf(false) }
+    var romanize by remember { mutableStateOf(false) }
     val romanizedLines = remember(lyrics, romanize) {
         if (!romanize || lyrics == null) null
         else lyrics.lines.map { l -> LyricRomanizer.romanize(l.text).takeIf { it.isNotBlank() && it != l.text } }

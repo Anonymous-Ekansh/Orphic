@@ -227,6 +227,7 @@ class LyricsTranslator(
         force: Boolean = false,
         options: TranslationOptions = TranslationOptions(),
         deepLKey: String? = null,
+        cacheOnly: Boolean = false,
     ): LyricsTranslationResult {
         if (options.source != "auto" && LyricsTranslationLanguages.find(options.source) == null)
             return LyricsTranslationResult.Unavailable
@@ -235,7 +236,7 @@ class LyricsTranslator(
             lines.any { it.length > MAX_BATCH_CHARS || '\u0000' in it } ||
             lines.sumOf { it.length } > 64_000) return LyricsTranslationResult.Unavailable
         val before = memoryLock.withLock {
-            if (force) {
+            if (force && !cacheOnly) {
                 primaryEndpoint.wake()
                 fallbackEndpoint.wake()
             }
@@ -254,7 +255,7 @@ class LyricsTranslator(
         }
 
         val key = cacheKey(options.provider.name + "/" + options.source + "/" + target, lines)
-        if (force) {
+        if (force && !cacheOnly) {
             memoryLock.withLock { memory.remove(key) }
         } else {
             val cached = memoryLock.withLock {
@@ -277,6 +278,7 @@ class LyricsTranslator(
             }
         }
 
+        if (cacheOnly) return LyricsTranslationResult.ProviderError("This translation hasn’t been saved offline yet.")
         if (options.provider == TranslationProvider.DeepL) {
             val response = withTimeoutOrNull(40_000L) {
                 deepL.translate(slots.map { it.text }, options.source, target, deepLKey)

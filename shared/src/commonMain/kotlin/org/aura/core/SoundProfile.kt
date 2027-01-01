@@ -56,7 +56,10 @@ data class SoundProfile(
     val resumeBluetooth: Boolean = false,
     val transitionMode: TransitionMode = TransitionMode.Gapless,
     val vocalReduction: Boolean = false,
+    val vocalReductionPercent: Int = 80,
 ) {
+    val vocalReductionActive: Boolean get() = vocalReduction && !mono && vocalReductionPercent > 0
+
     val effectiveTransitionMode: TransitionMode
         get() = if (transitionMode == TransitionMode.Gapless && fadeSeconds > 0) TransitionMode.Crossfade else transitionMode
 
