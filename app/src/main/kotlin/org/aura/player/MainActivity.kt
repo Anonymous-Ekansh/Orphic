@@ -508,6 +508,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
         scope = viewModelScope,
         httpClient = (app as AuraApp).streamHttpClient,
         youtube = youtube,
+        spotify = spotify,
         diagnostics = { msg -> (app as AuraApp).recordDiagnostic(msg) },
         clock = engine::audioClock,
     )
