@@ -1933,7 +1933,7 @@ private class QueuePreview(tracks: List<Track>) {
                     SettingsSwitchRow(
                         icon = Glyph.Spark,
                         title = "Strict discovery mode",
-                        subtitle = "Hide previously heard tracks and alternate uploads from Discover Weekly and Fresh Releases.",
+                        subtitle = "Hide previously heard tracks and alternate uploads from Discover Weekly, Artist Picks and Fresh Releases.",
                         checked = s.strictDiscoveryMode,
                         pos = SegmentPos.Middle,
                         onChange = { v -> a.change { it.copy(strictDiscoveryMode = v) } },

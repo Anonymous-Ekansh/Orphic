@@ -123,7 +123,7 @@ object HistoryImport {
                 ms >= 90_000L -> ListenOutcome.Substantial
                 else -> ListenOutcome.Partial
             }
-            out += toRecord("Spotify", uriId, title, artist, album, ms, ts, outcome)
+            out += toRecord("Import", uriId, title, artist, album, ms, ts, outcome)
         }
         return HistoryImportResult(HistoryImportFormat.SpotifyExtended, out, skipped)
     }
@@ -150,9 +150,12 @@ object HistoryImport {
                 skipped++
                 continue
             }
-            val videoId = titleUrl.substringAfter("v=", "").substringBefore('&').takeIf { it.length == 11 }
-                ?: syntheticId("yt", artist, title)
-            out += toRecord("YouTube", videoId, title, artist, null, 60_000L, ts, ListenOutcome.Legacy)
+            val videoId = runCatching { java.net.URI(titleUrl) }.getOrNull()
+                ?.takeIf { it.host?.lowercase() in setOf("youtube.com", "www.youtube.com", "music.youtube.com", "m.youtube.com") }
+                ?.rawQuery?.split('&')?.firstOrNull { it.startsWith("v=") }?.substringAfter('=')
+                ?.takeIf { it.length == 11 && it.all { ch -> ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch == '-' || ch == '_' } }
+            out += toRecord(if (videoId == null) "Import" else "YouTube", videoId ?: syntheticId("yt", artist, title),
+                title, artist, null, 60_000L, ts, ListenOutcome.Legacy)
         }
         return HistoryImportResult(HistoryImportFormat.YouTubeTakeout, out, skipped)
     }
@@ -260,7 +263,7 @@ object HistoryImport {
                 title = title,
                 artist = Artist(artist),
                 album = album?.let { Album(it) },
-                durationMs = playTimeMs,
+                durationMs = 0L, // Time listened is not the length of the recording.
                 availability = if (provider == "Import") Availability.MetadataOnly else Availability.Stream,
             ),
             playedAtMs = tsMs,

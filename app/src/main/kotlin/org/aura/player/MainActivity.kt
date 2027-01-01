@@ -1855,7 +1855,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             if (forYouSections.value.isEmpty() && tasteRevision == 0L) {
                 val cached = withContext(Dispatchers.IO) { forYouCache.load() }
                 if (listening.value.pauseHistory) return@launch
-                if (tasteRevision == 0L && cached != null && cached.sections.isNotEmpty() && forYouSections.value.isEmpty()) {
+                if (!listening.value.strictDiscoveryMode && tasteRevision == 0L && cached != null && cached.sections.isNotEmpty() && forYouSections.value.isEmpty()) {
                     forYouSections.value = cached.sections.map { row ->
                         row.copy(cards = row.cards.filterNot { listening.value.isHidden(it.track) })
                     }.filter { it.cards.isNotEmpty() }
@@ -1899,6 +1899,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             return
         }
         forYouJob?.cancel()
+        if (listeningNow.strictDiscoveryMode) forYouSections.value = forYouSections.value.filterNot {
+            it.kind == SmartSection.DiscoverWeekly || it.kind == SmartSection.FreshReleases
+        }
         forYouLoading.value = true
         forYouNotice.value = null
         val revision = tasteRevision
@@ -1926,7 +1929,11 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                 lastTasteSnapshot = snapshot
                 val ranker = OnDeviceRanker.fromState(state.ranker)
                 val sections = coroutineScope {
-                    val sources = SectionSources(this)
+                    val memoryKeys = if (listeningNow.strictDiscoveryMode) withContext(Dispatchers.IO) {
+                        discoveryMemory.backfillIfEmpty(historyStore, listeningNow, now)
+                        discoveryMemory.familiarRecordingKeys()
+                    } else emptySet()
+                    val sources = SectionSources(this, memoryKeys)
                     val gate = Semaphore(3)
                     val completed = mutableMapOf<String, RecommendationSection>()
                     val previous = forYouSections.value.associateBy { it.id }
@@ -1977,7 +1984,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
     }
 
     /** Memoize requests only within this refresh. Concurrent rows share one provider call. */
-    private inner class SectionSources(private val scope: CoroutineScope) {
+    private inner class SectionSources(private val scope: CoroutineScope, val familiar: Set<String>) {
         private val lock = Mutex()
         private val calls = mutableMapOf<String, Deferred<Feed?>>()
         suspend fun get(key: String, load: suspend () -> Feed?): Feed? {
@@ -1996,6 +2003,25 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }
             return work.await()
         }
+    }
+
+    /** One artist and one album per refresh. Reuse the response across discovery shelves. */
+    private suspend fun SectionSources.albumTracks(artist: String, now: Long): List<Track> {
+        if (listening.value.offlineMode || listening.value.pauseHistory || artist.isBlank()) return emptyList()
+        return get("album:$artist") {
+            val albums = spotify.browse(artist, 0, SearchFilter.Albums).collections
+                .filter { it.kind == CollectionKind.Album &&
+                    RecommendationEngine.primaryArtistKey(it.subtitle.substringBefore(" · ")) ==
+                        RecommendationEngine.primaryArtistKey(artist) }
+            if (albums.isEmpty()) return@get null
+            val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            val latest = albums.firstOrNull { it.subtitle.substringAfterLast(" · ").toIntOrNull() == year }
+            val index = (TasteEngine.dayKey(now) % albums.size).toInt()
+            val album = if (index % 2 == 0) latest ?: albums[index] else albums[index]
+            val tracks = spotify.collection(album, 0).tracks
+                .filter { it.durationMs > 0L && it.hasPlaybackSource() }
+            Feed(tracks = tracks, heading = album.subtitle.substringAfterLast(" · "))
+        }?.tracks.orEmpty()
     }
 
     private suspend fun buildForYouSection(
@@ -2017,19 +2043,25 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             loading = false,
             notice = notice,
         )
+        val artists = (snapshot.topArtists + listeningNow.favourites.map { it.artist.name })
+            .filter { RecommendationEngine.isHideableArtist(it) &&
+                RecommendationEngine.primaryArtistKey(it) !in listeningNow.hiddenArtists }.distinct().take(12)
+        val artist = artists.getOrNull((TasteEngine.dayKey(now) % artists.size.coerceAtLeast(1)).toInt())
         if (request.localOnly) {
             val base = SmartSectionPlanner.rankLocal(request, snapshot, listeningNow, now, hour, ranker, limit = 12, quality = quality)
-            if (request.kind == SmartSection.HiddenGems && base.size < 12 && !listeningNow.pauseHistory) {
+            if (request.kind == SmartSection.HiddenGems && !listeningNow.pauseHistory) {
                 val loved = (listeningNow.favourites.map { it.artist.name } + snapshot.topArtists).toSet()
                 val topKeys = allStats.value.topTracks.mapTo(HashSet()) { RecommendationEngine.trackKey(it.track) } +
                     snapshot.trackSignals.values.filter { it.plays >= 2 }.mapTo(HashSet()) { RecommendationEngine.trackKey(it.track) }
-                val memMap = withContext(Dispatchers.IO) { runCatching { discoveryMemory.all().associateBy { it.recordingKey } }.getOrDefault(emptyMap()) }
-                val localPool = listeningNow.playlists.flatMap { it.tracks } + listeningNow.recent
+                val album = artist?.let { sources.albumTracks(it, now) }.orEmpty()
+                val localPool = (album + listeningNow.playlists.flatMap { it.tracks } + listeningNow.recent)
+                    .filter { !snapshot.coolingDown(it) && snapshot.rotation.penalty(it, now) < 1.0 }
+                val memMap = withContext(Dispatchers.IO) { discoveryMemory.lookup(localPool) }
                 val used = base.mapTo(HashSet()) { DiscoveryVariant.recordingKey(it.track) }
-                val deep = DeepCuts.pick(loved, topKeys, localPool, memMap, listeningNow, limit = 12 - base.size)
-                    .filter { DiscoveryVariant.recordingKey(it) !in used }
-                    .map { RecommendationCard(it, request.key, request.title, "Deep cut from ${it.artist.name}", 0.5) }
-                return result(base + deep)
+                val deep = DeepCuts.pick(loved, topKeys, localPool.filter { DiscoveryVariant.recordingKey(it) !in used },
+                    memMap, listeningNow, limit = maxOf(2, 12 - base.size))
+                    .map { RecommendationCard(it, request.key, request.title, "Hidden gem from ${it.artist.name}", 0.5) }
+                return result(base.take(12 - deep.size) + deep)
             }
             return result(base)
         }
@@ -2045,6 +2077,9 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             }
         }
         val relatedKeys = candidates.keys.toSet()
+        if (request.kind in setOf(SmartSection.DiscoverWeekly, SmartSection.FreshReleases) && artist != null) {
+            sources.albumTracks(artist, now).forEach { candidates.putIfAbsent(recTrackKey(it), it) }
+        }
         for (query in request.queries.take(2)) {
             if (candidates.values.count { it.hasPlaybackSource() && !listeningNow.isHidden(it) &&
                     !snapshot.coolingDown(it) && snapshot.rotation.penalty(it, now) < 1.0 } >= 24) break
@@ -2056,12 +2091,12 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             feed.notice?.let { if (notice == null) notice = it }
             feed.tracks.forEach { candidates.putIfAbsent("${it.provider}:${it.id}", it) }
         }
-        val memoryKeys = if (listeningNow.strictDiscoveryMode) {
-            withContext(Dispatchers.IO) { runCatching { discoveryMemory.familiarRecordingKeys() }.getOrDefault(emptySet()) }
-        } else emptySet()
+        val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val dated = if (request.kind == SmartSection.FreshReleases)
+            candidates.values.filter { it.album?.releaseYear == year } else emptyList()
         val ranked = SmartSectionPlanner.rank(
             request = request,
-            candidates = candidates.values.toList(),
+            candidates = dated.ifEmpty { candidates.values.toList() },
             snapshot = snapshot,
             listening = listeningNow,
             nowMs = now,
@@ -2070,9 +2105,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             limit = 16, // Four reserves for cross-shelf deduplication.
             quality = quality,
             relatedKeys = relatedKeys,
-            memoryKeys = memoryKeys,
+            memoryKeys = sources.familiar,
         )
-        return result(ranked, if (ranked.isEmpty()) notice else null)
+        val row = result(ranked, if (ranked.isEmpty()) notice else null)
+        return if (dated.isEmpty()) row else row.copy(title = "Fresh Releases", subtitle = "Albums released in $year")
     }
 
     fun startSideB(opener: Track) {
@@ -3313,6 +3349,10 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
             autoplayJob?.cancel()
             autoplay.reset()
             if (!updated.pauseHistory) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching { discoveryMemory.backfillIfEmpty(historyStore, updated, System.currentTimeMillis()) }
+                        .onFailure { message.value = "Listening memory needs another refresh." }
+                }
                 forYouNotice.value = null
                 updateSession(updated.recent.firstOrNull() ?: updated.favourites.firstOrNull())
             }
@@ -3506,8 +3546,7 @@ class MusicModel(app: Application) : AndroidViewModel(app), KoinComponent {
                     out.toByteArray()
                 } ?: error("Unable to open history file.")
                 val parsed = HistoryImport.parse(String(bytes, Charsets.UTF_8), uri.lastPathSegment.orEmpty()).getOrThrow()
-                val inserted = historyStore.importRecords(parsed.records)
-                discoveryMemory.recordPlays(inserted)
+                val inserted = historyStore.importRecords(parsed.records, discoveryMemory::recordPlays)
                 parsed.format.label to inserted.size
             }
             result.onSuccess { (label, inserted) ->

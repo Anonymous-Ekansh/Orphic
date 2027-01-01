@@ -6,7 +6,7 @@ import kotlin.random.Random
 @kotlinx.serialization.Serializable
 data class Artist(val name: String)
 @kotlinx.serialization.Serializable
-data class Album(val title: String, val artwork: String? = null)
+data class Album(val title: String, val artwork: String? = null, val releaseYear: Int? = null)
 @kotlinx.serialization.Serializable
 data class Credit(val page: String, val license: String? = null, val licenseUrl: String? = null)
 
